@@ -42,7 +42,7 @@ BOOL CLevel::Load_GameSpecific_Before()
 
 	if (!ai().get_alife())
 	{
-		if (FS.exist(fn_game, "$level$", "level.ai") && HasSessionName())
+		if (FS.exist(fn_game, "$level$", "level.ai") && HasSessionName() && ai().get_game_graph())
 		{
 			ai().load(net_SessionName());
 		}

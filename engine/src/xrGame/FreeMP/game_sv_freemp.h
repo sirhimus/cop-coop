@@ -18,6 +18,10 @@ public:
 
 
 	virtual		bool				UseSKin() const { return false; }
+
+	// Coop prototype: do not load the single-player level.spawn into the MP server
+	virtual		bool				custom_sls_default() { return true; }
+	virtual		void				sls_default();
 	virtual		void				SetSkin(CSE_Abstract* E, u16 Team, u16 ID);
 
 	virtual		LPCSTR				type_name() const { return "freemp"; };

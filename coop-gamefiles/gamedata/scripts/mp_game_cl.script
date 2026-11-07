@@ -1,0 +1,3 @@
+-- coop prototype: called by the engine when the client connects
+function on_connected()
+end

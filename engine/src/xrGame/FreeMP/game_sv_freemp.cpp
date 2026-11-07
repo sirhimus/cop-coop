@@ -129,6 +129,13 @@ void game_sv_freemp::on_death(CSE_Abstract* e_dest, CSE_Abstract* e_src)
 }
 
 
+// Coop prototype: the single-player spawn data (level.spawn) references NPC profiles and
+// A-Life logic that the MP server cannot resolve (e.g. unknown character profile -> fatal error).
+// Intentionally empty: only players are spawned, at the respawn points from level.game.
+void game_sv_freemp::sls_default()
+{
+}
+
 void game_sv_freemp::Create(shared_str& options)
 {
 	inherited::Create(options);
