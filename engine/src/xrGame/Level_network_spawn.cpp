@@ -110,6 +110,16 @@ void CLevel::g_sv_Spawn		(CSE_Abstract* E)
 	} else {
 		if(!g_dedicated_server)
 			client_spawn_manager().callback(O);
+		{
+			// coop diagnostic: log the first spawned object of every section (and a running total)
+			static std::map<std::string, u32> s_coop_seen;
+			static u32 s_coop_total = 0;
+			++s_coop_total;
+			if (s_coop_seen[*E->s_name]++ == 0)
+				Msg("* [coop-cl] first '%s' id=%u pos=(%.1f,%.1f,%.1f) visible=%d enabled=%d", *E->s_name, (u32)E->ID, E->o_Position.x, E->o_Position.y, E->o_Position.z, (int)O->getVisible(), (int)O->getEnabled());
+			if (0 == (s_coop_total % 500))
+				Msg("* [coop-cl] client has spawned %u objects", s_coop_total);
+		}
 		//Msg			("--spawn--SPAWN: %f ms",1000.f*T.GetAsync());
 		
 		if ((E->s_flags.is(M_SPAWN_OBJECT_LOCAL)) && 

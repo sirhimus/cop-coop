@@ -21,7 +21,7 @@ CSE_Abstract* xrServer::Process_spawn(NET_Packet& P, ClientID sender, BOOL bSpaw
 		if	(
 //.				!( (game->Type()==E->s_gameid) || (GAME_ANY==E->s_gameid) ) ||
 				
-				!E->m_gameType.MatchType((u16)game->Type())		||
+				(!m_bSkipGameTypeCheck && !E->m_gameType.MatchType((u16)game->Type()))		||
 				!E->match_configuration() || 
 				!game->OnPreCreate(E)
 			)

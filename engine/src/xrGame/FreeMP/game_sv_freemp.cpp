@@ -134,6 +134,65 @@ void game_sv_freemp::on_death(CSE_Abstract* e_dest, CSE_Abstract* e_src)
 // Intentionally empty: only players are spawned, at the respawn points from level.game.
 void game_sv_freemp::sls_default()
 {
+	// Coop prototype: load world objects from the single-player level.spawn.
+	// NPCs, stalkers, smart terrains, space restrictors and the SP actor are skipped
+	// (they need profiles/A-Life that MP does not have). Object type is decided from the config section only.
+	// Note: the round start (game_sv_mp::OnRoundStart) runs SLS_Clear + SLS_Default again, so the world is re-spawned on every call.
+
+	string_path fn_spawn;
+	if (!FS.exist(fn_spawn, "$level$", "level.spawn"))
+	{
+		Msg("! [coop] level.spawn not found, nothing to spawn");
+		return;
+	}
+
+	auto wanted_class = [](LPCSTR c) -> bool
+	{
+		static const char* exact[] = { "O_CLMBL", "O_BRKBL", "O_DSTR_S", "O_PHYS_S", "SO_HLAMP", "Z_CFIRE" };
+		for (auto e : exact)
+			if (0 == xr_strcmp(c, e)) return true;
+		return 0 == strncmp(c, "ZS_", 3);
+	};
+
+	IReader* SP = FS.r_open(fn_spawn);
+	NET_Packet P;
+	u32 S_id = 0;
+	u32 spawned = 0, skipped = 0;
+	std::map<std::string, u32> spawned_stat;
+	for (IReader* S = SP->open_chunk_iterator(S_id); S; S = SP->open_chunk_iterator(S_id, S))
+	{
+		P.B.count = S->length();
+		S->r(P.B.data, P.B.count);
+
+		u16 ID;
+		P.r_begin(ID);
+		R_ASSERT(M_SPAWN == ID);
+
+		string64 s_name;
+		P.r_stringZ(s_name);
+
+		const bool has_section = pSettings->section_exist(s_name);
+		LPCSTR cls = (has_section && pSettings->line_exist(s_name, "class")) ? pSettings->r_string(s_name, "class") : "";
+		const bool is_item = has_section && pSettings->line_exist(s_name, "inv_weight");
+		if (!(is_item || wanted_class(cls)))
+		{
+			++skipped;
+			continue;
+		}
+
+		P.r_begin(ID); // rewind: Process_spawn reads the packet from the start
+
+		ClientID clientID;
+		clientID.set(0);
+		m_server->m_bSkipGameTypeCheck = true;
+		CSE_Abstract* E = m_server->Process_spawn(P, clientID);
+		m_server->m_bSkipGameTypeCheck = false;
+		if (E) { ++spawned; ++spawned_stat[cls]; } else ++skipped;
+	}
+	FS.r_close(SP);
+	for (const auto& kv : spawned_stat)
+		Msg("* [coop] spawned class %s: %u", kv.first.c_str(), kv.second);
+	Msg("* [coop] level.spawn: spawned %u objects, skipped %u", spawned, skipped);
 }
 
 void game_sv_freemp::Create(shared_str& options)

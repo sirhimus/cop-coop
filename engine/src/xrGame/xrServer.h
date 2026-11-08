@@ -173,6 +173,7 @@ protected:
 	void					PerformCheckClientsForMaxPing	();
 public:
 	game_sv_GameState*		game;
+	bool						m_bSkipGameTypeCheck = false;	// coop prototype: let Process_spawn accept SP-only entities
 
 	void					Export_game_type		(IClient* CL);
 	void					Perform_game_export		();
