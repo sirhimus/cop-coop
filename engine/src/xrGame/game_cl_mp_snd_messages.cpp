@@ -43,6 +43,9 @@ struct sound_ptr_search_predicate
 
 void	game_cl_mp::PlaySndMessage			(u32 ID)
 {
+	// COOP: no deathmatch voice messages (headshot, butcher, assassin, ready, match started) in FreeMP
+	if (g_pGamePersistent && g_pGamePersistent->GameType() == eGameIDFreeMP)
+		return;
 	sound_ptr_search_predicate	tmp_predicate(ID);
 	SNDMESSAGES_it it = std::find_if(m_pSndMessages.begin(), m_pSndMessages.end(), tmp_predicate);
 	if (it == m_pSndMessages.end()) 
