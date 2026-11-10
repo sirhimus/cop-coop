@@ -265,7 +265,7 @@ void CActorCondition::UpdateCondition()
 		SetMaxPower(1.f);
 	}
 
-	if (IsGameTypeSingleCompatible() && !g_dedicated_server)
+	if (IsGameTypeSingleCompatible() && !g_dedicated_server && Actor() != nullptr && m_object == Actor())
 	{
 		CEffectorCam* pAlcoholEffector = Actor()->Cameras().GetCamEffector((ECamEffectorType)effAlcohol);
 		if ((Alcohol.Current > 0.0001f))

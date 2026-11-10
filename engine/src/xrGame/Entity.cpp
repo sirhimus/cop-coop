@@ -236,8 +236,9 @@ void CEntity::net_Destroy()
 {
 	if (m_registered_member) 
 	{
-		m_registered_member	= false;
-		Level().seniority_holder().team(g_Team()).squad(g_Squad()).group(g_Group()).unregister_member(this);
+		m_registered_member = false;
+		if (IsGameTypeSingle() || cast_actor() == nullptr)	// COOP: players are not in AI groups, unregistering crashes on disconnect
+			Level().seniority_holder().team(g_Team()).squad(g_Squad()).group(g_Group()).unregister_member(this);
 	}
 
 	inherited::net_Destroy	();

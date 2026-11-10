@@ -93,7 +93,23 @@ void CHudAnimatorManager::Update()
 				}
 				else if (!active_item->IsHiding() && !active_item->IsHidden())
 				{
-					m_actor->inventory().Activate(NO_ACTIVE_SLOT);
+					if (Level().IsClient())
+					{
+						// COOP: a pure client cannot change slots itself - ask the server to hide the weapon
+						static u32 s_coop_hide_tm = 0;
+						if (Device.dwTimeGlobal - s_coop_hide_tm > 700)
+						{
+							s_coop_hide_tm = Device.dwTimeGlobal;
+							{
+								NET_Packet coop_P;
+								m_actor->u_EventGen(coop_P, GEG_PLAYER_ACTIVATE_SLOT, m_actor->ID());
+								coop_P.w_u16(u16(NO_ACTIVE_SLOT));
+								m_actor->u_EventSend(coop_P);
+							}
+						}
+					}
+					else
+						m_actor->inventory().Activate(NO_ACTIVE_SLOT);
 				}
 			}
 
@@ -265,14 +281,28 @@ void CHudAnimatorManager::ProcessPendingInventoryUse()
 
 	PIItem item = m_actor->inventory().get_object_by_id(itemId);
 	if (item && !item->object().getDestroy() && item->object().H_Parent() == m_actor)
-		m_actor->inventory().Eat(item);
+		{
+		if (Level().IsClient())
+			m_actor->inventory().ClientEat(item);	// COOP: pure client asks the server to consume the item
+		else
+			m_actor->inventory().Eat(item);
+	}
 }
 
 void CHudAnimatorManager::RestoreEquipment()
 {
 	if (m_iRestoreSlot > 0 && m_actor->inventory().ItemFromSlot(m_iRestoreSlot))
 	{
-		m_actor->inventory().Activate(m_iRestoreSlot);
+		if (Level().IsClient())
+		{
+			// COOP: ask the server to take the weapon out again
+			NET_Packet coop_P;
+			m_actor->u_EventGen(coop_P, GEG_PLAYER_ACTIVATE_SLOT, m_actor->ID());
+			coop_P.w_u16(u16(m_iRestoreSlot));
+			m_actor->u_EventSend(coop_P);
+		}
+		else
+			m_actor->inventory().Activate(m_iRestoreSlot);
 		m_iRestoreSlot = 0;
 	}
 	if (m_bRestoreDetector && m_actor->GetDevice(true))

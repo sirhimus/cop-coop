@@ -187,7 +187,7 @@ void CActor::OnEvent(NET_Packet& P, u16 type)
 			break;
 		}
 
-		if (HudAnimator())
+		if (HudAnimator() && this == Actor())	// COOP: only the local actor runs the use-animation
 		{
 			HudAnimator()->StartAnimator(animator_section);
 		}

@@ -153,7 +153,7 @@ bool CEatableItem::UseBy(CEntityAlive* entity_alive)
 
 	bool use_animator = m_sUseAnimator.size() > 0;
 
-	if (!use_animator || use_animator && !actor)
+	if (!use_animator || use_animator && !actor || (actor && actor != Actor()))
 	{
 		SMedicineInfluenceValues V;
 		V.Load(m_physic_item->cNameSect());
@@ -175,7 +175,7 @@ bool CEatableItem::UseBy(CEntityAlive* entity_alive)
 	{
 		if (use_animator)
 		{
-			if (actor && actor->HudAnimator())
+			if (actor && actor == Actor() && actor->HudAnimator())
 			{
 				actor->StartAnimator(m_iMaxUses > 1 && m_iRemainingUses == 1 && m_sLastUseAnimator.size() > 0 ? m_sLastUseAnimator : m_sUseAnimator);
 				actor->HudAnimator()->SetLeftCallback({this, &CEatableItem::EatableEffects});
@@ -191,7 +191,7 @@ bool CEatableItem::UseBy(CEntityAlive* entity_alive)
 		Level().Send(tmp_packet);
 	}
 
-	if (!use_animator || use_animator && !actor)
+	if (!use_animator || use_animator && !actor || (actor && actor != Actor()))	// COOP: remote actor on the server only needs the bookkeeping
 	{
 		// If uses 255, then skip the decrement for infinite usages
 		if (m_iRemainingUses != (-1))
@@ -230,6 +230,15 @@ void CEatableItem::EatableEffects()
 	if (!actor)
 	{
 		return;
+	}
+
+	// COOP: tell the server only now, so the item is not destroyed before its effect is applied
+	if (!IsGameTypeSingle() && Level().IsClient())
+	{
+		NET_Packet coop_P;
+		CGameObject::u_EventGen(coop_P, GEG_PLAYER_ITEM_EAT, actor->ID());
+		coop_P.w_u16(object_id());
+		CGameObject::u_EventSend(coop_P);
 	}
 
 	SMedicineInfluenceValues V;

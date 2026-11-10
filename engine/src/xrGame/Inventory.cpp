@@ -1163,7 +1163,7 @@ bool CInventory::Eat(PIItem pIItem)
 
 	// COP_ENGINE_PATCH: COP-ENG-101 - a decorative inventory HUD motion must
 	// finish closing before this item's own HUD animation and effects begin.
-	if (CActor* actor = entity_alive->cast_actor(); actor && actor->HudAnimator() &&
+	if (CActor* actor = entity_alive->cast_actor(); actor && actor == Actor() && actor->HudAnimator() &&
 		actor->HudAnimator()->QueueInventoryUse(pIItem->object().ID()))
 	{
 		if (CurrentGameUI())
@@ -1258,11 +1258,7 @@ bool CInventory::ClientEat(PIItem pIItem)
 		return false;
 	}
 	
-	NET_Packet P;
-	CGameObject::u_EventGen(P, GEG_PLAYER_ITEM_EAT, pIItem->parent_id());
-	P.w_u16(pIItem->object().ID());
-	CGameObject::u_EventSend(P);
-	return true;
+	return Eat(pIItem);	// COOP: local use; CEatableItem::UseBy notifies the server
 }
 
 bool CInventory::InSlot(const CInventoryItem* pIItem) const

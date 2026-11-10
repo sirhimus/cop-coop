@@ -1814,7 +1814,7 @@ void CWeapon::UpdatePosition_alt(const Fmatrix& trans) {
 	VERIFY(!fis_zero(DET(renderable.xform)));
 }
 
-bool CWeapon::Action(u16 cmd, u32 flags) 
+bool CWeapon::Action(u16 cmd, u32 flags)
 {
 	if(inherited::Action(cmd, flags)) return true;
 
@@ -3050,7 +3050,7 @@ void CWeapon::OnMagazineEmpty	()
 	if (ParentIsActor())
 	{
 		int	AC = GetSuitableAmmoTotal();
-		Actor()->callback(GameObject::eOnWeaponMagazineEmpty)(lua_game_object(), AC);
+		if (Actor()) Actor()->callback(GameObject::eOnWeaponMagazineEmpty)(lua_game_object(), AC);
 	}
 }
 
@@ -4106,7 +4106,7 @@ void CWeapon::UnloadChamber(bool spawn_ammo)
 	if (ParentIsActor())
 	{
 		int	AC = GetSuitableAmmoTotal();
-		Actor()->callback(GameObject::eOnWeaponMagazineEmpty)(lua_game_object(), AC);
+		if (Actor()) Actor()->callback(GameObject::eOnWeaponMagazineEmpty)(lua_game_object(), AC);
 	}
 
 	if (!spawn_ammo)

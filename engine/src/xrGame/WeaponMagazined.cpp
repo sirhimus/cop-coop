@@ -606,7 +606,7 @@ void CWeaponMagazined::UnloadMagazine(bool spawn_ammo)
 	if (ParentIsActor())
 	{
 		int	AC = GetSuitableAmmoTotal();
-		Actor()->callback(GameObject::eOnWeaponMagazineEmpty)(lua_game_object(), AC);
+		if (Actor()) Actor()->callback(GameObject::eOnWeaponMagazineEmpty)(lua_game_object(), AC);
 	}
 
 	if (!spawn_ammo)

@@ -91,7 +91,7 @@ void CTorch::Load(LPCSTR section)
 
 void CTorch::Switch()
 {
-	if (OnClient())			return;
+	if (OnClient() && !(H_Parent() != nullptr && Actor() != nullptr && H_Parent() == Actor()))	return;
 	bool bActive			= !m_switched_on;
 	Switch					(bActive);
 	CActor* pA = H_Parent()->cast_actor();
@@ -220,9 +220,10 @@ void CTorch::OnH_B_Independent(bool just_before_destroy)
 void CTorch::UpdateCL() 
 {
 	PROF_EVENT("CTorch::UpdateCL")
-	inherited::UpdateCL			();
-	
+	inherited::UpdateCL();
+
 	if (!m_switched_on)			return;
+
 
 	CBoneInstance			&BI = PKinematics(Visual())->LL_GetBoneInstance(guid_bone);
 	Fmatrix					M;
@@ -249,6 +250,13 @@ void CTorch::UpdateCL()
 			M		= H_Parent()->XFORM		();
 			H_Parent()->Center				(M.c);
 			M.c.y	+= H_Parent()->Radius	()*2.f/3.f;
+		}
+
+		if (actor && XFORM().c.magnitude() < 0.01f)
+		{
+			// torch has no transform of its own (never attached to the actor): light follows the actor's camera
+			M.set(actor->XFORM());
+			M.c = actor->cam_Active()->Position();
 		}
 
 		if (actor)
@@ -402,7 +410,8 @@ void CTorch::net_Import(NET_Packet& P)
 	BYTE F = P.r_u8();
 	bool new_m_switched_on = !!(F & eTorchActive);
 
-	if (new_m_switched_on != m_switched_on)
+	const bool coop_own_torch = (H_Parent() != nullptr && Actor() != nullptr && H_Parent() == Actor());
+	if (!coop_own_torch && new_m_switched_on != m_switched_on)
 		Switch(new_m_switched_on);
 }
 bool  CTorch::can_be_attached		() const

@@ -433,6 +433,7 @@ CSE_ALifeItemTorch::~CSE_ALifeItemTorch		()
 BOOL	CSE_ALifeItemTorch::Net_Relevant			()
 {
 	if (m_attached) return true;
+	if (ID_Parent != u16(-1)) return true; // COOP: replicate torch on/off state while in inventory
 	return inherited::Net_Relevant();
 }
 

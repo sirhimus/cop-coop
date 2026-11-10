@@ -1410,8 +1410,8 @@ void CActor::UpdateCL()
 	clamp(dt, 0u, 1000u);
 
 	UpdateElectronicsProblemsCnt(dt);
-	g_player_hud->UpdateWeaponOffset(dt);
-	ProcessKeys(item);
+	if (this == Actor()) g_player_hud->UpdateWeaponOffset(dt);
+	if (this == Actor()) ProcessKeys(item);
 
 	if (_jitter_time_remains > dt)
 	{
@@ -1424,7 +1424,7 @@ void CActor::UpdateCL()
 
 	CCustomDevice* dev = GetDevice();
 
-	if (!g_player_hud->m_need_reload && !HudAnimator()->IsActive())
+	if (this == Actor() && !g_player_hud->m_need_reload && !HudAnimator()->IsActive())
 	{
 	
 		if (item != nullptr || dev != nullptr)
@@ -1544,10 +1544,7 @@ void CActor::UpdateCL()
 		psHUD_Flags.set(HUD_DRAW_RT, true);
 	}
 
-	if (HudAnimator())
-	{
-		HudAnimator()->Update();
-	}
+	if (HudAnimator() && this == Actor()) { HudAnimator()->Update(); }
 
 	Device.hudViewportData.IsElectronicsProblemsDecreasing = IsElectronicsProblemsDecreasing();
 	Device.hudViewportData.CurrentElectronicsProblemsCnt = CurrentElectronicsProblemsCnt();

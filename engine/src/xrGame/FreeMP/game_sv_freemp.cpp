@@ -42,9 +42,15 @@ game_sv_freemp::~game_sv_freemp()
 #endif
 }
 
-void game_sv_freemp::SpawnItemToActor(u16 actorId, LPCSTR name)
+void game_sv_freemp::SpawnItemToActor(u16 actorId, LPCSTR name, float condition, u32 ammo_rounds)
 {
 	if (!name) return;
+
+	if (!pSettings->section_exist(name))
+	{
+		Msg("! [coop] start kit: section '%s' does not exist, skipped", name);
+		return;
+	}
 
 	CSE_Abstract* E = spawn_begin(name);
 	E->ID_Parent = actorId;
@@ -61,6 +67,18 @@ void game_sv_freemp::SpawnItemToActor(u16 actorId, LPCSTR name)
 	if (pPda)
 	{
 		pPda->m_original_owner = actorId;
+	}
+
+	if (condition >= 0.f)
+	{
+		CSE_ALifeInventoryItem* pInv = smart_cast<CSE_ALifeInventoryItem*>(E);
+		if (pInv) pInv->m_fCondition = condition;
+	}
+
+	if (ammo_rounds > 0)
+	{
+		CSE_ALifeItemAmmo* pAmmo = smart_cast<CSE_ALifeItemAmmo*>(E);
+		if (pAmmo) pAmmo->a_elapsed = (u16)ammo_rounds;
 	}
 
 	spawn_end(E, m_server->GetServerClient()->ID);
@@ -367,16 +385,42 @@ void game_sv_freemp::RespawnPlayer(ClientID id_who, bool NoSpectator)
 	for (u32 k = 0; Ini.r_line("spawn", k, &N, &V); k++)
 	{
 		u32 Value = 1;
+		float cond = -1.f;
 
 		if (V && xr_strlen(V))
 		{
 			string64 buf;
 			Value = atoi(_GetItem(V, 0, buf));
+			if (_GetItemCount(V) > 1)
+			{
+				string64 buf2;
+				cond = (float)atof(_GetItem(V, 1, buf2)) / 100.f;
+			}
+		}
+
+		if (!pSettings->section_exist(N))
+		{
+			Msg("! [coop] start kit: section '%s' does not exist, skipped", N);
+			continue;
+		}
+
+		if (pSettings->line_exist(N, "box_size"))
+		{
+			// ammo: Value = total rounds, split into boxes
+			u32 box = pSettings->r_u32(N, "box_size");
+			u32 left = Value;
+			while (left > 0 && box > 0)
+			{
+				u32 n = left < box ? left : box;
+				SpawnItemToActor(pA->ID, N, -1.f, n);
+				left -= n;
+			}
+			continue;
 		}
 
 		for (u32 Iter = 0; Iter < Value; Iter++)
 		{
-			SpawnItemToActor(pA->ID, N);
+			SpawnItemToActor(pA->ID, N, cond, 0);
 		}
 	}
 }

@@ -372,11 +372,12 @@ void CHudItem::UpdateHudAdditonal(Fmatrix& trans)
 
 void CHudItem::UpdateCL()
 {
-	if (m_current_motion_def)
+	if (m_current_motion_def || m_bStopAtEndAnimIsRunning)
 	{
 		if (m_bStopAtEndAnimIsRunning)
 		{
-			const xr_vector<motion_marks>& marks = m_current_motion_def->marks;
+			const xr_vector<motion_marks> coop_no_marks;
+			const xr_vector<motion_marks>& marks = m_current_motion_def ? m_current_motion_def->marks : coop_no_marks;
 			if (GetState() != eHidden && !marks.empty())
 			{
 				float motion_prev_time = ((float)m_dwMotionCurrTm - (float)m_dwMotionStartTm) / 1000.0f;
