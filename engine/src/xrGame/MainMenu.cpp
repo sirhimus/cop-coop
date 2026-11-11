@@ -295,7 +295,7 @@ bool CMainMenu::IsActive()
 // A loading/disconnected level must still use the normal menu-only render path.
 static bool HasPauseMenuScene()
 {
-	return g_pGameLevel && g_pGameLevel->bReady && IsGameTypeSingle();
+	return g_pGameLevel && g_pGameLevel->bReady && (IsGameTypeSingle() || (g_pGamePersistent && g_pGamePersistent->GameType() == eGameIDFreeMP)); // COOP: FreeMP keeps the live scene behind the Esc menu
 }
 
 bool CMainMenu::CanSkipSceneRendering()
