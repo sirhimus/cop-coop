@@ -2156,7 +2156,23 @@ public:
 			}
 		}
 
-		for (int i = 0; i < count; i++) {
+		// COOP: FreeMP has no A-Life. The host spawns straight into its own inventory, clients are not allowed.
+                if (!IsGameTypeSingle())
+                {
+                        game_sv_freemp* coop_srv = Level().Server ? smart_cast<game_sv_freemp*>(Level().Server->game) : nullptr;
+                        if (!coop_srv)
+                        {
+                                Msg("! [coop] g_spawn_inv works only on the host");
+                                return;
+                        }
+                        if (count < 1) count = 1;
+                        if (count > 100) count = 100;
+                        for (int coop_i = 0; coop_i < count; ++coop_i)
+                                coop_srv->SpawnItemToActor(actor->ID(), nameSection);
+                        return;
+                }
+
+for (int i = 0; i < count; i++) {
 			CALifeSimulator__spawn_item2(&Level().Server->game->alife(), nameSection, actor->Position(), actor->ai_location().level_vertex_id(),
 				actor->ai_location().game_vertex_id(), actor->ID());
 		}
@@ -2408,11 +2424,17 @@ public:
 	}
 };
 
+// COOP: g_spawn_inv is compiled out of Release (MASTER_GOLD); the same command is registered under another name
+class CCC_CoopSpawnInv : public CCC_GSpawnToInventory {
+public:
+        CCC_CoopSpawnInv(LPCSTR N) : CCC_GSpawnToInventory(N) {}
+};
 void CCC_RegisterCommands()
 {
 	// options
 	g_OptConCom.Init();
 	CMD1(CCC_ChangeLanguage, "language");
+        CMD1(CCC_CoopSpawnInv, "coop_spawn_inv"); // COOP: available in Release too
 	// COP_ENGINE_PATCH: COP-ENG-212 - client setting is available in MASTER_GOLD too.
 	CMD3(CCC_Mask, "g_3d_pda", &psPda3D, 1);
     CMD4(CCC_Float, "g_pda_zoom", &psPdaReadZoom, 1.f, 2.f); // COP_ENGINE_PATCH: COP-ENG-215
