@@ -417,7 +417,7 @@ void CActor::Load	(LPCSTR section )
 		character_physics_support()->movement()->SetActorRestrictorRadius(rtStalkerSmall,pSettings->r_float(section,"stalker_small_restrictor_radius"));
 	if(pSettings->line_exist(section,"medium_monster_restrictor_radius"))
 		character_physics_support()->movement()->SetActorRestrictorRadius(rtMonsterMedium,pSettings->r_float(section,"medium_monster_restrictor_radius"));
-	character_physics_support()->movement()->Load(section);
+	character_physics_support()->movement()->Load( (!IsGameTypeSingle() && pSettings->section_exist("actor")) ? "actor" : section ) /* COOP: FreeMP physics (crash speeds) from the solo [actor] section */;
 
 	LPCSTR coop_move_sect = (!IsGameTypeSingle() && pSettings->section_exist("actor")) ? "actor" : section; // COOP: FreeMP movement, crouch boxes and camera height come from the solo [actor] section
 	set_box( coop_move_sect, *character_physics_support()->movement(), 2 );
