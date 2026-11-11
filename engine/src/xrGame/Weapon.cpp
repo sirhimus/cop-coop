@@ -4163,7 +4163,7 @@ void CWeapon::UpdateCollimatorSight()
 		return;
 
 	conditional_breaking_params bp = CollimatorBreakingParams;
-	float current_problems_cnt = Actor()->CurrentElectronicsProblemsCnt();
+	float current_problems_cnt = Actor() ? Actor()->CurrentElectronicsProblemsCnt() : 0.f; // COOP: no local actor while a client is loading
 
 	if (/*GetAimFactor() > 0.0f && (IsLastZoomAlter() || GetAlterZoomDirectSwitchMixupFactor() > EPS) && m_bHideColimSightInAlter) || */ GetCondition() < bp.end_condition)
 	{

@@ -2377,7 +2377,7 @@ shared_str CWeaponMagazined::SetCurrentReloadAnimation()
 			AddSuffixName(anim, "_ammochange");
 		}
 
-		CActor* actor = Level().CurrentControlEntity()->cast_actor();
+		CActor* actor = H_Parent() ? H_Parent()->cast_actor() : nullptr; // COOP: owner of the weapon, not the local player (control entity is null while a client is loading)
 		bool detector = actor != nullptr && actor->GetDevice() != nullptr;
 
 		if (detector)
@@ -2452,7 +2452,7 @@ void CWeaponMagazined::PlayAnimReload()
 			bMisfireReload = true;
 		}
 
-		CActor* actor = Level().CurrentControlEntity()->cast_actor();
+		CActor* actor = H_Parent() ? H_Parent()->cast_actor() : nullptr; // COOP: owner of the weapon, not the local player (control entity is null while a client is loading)
 		bool detector = actor != nullptr && actor->GetDevice() != nullptr;
 		if (detector && HudAnimationExist("anm_reload_detector"))
 		{
