@@ -412,24 +412,25 @@ void CActor::Load	(LPCSTR section )
 		character_physics_support()->movement()->SetActorRestrictorRadius(rtMonsterMedium,pSettings->r_float(section,"medium_monster_restrictor_radius"));
 	character_physics_support()->movement()->Load(section);
 
-	set_box( section, *character_physics_support()->movement(), 2 );
-	set_box( section, *character_physics_support()->movement(), 1 );
-	set_box( section, *character_physics_support()->movement(), 0 );
+	LPCSTR coop_move_sect = (!IsGameTypeSingle() && pSettings->section_exist("actor")) ? "actor" : section; // COOP: FreeMP movement, crouch boxes and camera height come from the solo [actor] section
+	set_box( coop_move_sect, *character_physics_support()->movement(), 2 );
+	set_box( coop_move_sect, *character_physics_support()->movement(), 1 );
+	set_box( coop_move_sect, *character_physics_support()->movement(), 0 );
 
-	m_fWalkAccel				= pSettings->r_float(section,"walk_accel");	
-	m_fJumpSpeed				= pSettings->r_float(section,"jump_speed");
-	m_fRunFactor				= pSettings->r_float(section,"run_coef");
-	m_fRunBackFactor			= pSettings->r_float(section,"run_back_coef");
-	m_fWalkBackFactor			= pSettings->r_float(section,"walk_back_coef");
-	m_fCrouchFactor				= pSettings->r_float(section,"crouch_coef");
-	m_fClimbFactor				= pSettings->r_float(section,"climb_coef");
-	m_fSprintFactor				= pSettings->r_float(section,"sprint_koef");
+	m_fWalkAccel				= pSettings->r_float(coop_move_sect,"walk_accel");	
+	m_fJumpSpeed				= pSettings->r_float(coop_move_sect,"jump_speed");
+	m_fRunFactor				= pSettings->r_float(coop_move_sect,"run_coef");
+	m_fRunBackFactor			= pSettings->r_float(coop_move_sect,"run_back_coef");
+	m_fWalkBackFactor			= pSettings->r_float(coop_move_sect,"walk_back_coef");
+	m_fCrouchFactor				= pSettings->r_float(coop_move_sect,"crouch_coef");
+	m_fClimbFactor				= pSettings->r_float(coop_move_sect,"climb_coef");
+	m_fSprintFactor				= pSettings->r_float(coop_move_sect,"sprint_koef");
 
-	m_fWalk_StrafeFactor		= READ_IF_EXISTS(pSettings, r_float, section, "walk_strafe_coef", 1.0f);
-	m_fRun_StrafeFactor			= READ_IF_EXISTS(pSettings, r_float, section, "run_strafe_coef", 1.0f);
+	m_fWalk_StrafeFactor		= READ_IF_EXISTS(pSettings, r_float, coop_move_sect, "walk_strafe_coef", 1.0f);
+	m_fRun_StrafeFactor			= READ_IF_EXISTS(pSettings, r_float, coop_move_sect, "run_strafe_coef", 1.0f);
 
 
-	m_fCamHeightFactor			= pSettings->r_float(section,"camera_height_factor");
+	m_fCamHeightFactor			= pSettings->r_float(coop_move_sect,"camera_height_factor");
 	character_physics_support()->movement()->SetJumpUpVelocity(m_fJumpSpeed);
 	float AirControlParam		= pSettings->r_float(section,"air_control_param"	);
 	character_physics_support()->movement()->SetAirControlParam(AirControlParam);
