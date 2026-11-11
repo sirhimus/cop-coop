@@ -335,7 +335,7 @@ void CActor::g_cl_CheckControls(u32 mstate_wf, Fvector &vControlAccel, float &Ju
 		}//(mstate_real&mcAnyMove)
 	}//peOnGround || peAtWall
 
-	if (IsGameTypeSingle())
+	if (IsGameTypeSingle() || this == Level().CurrentControlEntity()) // COOP: solo move camera animations also for the local player in FreeMP
 	{
 		ECamEffectorType anm_id = eCEActorMoving;
 		shared_str state_anm;
