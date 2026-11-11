@@ -354,6 +354,13 @@ void CActor::Load	(LPCSTR section )
 
 	if (IsGameTypeSingle())
 		OnDifficultyChanged		();
+        // COOP: FreeMP also needs the solo actor immunities (fall damage, etc.), otherwise all hits are x1.0
+        else
+        {
+                string128 coop_imm;
+                xr_strconcat(coop_imm, "actor_immunities_", get_token_name(difficulty_type_token, g_SingleGameDifficulty));
+                conditions().LoadImmunities(coop_imm, pSettings);
+        }
 	//////////////////////////////////////////////////////////////////////////
 	
 	SpatialComponent->spatial.type	|=	STYPE_VISIBLEFORAI;
