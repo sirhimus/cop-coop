@@ -112,6 +112,17 @@ void CEntityCondition::LoadCondition(LPCSTR entity_section)
 
 	m_change_v.load		(section,"");
 
+    // COOP: coop condition time is real (solo: game time ~x10) and mp_actor has deathmatch wound values;
+    // take the wound parameters from the solo actor condition section, scaled x10.
+    if (!IsGameTypeSingle() && m_object && m_object->cast_actor() && pSettings->section_exist("actor"))
+    {
+        LPCSTR coop_sect = READ_IF_EXISTS(pSettings, r_string, "actor", "condition_sect", "actor");
+        const float coop_time_k = 10.f;
+        m_change_v.m_fV_Bleeding = READ_IF_EXISTS(pSettings, r_float, coop_sect, "bleeding_v", m_change_v.m_fV_Bleeding / coop_time_k) * coop_time_k;
+        m_change_v.m_fV_WoundIncarnation = READ_IF_EXISTS(pSettings, r_float, coop_sect, "wound_incarnation_v", m_change_v.m_fV_WoundIncarnation / coop_time_k) * coop_time_k;
+        Msg("* [coop] wound params from solo section [%s]: bleeding_v=%.5f wound_incarnation_v=%.5f", coop_sect, m_change_v.m_fV_Bleeding, m_change_v.m_fV_WoundIncarnation);
+    }
+
 	m_fMinWoundSize			= pSettings->r_float(section,"min_wound_size");
 	m_fHealthHitPart		= pSettings->r_float(section,"health_hit_part");
 	m_fPowerHitPart			= pSettings->r_float(section,"power_hit_part");
@@ -512,7 +523,7 @@ CWound* CEntityCondition::ConditionHit(SHit* pHDS)
 		Msg("%s hitted in %s with %f[%f]", m_object->Name(), PKinematics(m_object->Visual())->LL_BoneName_dbg(pHDS->boneID), m_fHealthLost*100.0f, hit_power_org);
 	}
 	//раны добавляются только живому
-	if( bAddWound && GetHealth()>0 )
+	if (m_object->cast_actor()) Msg("[coop-bleed] hit on %s type=%d power=%.4f addwound=%d health=%.3f", m_object->Name(), (int)pHDS->hit_type, hit_power, (int)bAddWound, GetHealth()); /* COOP: temporary diagnostic */ if( bAddWound && GetHealth()>0 )
 	{
 		return AddWound(hit_power*m_fWoundBoneScale, pHDS->hit_type, pHDS->boneID);
 	}else{

@@ -726,22 +726,22 @@ void CActorCondition::BoostParameters(const SBooster& B)
 	{
 	case eBoostHpRestore:
 	{
-		m_fBoostHpRestore = B.fBoostValue;
+		m_fBoostHpRestore = B.fBoostValue * (IsGameTypeSingle() ? 1.f : 10.f); // COOP: condition time is real in coop (solo: game time x10), so boosters need x10
 		break;
 	}
 	case eBoostPowerRestore:
 	{
-		m_fBoostPowerRestore = B.fBoostValue;
+		m_fBoostPowerRestore = B.fBoostValue * (IsGameTypeSingle() ? 1.f : 10.f); // COOP: x10, see above
 		break;
 	}
 	case eBoostRadiationRestore:
 	{
-		m_fBoostRadiationRestore = B.fBoostValue;
+		m_fBoostRadiationRestore = B.fBoostValue * (IsGameTypeSingle() ? 1.f : 10.f); // COOP: x10, see above
 		break;
 	}
 	case eBoostBleedingRestore:
 	{
-		m_fBoostBleedingRestore = B.fBoostValue;
+		m_fBoostBleedingRestore = B.fBoostValue * (IsGameTypeSingle() ? 1.f : 10.f); // COOP: x10, see above
 		break;
 	}
 	case eBoostMaxWeight:
