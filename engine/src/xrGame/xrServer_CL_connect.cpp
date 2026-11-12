@@ -229,7 +229,7 @@ void xrServer::OnBuildVersionRespond				( IClient* CL, NET_Packet& P )
 #endif // USE_DEBUG_AUTH
 
 #ifndef DEBUG
-	if ( _our != _him )
+	if ( false /* COOP: file-set mismatch is not an error in coop, the challenge flow stays as in the original */ && _our != _him )
 	{
 		SendConnectResult( CL, 0, ecr_data_verification_failed, (char*) "Data verification failed. Cheater?" );
 	}
