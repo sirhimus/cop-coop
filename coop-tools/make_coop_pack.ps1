@@ -1,0 +1,62 @@
+# make_coop_pack.ps1
+# Collects our coop files from the working fork into one folder that can be copied to a test machine.
+# ASCII only. Run with the game closed.
+#   powershell -ExecutionPolicy Bypass -File make_coop_pack.ps1
+# Result: <Out>\game\...  (files for the game folder), apply_coop_patch.ps1, install_coop.ps1,
+#         install_coop.bat, FILES.txt (sizes and checksums).
+# The pack contains DLLs and level.game built on top of the mod: for closed tests only, do not publish.
+
+param(
+    [string]$Fork = 'B:\Games\CoP FORK\Chronicles of Pripyat 4.26 IX-Ray',
+    [string]$Out  = 'B:\dev\coop-out\coop-pack'
+)
+
+$ErrorActionPreference = 'Stop'
+
+$rel = @(
+    'bin\xrGame.dll',
+    'bin\xrNetServer.dll',
+    'gamedata\scripts\mp_game_cl.script',
+    'gamedata\configs\mp\fmp_respawn_items.ltx',
+    'gamedata\levels\pripyat_full\level.game'
+)
+
+$miss = @($rel | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Fork $_)) })
+if ($miss.Count -gt 0) {
+    Write-Host "STOP: missing in the fork: $($miss -join ', ')" -ForegroundColor Red
+    exit 1
+}
+foreach ($n in 'apply_coop_patch.ps1', 'install_coop.ps1', 'install_coop.bat') {
+    if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $n))) {
+        Write-Host "STOP: $n not found next to this script" -ForegroundColor Red
+        exit 1
+    }
+}
+if (-not $Out.EndsWith('coop-pack')) {
+    Write-Host "STOP: -Out must end with 'coop-pack' (safety: that folder is wiped and rebuilt)" -ForegroundColor Red
+    exit 1
+}
+
+if (Test-Path -LiteralPath $Out) { Remove-Item -LiteralPath $Out -Recurse -Force }
+New-Item -ItemType Directory -Path (Join-Path $Out 'game') -Force | Out-Null
+
+foreach ($r in $rel) {
+    $dst = Join-Path (Join-Path $Out 'game') $r
+    New-Item -ItemType Directory -Path (Split-Path $dst) -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $Fork $r) -Destination $dst
+}
+foreach ($n in 'apply_coop_patch.ps1', 'install_coop.ps1', 'install_coop.bat') {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $n) -Destination $Out
+}
+
+$lines = @(Get-ChildItem -LiteralPath $Out -Recurse -File | ForEach-Object {
+    $h = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.Substring(0, 16)
+    '{0}  {1,12}  {2}' -f $h, $_.Length, $_.FullName.Substring($Out.Length + 1)
+})
+Set-Content -LiteralPath (Join-Path $Out 'FILES.txt') -Value $lines -Encoding ASCII
+
+Write-Host ''
+$lines | ForEach-Object { Write-Host $_ }
+Write-Host ''
+Write-Host "DONE: pack is in $Out" -ForegroundColor Green
+exit 0
