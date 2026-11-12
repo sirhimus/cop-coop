@@ -526,7 +526,32 @@ void game_sv_freemp::OnPlayerDisconnect(ClientID id_who, LPSTR Name, u16 GameID)
 	if (actor->g_Alive())
 	{
 		CSE_Abstract* e_entity = server().game->get_entity_from_eid(actor->ID());
-		Level().Server->entity_Destroy(e_entity);
+		// COOP: a REMOTE player's actor is destroyed the normal way (children first, broadcast to all clients).
+// The silent entity_Destroy left a ghost body on the host and orphaned items (assert on host exit).
+if (e_entity && id_who != m_server->GetServerClient()->ID)
+{
+    xrClientData* coop_srv_cl = (xrClientData*)m_server->GetServerClient();
+    xr_vector<u16> coop_todo;
+    coop_todo.push_back(e_entity->ID);
+    for (size_t coop_i = 0; coop_i < coop_todo.size(); ++coop_i)
+    {
+        CSE_Abstract* coop_e = get_entity_from_eid(coop_todo[coop_i]);
+        if (!coop_e) continue;
+        for (u32 coop_c = 0; coop_c < coop_e->children.size(); ++coop_c)
+            coop_todo.push_back(coop_e->children[coop_c]);
+        if (coop_e->owner && coop_e->owner->owner == coop_e && coop_e->owner != coop_srv_cl)
+            coop_e->owner->owner = nullptr;
+        coop_e->owner = coop_srv_cl;
+    }
+    NET_Packet coop_P;
+    coop_P.w_begin(M_EVENT);
+    coop_P.w_u32(Device.dwTimeGlobal - 2 * NET_Latency);
+    coop_P.w_u16(GE_DESTROY);
+    coop_P.w_u16(e_entity->ID);
+    m_server->Process_event_destroy(coop_P, coop_srv_cl->ID, 0, e_entity->ID, nullptr);
+}
+else
+    Level().Server->entity_Destroy(e_entity);
 		inherited::OnPlayerDisconnect(id_who, Name, GameID);
 	}
 }
