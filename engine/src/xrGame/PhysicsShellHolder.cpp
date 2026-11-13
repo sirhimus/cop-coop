@@ -210,6 +210,19 @@ void CPhysicsShellHolder::activate_physic_shell()
 	Fmatrix						l_p1, l_p2;
 	l_p1.set					(XFORM());
 	l_p2.set					(XFORM());
+	// COOP: the start point of a dropped item came from the hand bone of the 3D model, which differs between the local (first person) actor and a remote copy (0.6-0.8 m behind the body for the local one), so the throw looked different on each machine. In coop start every actor drop from the same place: actor position + 0.25 m along the view direction.
+	if (!IsGameTypeSingle() && H_Parent() && H_Parent()->cast_actor())
+	{
+		Fvector coop_ov;
+		if (!ActivationSpeedOverriden(coop_ov, false))
+		{
+			Fvector coop_d = H_Parent()->Direction(); coop_d.y = 0.f; coop_d.normalize_safe();
+			const Fvector coop_pp = H_Parent()->Position();
+			const float coop_dx = coop_pp.x + coop_d.x * 0.25f - l_p1.c.x;
+			const float coop_dz = coop_pp.z + coop_d.z * 0.25f - l_p1.c.z;
+			l_p1.c.x += coop_dx; l_p1.c.z += coop_dz; l_p2.c.x += coop_dx; l_p2.c.z += coop_dz;
+		}
+	}
 	l_fw.mul					(2.f);
 	l_p2.c.add					(l_fw);
 
@@ -242,6 +255,7 @@ void CPhysicsShellHolder::activate_physic_shell()
 		m_pPhysicsShell->set_LinearVel(l_fw);
 	}
 	m_pPhysicsShell->GetGlobalTransformDynamic(&XFORM());
+
 
 	if(H_Parent()&&H_Parent()->Visual())
 	{
