@@ -13,6 +13,9 @@
 #include "WeaponKnife.h"
 #include "Silencer.h"
 #include "../../xrUI/UIHelper.h"
+#include "../GamePersistent.h" // COOP
+// COOP: the weapon info window (ammo block, damage functor) behaves as in solo in FreeMP too
+static bool coop_wpn_ui_solo() { return IsGameTypeSingle() || (g_pGamePersistent && g_pGamePersistent->GameType() == eGameIDFreeMP); }
 
 struct SLuaWpnParams
 {
@@ -136,7 +139,7 @@ void CUIWpnParams::InitFromXml(CUIXml& xml_doc)
 	m_progressHandling.InitFromXml	( xml_doc, "wpn_params:progress_handling" );
 	m_progressRPM.InitFromXml		( xml_doc, "wpn_params:progress_rpm" );
 
-	if(IsGameTypeSingle())
+	if(coop_wpn_ui_solo())
 	{
 		if (xml_doc.NavigateToNode("wpn_params:static_ammo"))
 			m_stAmmo = UIHelper::CreateStatic(xml_doc, "wpn_params:static_ammo", this);
@@ -173,7 +176,7 @@ void CUIWpnParams::SetInfo(CInventoryItem* slot_wpn, CInventoryItem& cur_wpn)
 	float cur_rpm = iFloor(g_lua_wpn_params->m_functorRPM(cur_section, str_upgrades) * 53.0f) / 53.0f;
 	float cur_accur = iFloor(g_lua_wpn_params->m_functorAccuracy(cur_section, str_upgrades) * 53.0f) / 53.0f;
 	float cur_hand = iFloor(g_lua_wpn_params->m_functorHandling(cur_section, str_upgrades) * 53.0f) / 53.0f;
-	float cur_damage = (IsGameTypeSingle()) ?
+	float cur_damage = (coop_wpn_ui_solo()) ?
 		iFloor(g_lua_wpn_params->m_functorDamage(cur_section, str_upgrades) * 53.0f) / 53.0f
 		: iFloor(g_lua_wpn_params->m_functorDamageMP(cur_section, str_upgrades) * 53.0f) / 53.0f;
 
@@ -191,7 +194,7 @@ void CUIWpnParams::SetInfo(CInventoryItem* slot_wpn, CInventoryItem& cur_wpn)
 		slot_rpm = iFloor(g_lua_wpn_params->m_functorRPM(slot_section, str_upgrades) * 53.0f) / 53.0f;
 		slot_accur = iFloor(g_lua_wpn_params->m_functorAccuracy(slot_section, str_upgrades) * 53.0f) / 53.0f;
 		slot_hand = iFloor(g_lua_wpn_params->m_functorHandling(slot_section, str_upgrades) * 53.0f) / 53.0f;
-		slot_damage = (IsGameTypeSingle()) ?
+		slot_damage = (coop_wpn_ui_solo()) ?
 			iFloor(g_lua_wpn_params->m_functorDamage(slot_section, str_upgrades) * 53.0f) / 53.0f
 			: iFloor(g_lua_wpn_params->m_functorDamageMP(slot_section, str_upgrades) * 53.0f) / 53.0f;
 	}
@@ -201,7 +204,7 @@ void CUIWpnParams::SetInfo(CInventoryItem* slot_wpn, CInventoryItem& cur_wpn)
 	m_progressHandling.SetTwoPos(cur_hand, slot_hand);
 	m_progressRPM.SetTwoPos(cur_rpm, slot_rpm);
 
-	if (IsGameTypeSingle())
+	if (coop_wpn_ui_solo())
 	{
 		CWeapon* weapon = cur_wpn.cast_weapon();
 		if (!weapon)
