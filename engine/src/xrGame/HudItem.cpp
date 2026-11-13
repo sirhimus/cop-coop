@@ -650,7 +650,7 @@ bool CHudItem::TryPlayAnimIdle()
 			u32 state = pActor->GetMovementState(eReal);
 			if (state & ACTOR_DEFS::EMoveCommand::mcSprint)
 			{
-				if (!m_bSwitchSprint && m_eAnimationsFlags.test(EAnimationsFlags::af_sprint_in_out))
+				if (!m_bSwitchSprint && m_eAnimationsFlags.test(EAnimationsFlags::af_sprint_in_out) && !(!IsGameTypeSingle() && OnClient())) // COOP: a pure client cannot SwitchState (server owns weapon states), so it would play nothing; use the plain sprint animation instead
 				{
 					SwitchState(eSprintStart);
 					return true;
