@@ -1554,6 +1554,20 @@ void CActor::UpdateCL()
 
 	if (HudAnimator() && this == Actor()) { HudAnimator()->Update(); }
 
+	// COOP: close the backpack animation once the inventory window is closed (done by the Lua addon in solo).
+	if (!IsGameTypeSingle() && HudAnimator() && this == Actor())
+	{
+		static bool s_coop_bp_closing = false;
+		if (!HudAnimator()->IsActive())
+			s_coop_bp_closing = false;
+		else if (!s_coop_bp_closing && HudAnimator()->GetSection() == "pf_hoc_backpack_open" && CurrentGameUI() && !CurrentGameUI()->ActorMenu().IsShown())
+		{
+			s_coop_bp_closing = true;
+			if (!HudAnimator()->StartCloseMotion())
+				HudAnimator()->StopAnimator();
+		}
+	}
+
 	Device.hudViewportData.IsElectronicsProblemsDecreasing = IsElectronicsProblemsDecreasing();
 	Device.hudViewportData.CurrentElectronicsProblemsCnt = CurrentElectronicsProblemsCnt();
 	Device.hudViewportData.TargetElectronicsProblemsCnt = TargetElectronicsProblemsCnt();

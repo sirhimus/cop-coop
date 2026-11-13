@@ -261,6 +261,13 @@ bool CUIGameCustom::ShowActorMenu()
 			if (ai().script_engine().functor("pf_hoc_backpack.on_inventory_open_request", inventoryOpening))
 				inventoryOpening();
 		}
+		// COOP: the backpack animation addon is driven from Lua (db.actor / update callback), which do not exist in FreeMP: start the same animator from here.
+		if (!IsGameTypeSingle())
+		{
+			CActor* coop_a = pIOActor->cast_actor();
+			if (coop_a && coop_a == Actor() && coop_a->g_Alive() && !coop_a->inventory_disabled() && coop_a->HudAnimator() && !coop_a->HudAnimator()->IsActive() && pSettings->section_exist("pf_hoc_backpack_open"))
+				coop_a->StartAnimator("pf_hoc_backpack_open");
+		}
 		m_ActorMenu->SetMenuMode	(mmInventory);
 		m_ActorMenu->ShowDialog		(true);
 	}
