@@ -1,5 +1,6 @@
 #include "StdAfx.h"
 #include "Weapon.h"
+#include "WeaponMagazined.h" // COOP
 #include "entity_alive.h"
 #include "inventory_item_impl.h"
 #include "Inventory.h"
@@ -1295,6 +1296,17 @@ void CWeapon::OnEvent(NET_Packet& P, u16 type)
 		{
 			u8				state;
 			P.r_u8			(state);
+			// COOP: markers from the server for REMOTE copies of a weapon (never real states): 0xFD = fire mode (queue size), 0xFE = trigger released
+			if (state == 0xFD || state == 0xFE)
+			{
+				if (OnClient() && H_Parent() && H_Parent()->Remote())
+				{
+					const u8 coop_v = P.r_u8();
+					if (state == 0xFE) bWorking = false;
+					else if (CWeaponMagazined* coop_wm = smart_cast<CWeaponMagazined*>(this)) coop_wm->SetQueueSize((s8)coop_v);
+				}
+				break;
+			}
 			P.r_u8			(m_sub_state);		
 //			u8 NewAmmoType = 
 				P.r_u8();

@@ -435,6 +435,7 @@ void CWeaponMagazined::FireStart()
 
 				inherited::FireStart();
 				R_ASSERT(parent);
+				if (!IsGameTypeSingle() && OnServer() && H_Parent() && H_Parent()->cast_actor() && m_pInventory && CHudItem::object().Local() && !CHudItem::object().getDestroy()) { NET_Packet coop_P; CHudItem::object().u_EventGen(coop_P, GE_WPN_STATE_CHANGE, CHudItem::object().ID()); coop_P.w_u8(0xFD); coop_P.w_u8((u8)m_iQueueSize); CHudItem::object().u_EventSend(coop_P, net_flags(TRUE, TRUE, FALSE, TRUE)); } // COOP: tell remote copies our fire mode (queue size) before the fire state arrives
 				SwitchState(eFire);
 			}
 		}
@@ -479,6 +480,7 @@ void CWeaponMagazined::FireStart()
 void CWeaponMagazined::FireEnd() 
 {
 	inherited::FireEnd();
+	if (!IsGameTypeSingle() && OnServer() && H_Parent() && H_Parent()->cast_actor() && m_pInventory && CHudItem::object().Local() && !CHudItem::object().getDestroy()) { NET_Packet coop_P; CHudItem::object().u_EventGen(coop_P, GE_WPN_STATE_CHANGE, CHudItem::object().ID()); coop_P.w_u8(0xFE); coop_P.w_u8((u8)0); CHudItem::object().u_EventSend(coop_P, net_flags(TRUE, TRUE, FALSE, TRUE)); } // COOP: tell remote copies the trigger was released (server keeps eFire until the animation ends)
 
 	const static bool isAutoreload = EngineExternal()[EEngineExternalGame::EnableAutoreload];
 	if (isAutoreload && H_Parent())
