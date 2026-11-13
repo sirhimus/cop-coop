@@ -523,7 +523,7 @@ CWound* CEntityCondition::ConditionHit(SHit* pHDS)
 		Msg("%s hitted in %s with %f[%f]", m_object->Name(), PKinematics(m_object->Visual())->LL_BoneName_dbg(pHDS->boneID), m_fHealthLost*100.0f, hit_power_org);
 	}
 	//раны добавляются только живому
-	if (m_object->cast_actor()) Msg("[coop-bleed] hit on %s type=%d power=%.4f addwound=%d health=%.3f", m_object->Name(), (int)pHDS->hit_type, hit_power, (int)bAddWound, GetHealth()); /* COOP: temporary diagnostic */ if( bAddWound && GetHealth()>0 )
+	if( bAddWound && GetHealth()>0 )
 	{
 		return AddWound(hit_power*m_fWoundBoneScale, pHDS->hit_type, pHDS->boneID);
 	}else{
