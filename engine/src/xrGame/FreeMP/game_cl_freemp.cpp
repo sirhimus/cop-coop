@@ -144,6 +144,12 @@ bool game_cl_freemp::OnKeyboardPress(int key)
 {
 	switch (key)
 	{
+	// COOP: voting is disabled on the server; swallow its keys so no 'voting unavailable' message is shown
+	case kVOTE_BEGIN:
+	case kVOTE:
+	case kVOTEYES:
+	case kVOTENO:
+		return true;
 	case kVOICE_CHAT:
 	{
 		if (local_player && !local_player->testFlag(GAME_PLAYER_FLAG_VERY_VERY_DEAD))

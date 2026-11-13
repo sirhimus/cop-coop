@@ -24,7 +24,7 @@ BOOL	net_sv_control_hit	= FALSE		;
 BOOL	g_bCollectStatisticData = TRUE;
 //-----------------------------------------------------------------
 u32		g_sv_base_dwRPointFreezeTime	= 0;
-int		g_sv_base_iVotingEnabled		= 0x00ff;
+int		g_sv_base_iVotingEnabled		= 0x0000; // COOP: voting is off by default (no F5 vote in coop)
 //-----------------------------------------------------------------
 
 xr_token	round_end_result_str[]=
@@ -469,6 +469,7 @@ void	game_sv_GameState::ReadOptions				(shared_str &options)
 		Console->ExecuteScript(MAPROT_LIST);
 	
 	g_sv_base_iVotingEnabled = get_option_i(*options,"vote",(g_sv_base_iVotingEnabled));
+	g_sv_base_iVotingEnabled = 0; // COOP: voting is always off in coop (ignore saved sv_vote_enabled from user.ltx)
 	//---------------------------
 	//Convert old vote param
 	if (g_sv_base_iVotingEnabled != 0)
