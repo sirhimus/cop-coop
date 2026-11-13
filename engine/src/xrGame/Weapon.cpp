@@ -1160,6 +1160,19 @@ void CWeapon::net_Import(NET_Packet& P)
 	u8 flags				= 0;
 	P.r_u8					(flags);
 
+    // COOP: on a pure client the inventory copy of a REMOTE actor does not learn about slot moves made on the host (late join, manual
+    // moves). The server keeps updating only the weapon that is really active on the host (need_upd flag), so put that weapon into its slot.
+    if (!IsGameTypeSingle() && OnClient() && flags && m_pInventory && H_Parent() && H_Parent()->Remote() && H_Parent()->cast_actor())
+    {
+        const u16 coop_slot = BaseSlot();
+        PIItem coop_old = (coop_slot != NO_ACTIVE_SLOT) ? m_pInventory->ItemFromSlot(coop_slot) : nullptr;
+        if (coop_slot != NO_ACTIVE_SLOT && coop_old != this)
+        {
+            if (coop_old) m_pInventory->Ruck(coop_old, true);
+            m_pInventory->Slot(coop_slot, this, true, true);
+        }
+    }
+
 	u16 ammo_elapsed = 0;
 	P.r_u16					(ammo_elapsed);
 
