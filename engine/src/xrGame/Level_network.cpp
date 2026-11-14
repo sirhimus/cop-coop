@@ -332,7 +332,7 @@ struct _NetworkProcessor	: public pureFrame
 
 pureFrame*	g_pNetProcessor	= &NET_processor;
 
-const int ConnectionTimeOut = 60000; //1 min
+const int ConnectionTimeOut = 300000; //5 min // COOP: was 60000 (1 min); the host may still be loading the level when the client connects
 
 BOOL CLevel::Connect2Server(LPCSTR options)
 {

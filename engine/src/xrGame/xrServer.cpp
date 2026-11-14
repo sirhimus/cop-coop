@@ -868,11 +868,11 @@ u32 xrServer::OnMessage	(NET_Packet& P, ClientID sender)			// Non-Zero means bro
 		}break;
 	case M_SECURE_KEY_SYNC:
 		{
-			PerformSecretKeysSyncAck(CL, P);
+			if (CL) PerformSecretKeysSyncAck(CL, P); /* COOP: client may already be gone (disconnected while the host is loading), CL is null then */
 		}break;
 	case M_SECURE_MESSAGE:
 		{
-			OnSecureMessage(P, CL);
+			if (CL) OnSecureMessage(P, CL); /* COOP: same as above */
 		}break;
 	case M_SCRIPT_EVENT:
 	{
