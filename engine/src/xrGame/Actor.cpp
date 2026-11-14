@@ -2164,7 +2164,7 @@ void CActor::shedule_Update	(u32 DT)
 		{
 			if (IsPlayerPtr != nullptr)
 			{
-				if (!IsPlayerPtr->IsWaunded)
+				if (!IsPlayerPtr->IsWaunded && IsPlayerPtr->g_Alive()) // COOP: a dead player stays a lootable person (corpse search window); only live non-wounded players are skipped
 				{
 					m_pPersonWeLookingAt = nullptr;
 				}

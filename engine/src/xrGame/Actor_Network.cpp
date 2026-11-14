@@ -754,6 +754,9 @@ BOOL CActor::net_Spawn		(CSE_Abstract* DC)
 
 void CActor::net_Destroy	()
 {
+        // COOP: close the loot window if it is looking at this actor (corpse removed by timer). The window keeps a raw partner pointer: crashed with 'pure virtual function call'.
+        if (CurrentGameUI() && CurrentGameUI()->ActorMenu().IsShown() && CurrentGameUI()->ActorMenu().GetPartner() == static_cast<CInventoryOwner*>(this))
+                CurrentGameUI()->HideShownDialogs();
 	inherited::net_Destroy	();
 
 	if (m_holder_id != ALife::_OBJECT_ID(-1))
