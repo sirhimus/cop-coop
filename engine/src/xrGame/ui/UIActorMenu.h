@@ -127,6 +127,7 @@ protected:
 
 	CInventoryOwner*			m_pActorInvOwner = nullptr;
 	CInventoryOwner*			m_pPartnerInvOwner = nullptr;
+        u32                                     m_coop_dead_state = 0; // COOP: corpse inventory state for the live refresh of the loot window
 	CInventoryBox*				m_pInvBox = nullptr;
 
 	CUITextWnd*					m_ActorMoney = nullptr;
@@ -292,6 +293,7 @@ protected:
 	void						DeInitUpgradeMode			();
 	void						InitDeadBodySearchMode		();
 	void						DeInitDeadBodySearchMode	();
+        void                                    CoopRefreshDeadBodyList         (); // COOP: rebuild the corpse list when another player changed the corpse
 
 	void						CurModeToScript				();
 	void						RepairEffect_CurItem		();

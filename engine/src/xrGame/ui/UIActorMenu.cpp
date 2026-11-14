@@ -294,11 +294,12 @@ void CUIActorMenu::Update()
 			break;
 		}
 	case mmDeadBodySearch:
-		{
-			CheckDistance();
-			break;
-		}
-	default: R_ASSERT(0); break;
+                {
+                        CoopRefreshDeadBodyList(); // COOP: live refresh of the corpse list
+                        CheckDistance();
+                        break;
+                }
+        default: R_ASSERT(0); break;
 	}
 	
 	inherited::Update();

@@ -468,6 +468,7 @@ protected:
 	CUsableScriptObject*	m_pUsableObject;
 	// Person we're looking at
 	CInventoryOwner*		m_pPersonWeLookingAt;
+        mutable u32                         m_coop_corpse_empty_since = 0; // COOP: moment (ms) when this corpse became empty, 0 = not empty
 	CHolderCustom*			m_pVehicleWeLookingAt;
 	CGameObject*			m_pObjectWeLookingAt;
 	CInventoryBox*			m_pInvBoxWeLookingAt;

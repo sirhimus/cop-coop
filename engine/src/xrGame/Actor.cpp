@@ -2552,6 +2552,36 @@ bool		CActor::use_bolts				() const
 
 int		g_iCorpseRemove = 1;
 
+// COOP: a player corpse is removed only when (1) it is empty, (2) 5 minutes passed since it became empty, (3) no live player is within 40 m. Loot is never lost and the corpse never vanishes in front of players.
+static bool coop_corpse_can_remove(const CActor* corpse, u32& empty_since)
+{
+        const u32 COOP_CORPSE_EMPTY_TIME_MS = 5 * 60 * 1000;
+        const float COOP_CORPSE_SAFE_RADIUS = 40.f;
+
+        if (!corpse->inventory().m_all.empty())
+        {
+                empty_since = 0;
+                return false;
+        }
+        if (empty_since == 0)
+        {
+                empty_since = Device.dwTimeGlobal;
+                return false;
+        }
+        if (Device.dwTimeGlobal - empty_since < COOP_CORPSE_EMPTY_TIME_MS)
+                return false;
+        for (const auto& coop_kv : Game().players)
+        {
+                game_PlayerState* coop_ps = coop_kv.second;
+                if (!coop_ps)
+                        continue;
+                CActor* coop_pl = smart_cast<CActor*>(Level().Objects.net_Find(coop_ps->GameID));
+                if (coop_pl && coop_pl != corpse && coop_pl->g_Alive() && coop_pl->Position().distance_to(corpse->Position()) < COOP_CORPSE_SAFE_RADIUS)
+                        return false;
+        }
+        return true;
+}
+
 bool  CActor::NeedToDestroyObject() const
 {
 	if(IsGameTypeSingle())
@@ -2563,7 +2593,7 @@ bool  CActor::NeedToDestroyObject() const
 		if (g_Alive()) return false;
 		if (g_iCorpseRemove == -1) return false;
 		if (g_iCorpseRemove == 0 && m_bAllowDeathRemove) return true;
-		if(TimePassedAfterDeath()>m_dwBodyRemoveTime && m_bAllowDeathRemove)
+		if (m_bAllowDeathRemove && coop_corpse_can_remove(this, m_coop_corpse_empty_since)) /* COOP: was a plain timer, see coop_corpse_can_remove */
 			return true;
 		else
 			return false;

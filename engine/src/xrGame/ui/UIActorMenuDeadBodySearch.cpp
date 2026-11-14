@@ -122,6 +122,28 @@ void CUIActorMenu::InitDeadBodySearchMode()
 	UpdateDeadBodyBag();
 }
 
+// COOP: rebuild the corpse list when the corpse inventory changed (another player took or put an item). Not used in solo.
+void CUIActorMenu::CoopRefreshDeadBodyList()
+{
+        if (IsGameTypeSingle() || m_pPartnerInvOwner == nullptr)
+                return;
+
+        const CInventory& coop_inv = m_pPartnerInvOwner->inventory();
+        u32 coop_state = coop_inv.ModifyFrame() * 31u + static_cast<u32>(coop_inv.m_all.size());
+        if (coop_state == m_coop_dead_state)
+                return;
+        m_coop_dead_state = coop_state;
+
+        m_pDeadBodyBagList->ClearAll(true);
+
+        TIItemContainer coop_items;
+        m_pPartnerInvOwner->inventory().AddAvailableItems(coop_items, false);
+        std::sort(coop_items.begin(), coop_items.end(), InventoryUtilities::GreaterRoomInRuck);
+        for (PIItem coop_it : coop_items)
+                m_pDeadBodyBagList->SetItem(create_cell_item(coop_it));
+        UpdateDeadBodyBag();
+}
+
 void CUIActorMenu::DeInitDeadBodySearchMode()
 {
 	if (m_pPartnerInvOwner != nullptr)
