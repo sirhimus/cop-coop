@@ -8,6 +8,7 @@
 #   1-3  Esc menu like solo (no startup artwork, 3 hover zones, no duplicate EXIT button)
 #   4    F1 item spawner works in a FreeMP session (actor lookup, host-only spawn via
 #        the engine command coop_spawn_inv, no alife():create / pstor calls in coop)
+#   5    pf_copyright_music.script: no main-menu music in the in-game Esc menu of a coop session
 #
 # Usage (PowerShell):
 #   powershell -ExecutionPolicy Bypass -File apply_coop_patch.ps1 -GameDir "C:\Games\Chronicles of Pripyat" -DryRun
@@ -111,6 +112,18 @@ Plan-Regex $menuScr 'ui_main_menu.script: 3 hover zones in a loaded session' `
 # ---- Edit 3: remove the duplicate EXIT button from the in-game menu list ----
 Plan-XmlQuit $xml1 'ui_mm_main.xml: no btn_quit in menu_main_mm'
 Plan-XmlQuit $xml2 'ui_mm_main_16.xml: no btn_quit in menu_main_mm'
+
+# ---- Edit 5: no main-menu music in the in-game Esc menu of a coop session ----
+# pf_copyright_music treats "no alife()" as "main menu"; coop has a level but no alife.
+$musicScr = Join-Path $GameDir 'ixr_addons\zzzzzzzzzzzzzzzzzzzz_pf-yanov-radio\scripts\pf_copyright_music.script'
+Plan-Regex $musicScr 'pf_copyright_music.script: no menu music when a level is loaded' `
+    'COOP: no menu music in the in-game Esc menu' `
+    'if state\.menu_active and alife\(\) == nil then start_menu_music\(\) end' `
+    'if state.menu_active and alife() == nil and not level.present() then start_menu_music() end -- COOP: no menu music in the in-game Esc menu (coop has a level, but no alife)'
+Plan-Regex $musicScr 'pf_copyright_music.script: in-game Esc menu in a loaded session' `
+    'COOP: in-game Esc menu in coop' `
+    'if alife\(\) ~= nil then' `
+    'if alife() ~= nil or level.present() then -- COOP: in-game Esc menu in coop (no alife, level is loaded)'
 
 # ---- Edit 4: F1 item spawner in a FreeMP session ----
 $spw     = Join-Path $GameDir 'ixr_addons\zzzzzzzzzzzzzzz_pf-f1-item-spawner\scripts'
