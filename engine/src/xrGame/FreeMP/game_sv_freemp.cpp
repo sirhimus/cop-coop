@@ -721,6 +721,17 @@ void game_sv_freemp::Update()
 	}
 
 	DoSpawnList.clear();
+        // COOP: destroy the empty players bags queued by OnDetachPlayersBag (not inside OnDetach itself)
+        if (!m_coop_bags_to_destroy.empty())
+        {
+                xr_vector<u16> coop_bags;
+                coop_bags.swap(m_coop_bags_to_destroy);
+                for (u16 coop_bag_id : coop_bags)
+                {
+                        if (CSE_Abstract* coop_bag = get_entity_from_eid(coop_bag_id))
+                                DestroyGameItem(coop_bag);
+                }
+        }
 }
 
 BOOL game_sv_freemp::OnTouch(u16 eid_who, u16 eid_what, BOOL bForced)

@@ -104,7 +104,8 @@ void game_sv_freemp::OnDetachPlayersBag(CSE_ActorMP* actor, CSE_Abstract* item)
 	xr_vector<CSE_Abstract*>			to_reject;
 
 	// may be there is a sense to move next invokation into the ProcessDeath method...
-	FillDeathActorRejectItems(actor, to_reject);
+	const bool coop_keep_active_on_corpse = true; // COOP: item from the hands stays on the corpse (false = drop it as before)
+        if (!coop_keep_active_on_corpse) FillDeathActorRejectItems(actor, to_reject);
 
 	for (auto it = actor->children.cbegin(); it != it_e; ++it)
 	{
@@ -116,7 +117,7 @@ void game_sv_freemp::OnDetachPlayersBag(CSE_ActorMP* actor, CSE_Abstract* item)
 		if (std::find(to_reject.begin(), to_reject.end(), e_item) != to_reject.end())
 			continue;
 
-		if ((e_item->m_tClassID == CLSID_OBJECT_W_KNIFE) ||
+		if (xr_strcmp(e_item->name(), "wpn_binoc") == 0 || xr_strcmp(e_item->name(), "mp_wpn_binoc") == 0 || xr_strcmp(e_item->name(), "device_pda") == 0 || xr_strcmp(e_item->name(), "wpn_knife") == 0 || xr_strcmp(e_item->name(), "device_torch") == 0 || /* COOP: binoc and PDA are re-issued by the start kit on every spawn: destroy the old ones */ (e_item->m_tClassID == CLSID_OBJECT_W_KNIFE) ||
 			(e_item->m_tClassID == CLSID_DEVICE_TORCH) ||
 			(e_item->m_tClassID == CLSID_IITEM_BOLT))
 		{
@@ -126,7 +127,7 @@ void game_sv_freemp::OnDetachPlayersBag(CSE_ActorMP* actor, CSE_Abstract* item)
 		{
 			if (!smart_cast<CSE_ALifeItemCustomOutfit*>(e_item) && e_item->m_tClassID != CLSID_OBJECT_PLAYERS_BAG)
 			{
-				to_transfer.push_back(e_item);
+				// COOP: loot stays on the corpse (children of the dead actor) instead of moving into the bag
 			}
 		}
 	}
@@ -153,4 +154,5 @@ void game_sv_freemp::OnDetachPlayersBag(CSE_ActorMP* actor, CSE_Abstract* item)
 
 	for (const auto& el : to_reject)
 		RejectGameItem(el);
+        { xrCriticalSectionGuard coop_bag_guard(SpawnGuard); m_coop_bags_to_destroy.push_back(item->ID); } // COOP: the dropped bag is empty now (loot stays on the corpse): destroy it later from Update()
 }

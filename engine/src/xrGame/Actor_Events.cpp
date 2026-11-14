@@ -43,7 +43,7 @@ void CActor::OnEvent(NET_Packet& P, u16 type)
 			}
 		
 			CGameObject* _GO = Obj->cast_game_object();
-			if (!IsGameTypeSingle() && !g_Alive())
+			if (false) // COOP: a dead player (corpse) may receive items: the corpse is a container (was: dead player cannot take items)
 			{
 				Msg("! WARNING: dead player [%d][%s] can't take items [%d][%s]",
 					ID(), Name(), _GO->ID(), _GO->cNameSect().c_str());

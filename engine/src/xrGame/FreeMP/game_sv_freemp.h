@@ -56,4 +56,5 @@ public:
 private:
 	xr_hash_map<u64, xr_vector<shared_str>> DoSpawnList;
 	xrCriticalSection SpawnGuard;
+        xr_vector<u16> m_coop_bags_to_destroy; // COOP: empty players bags dropped on death, destroyed in Update()
 };
