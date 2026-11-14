@@ -1098,7 +1098,7 @@ void CActor::Die	(CObject* who)
 		start_tutorial		("game_over");
 	} else
 	{
-		cam_Set				(eacFixedLookAt);
+		cam_Set				(eacFixedLookAt); if (this == Actor() && CurrentGameUI()) CurrentGameUI()->HideShownDialogs(); // COOP: close inventory/PDA when the local player dies (solo does it in the IsGameTypeSingle branch)
 	}
 	
 	mstate_wishful	&=		~mcAnyMove;
