@@ -2168,6 +2168,10 @@ void CActor::shedule_Update	(u32 DT)
 				{
 					m_pPersonWeLookingAt = nullptr;
 				}
+                                else if (!IsPlayerPtr->g_Alive() && m_pPersonWeLookingAt && !m_pPersonWeLookingAt->deadbody_closed_status())
+                                {
+                                        m_sDefaultObjAction = m_sDeadCharacterUseAction; // COOP: show the search hint on a dead player's corpse
+                                }
 			}
 			else if (m_pUsableObject && m_pUsableObject->tip_text())
 			{
