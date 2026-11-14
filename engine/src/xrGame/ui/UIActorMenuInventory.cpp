@@ -131,6 +131,13 @@ void CUIActorMenu::SendEvent_Item2Ruck(PIItem pItem, u16 recipient)
 
 void CUIActorMenu::SendEvent_Item_Eat(PIItem pItem, u16 recipient)
 {
+        // COOP: a pure client uses an item on itself through the local animation path (like the hotkey): effect is applied locally, the server is notified from CEatableItem::EatableEffects
+        if (!IsGameTypeSingle() && Level().IsClient() && Actor() && recipient == Actor()->ID())
+        {
+                Actor()->inventory().ClientEat(pItem);
+                clear_highlight_lists();
+                return;
+        }
 	if(pItem->parent_id()!=recipient)
 		move_item_from_to			(pItem->parent_id(), recipient, pItem->object_id());
 

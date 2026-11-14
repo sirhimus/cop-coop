@@ -1192,7 +1192,7 @@ bool CInventory::Eat(PIItem pIItem)
 			return false;
 		}
 		
-		if (Actor()->m_inventory == this)
+		if (Actor() && CurrentGameUI() && Actor()->m_inventory == this) // COOP: the host may still be loading (no actor / UI yet) when a client eat event arrives
 		{
 			if (IsGameTypeSingle())
 				Actor()->callback(GameObject::eUseObject)(pIItem->cast_game_object()->lua_game_object());

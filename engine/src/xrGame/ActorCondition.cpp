@@ -93,6 +93,7 @@ void CActorCondition::LoadCondition(LPCSTR entity_section)
 	inherited::LoadCondition(entity_section);
 
 	LPCSTR						section = READ_IF_EXISTS(pSettings,r_string,entity_section,"condition_sect",entity_section);
+        if (!IsGameTypeSingle() && pSettings->section_exist("actor")) section = READ_IF_EXISTS(pSettings, r_string, "actor", "condition_sect", "actor"); // COOP: coop uses the solo condition section (all rates are per game second, time is scaled in UpdateConditionTime)
 
 	m_fJumpPower				= pSettings->r_float(section,"jump_power");
 	m_fStandPower				= pSettings->r_float(section,"stand_power");
@@ -332,7 +333,7 @@ void CActorCondition::UpdateBoosters()
 {
 	for (auto& booster : m_booster_influences)
 	{
-		booster.second.fBoostTime -= m_fDeltaTime / (IsGameTypeSingle() ? Level().GetGameTimeFactor() : 1.0f);
+		booster.second.fBoostTime -= m_fDeltaTime / (IsGameTypeSingle() ? Level().GetGameTimeFactor() : _max(Level().GetGameTimeFactor(), 1.0f)) /* COOP: in coop the delta time is scaled by the game time factor too */;
 		if (booster.second.fBoostTime <= 0.0f)
 		{
 			booster.second.fBoostTime = 0.0f;
@@ -685,8 +686,8 @@ void CActorCondition::reinit()
 {
 	inherited::reinit();
 	m_bLimping = false;
-	Satiety.Current = 1.0f;
-	Thirst.Current = 1.0f;
+	Satiety.Current = 0.7f; // COOP: start value in coop (solo: 1.0)
+	Thirst.Current = 0.7f; // COOP: start value in coop (solo: 1.0)
 }
 
 void CActorCondition::ChangeAlcohol(float value)
@@ -696,13 +697,13 @@ void CActorCondition::ChangeAlcohol(float value)
 
 void CActorCondition::ChangeSatiety(float value)
 {
-	Satiety.Current += value;
+	 Satiety.Current += value; // COOP: diag
 	clamp(Satiety.Current, 0.0f, 1.0f);
 }
 
 void CActorCondition::ChangeThirst(float value)
 {
-	Thirst.Current += value;
+	 Thirst.Current += value; // COOP: diag
 	clamp(Thirst.Current, 0.0f, 1.0f);
 }
 
@@ -726,22 +727,22 @@ void CActorCondition::BoostParameters(const SBooster& B)
 	{
 	case eBoostHpRestore:
 	{
-		m_fBoostHpRestore = B.fBoostValue * (IsGameTypeSingle() ? 1.f : 10.f); // COOP: condition time is real in coop (solo: game time x10), so boosters need x10
+		m_fBoostHpRestore = B.fBoostValue; // COOP: no extra multiplier, condition time is scaled like in solo
 		break;
 	}
 	case eBoostPowerRestore:
 	{
-		m_fBoostPowerRestore = B.fBoostValue * (IsGameTypeSingle() ? 1.f : 10.f); // COOP: x10, see above
+		m_fBoostPowerRestore = B.fBoostValue; // COOP: no extra multiplier, condition time is scaled like in solo
 		break;
 	}
 	case eBoostRadiationRestore:
 	{
-		m_fBoostRadiationRestore = B.fBoostValue * (IsGameTypeSingle() ? 1.f : 10.f); // COOP: x10, see above
+		m_fBoostRadiationRestore = B.fBoostValue; // COOP: no extra multiplier, condition time is scaled like in solo
 		break;
 	}
 	case eBoostBleedingRestore:
 	{
-		m_fBoostBleedingRestore = B.fBoostValue * (IsGameTypeSingle() ? 1.f : 10.f); // COOP: x10, see above
+		m_fBoostBleedingRestore = B.fBoostValue; // COOP: no extra multiplier, condition time is scaled like in solo
 		break;
 	}
 	case eBoostMaxWeight:

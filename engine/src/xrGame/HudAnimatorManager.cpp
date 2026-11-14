@@ -56,6 +56,9 @@ void CHudAnimatorManager::Load()
 	m_sLuaEndCallback = READ_IF_EXISTS(pSettings, r_string, m_section, "end_lua_callback", "null");
 }
 
+// COOP: a pure client restores the weapon through a server event, so for a moment after RestoreEquipment it still sees no weapon; do not treat that as "hidden"
+static bool s_coop_restore_inflight = false;
+static u32 s_coop_restore_tm = 0;
 void CHudAnimatorManager::Update()
 {
 	if (m_bNeedActivated)
@@ -72,6 +75,7 @@ void CHudAnimatorManager::Update()
 		}
 
 		bool wpn_hide = !g_player_hud->attached_item(0) && !m_actor->inventory().ActiveItem() && !m_actor->inventory().GetNextActiveSlot() && !m_actor->inventory().GetActiveSlot();
+                if (s_coop_restore_inflight) { if (m_actor->inventory().ActiveItem() || Device.dwTimeGlobal - s_coop_restore_tm > 1000) s_coop_restore_inflight = false; else wpn_hide = false; } // COOP: wait until the restored weapon is back, then hide it again for the use animation
 		if (wpn_hide && !g_player_hud->attached_item(1))
 		{
 			PlayMotion();
@@ -291,14 +295,14 @@ void CHudAnimatorManager::ProcessPendingInventoryUse()
 
 void CHudAnimatorManager::RestoreEquipment()
 {
-	if (m_iRestoreSlot > 0 && m_actor->inventory().ItemFromSlot(m_iRestoreSlot))
+        if (m_iRestoreSlot > 0 && m_actor->inventory().ItemFromSlot(m_iRestoreSlot))
 	{
 		if (Level().IsClient())
 		{
 			// COOP: ask the server to take the weapon out again
 			NET_Packet coop_P;
 			m_actor->u_EventGen(coop_P, GEG_PLAYER_ACTIVATE_SLOT, m_actor->ID());
-			coop_P.w_u16(u16(m_iRestoreSlot));
+			coop_P.w_u16(u16(m_iRestoreSlot)); s_coop_restore_inflight = true; s_coop_restore_tm = Device.dwTimeGlobal; // COOP: weapon restore requested from the server
 			m_actor->u_EventSend(coop_P);
 		}
 		else
@@ -391,7 +395,7 @@ void CHudAnimatorManager::OnAnimationEnd()
 		return;
 	}
 
-	StopAnimator();
+        StopAnimator();
 	ProcessPendingInventoryUse();
 	if (!IsActive())
 		RestoreEquipment();
