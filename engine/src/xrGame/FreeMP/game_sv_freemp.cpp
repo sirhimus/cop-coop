@@ -554,6 +554,11 @@ else
     Level().Server->entity_Destroy(e_entity);
 		inherited::OnPlayerDisconnect(id_who, Name, GameID);
 	}
+        else
+        {
+                // COOP: player quit while dead - let the normal timer remove the body (before this nothing ran and the corpse stayed forever)
+                AllowDeadBodyRemove(id_who, GameID);
+        }
 }
 
 void game_sv_freemp::OnPlayerKillPlayer(game_PlayerState* ps_killer, game_PlayerState* ps_killed, KILL_TYPE KillType, SPECIAL_KILL_TYPE SpecialKillType, CSE_Abstract* pWeaponA)
