@@ -115,7 +115,7 @@ DECLARE_ZONEMAXPOWER_PROTECTION_DELEGATE(eHitTypeExplosion);
 int GetActorPDAContactsName()	{return (int)GetActor()->GetPDA()->ActiveContactsNum();	        }
 const char* GetPlayerName()		{ return GetActor()->Name();					    			    }
 
-float GetPlayerHealth()			            { return GetActor() == nullptr ? 0.f : GetActor()->conditions().GetHealth();				    }
+float GetPlayerHealth() { if (GetActor() == nullptr) return 0.f; const float coop_h = GetActor()->conditions().GetHealth(); return coop_h > 0.99999f ? 1.f : coop_h; } // COOP: on a client health sits ~4e-7 below max, and floor(health*55)/55 in the HUD/inventory bars then drops the last division (blinking)
 float GetPlayerPsyHealth()		            { return GetActor() == nullptr ? 0.f : GetActor()->conditions().GetPsy();				        }
 float GetPlayerRad()			            { return GetActor() == nullptr ? 0.f : GetActor()->conditions().GetRadiation();			    }
 float GetPlayerPower()			            { return GetActor() == nullptr ? 0.f : GetActor()->conditions().GetPower();				    }
