@@ -93,7 +93,7 @@ void CActorCondition::LoadCondition(LPCSTR entity_section)
 	inherited::LoadCondition(entity_section);
 
 	LPCSTR						section = READ_IF_EXISTS(pSettings,r_string,entity_section,"condition_sect",entity_section);
-        if (!IsGameTypeSingle() && pSettings->section_exist("actor")) section = READ_IF_EXISTS(pSettings, r_string, "actor", "condition_sect", "actor"); // COOP: coop uses the solo condition section (all rates are per game second, time is scaled in UpdateConditionTime)
+        if (!IsGameTypeSingle() && pSettings->section_exist("actor")) { section = READ_IF_EXISTS(pSettings, r_string, "actor", "condition_sect", "actor"); psActorFlags.set(AF_DISABLE_CONDITION_TEST, FALSE); /* COOP: solo scripts clear this via level.show_indicators(); coop has no such script, so satiety/power regen etc. were disabled */ } // COOP: coop uses the solo condition section (all rates are per game second, time is scaled in UpdateConditionTime)
 
 	m_fJumpPower				= pSettings->r_float(section,"jump_power");
 	m_fStandPower				= pSettings->r_float(section,"stand_power");
@@ -491,7 +491,7 @@ void CActorCondition::UpdateSatiety()
 		clamp(Satiety.Current, 0.0f, 1.0f);
 	}
 
-	float satiety_health_koef = (Satiety.Current - Satiety.Critical) / (Satiety.Current >= Satiety.Critical ? 1 - Satiety.Critical : Satiety.Critical);
+	if (!CanBeHarmed() && !IsGameTypeSingle() && !psActorFlags.test(AF_DISABLE_CONDITION_TEST)) m_fDeltaPower += (Satiety.PowerBoost + m_fBoostPowerRestore) * Satiety.Current * m_fDeltaTime; /* COOP: pure client: CanBeHarmed() is server-only, but stamina is computed locally */ float satiety_health_koef = (Satiety.Current - Satiety.Critical) / (Satiety.Current >= Satiety.Critical ? 1 - Satiety.Critical : Satiety.Critical);
 	if (CanBeHarmed() && !psActorFlags.test(AF_DISABLE_CONDITION_TEST))
 	{
 		m_fDeltaHealth += Satiety.HealthBoost * satiety_health_koef * m_fDeltaTime;
@@ -511,7 +511,7 @@ void CActorCondition::UpdateThirst()
 		clamp(Thirst.Current, 0.0f, 1.0f);
 	}
 
-	float thirst_health_koef = (Thirst.Current - Thirst.Critical) / (Thirst.Current >= Thirst.Critical ? 1 - Thirst.Critical : Thirst.Critical);
+	if (!CanBeHarmed() && !IsGameTypeSingle() && !psActorFlags.test(AF_DISABLE_CONDITION_TEST)) m_fDeltaPower += Thirst.PowerBoost * Thirst.Current * m_fDeltaTime; /* COOP: see UpdateSatiety */ float thirst_health_koef = (Thirst.Current - Thirst.Critical) / (Thirst.Current >= Thirst.Critical ? 1 - Thirst.Critical : Thirst.Critical);
 	if (CanBeHarmed() && !psActorFlags.test(AF_DISABLE_CONDITION_TEST))
 	{
 		m_fDeltaHealth += Thirst.HealthBoost * thirst_health_koef * m_fDeltaTime;
@@ -531,7 +531,7 @@ void CActorCondition::UpdateSleepiness()
 		clamp(Sleepiness.Current, 0.0f, 1.0f);
 	}
 
-	float SleepinessHealthKoef = ((1.f - Sleepiness.Current) - Sleepiness.Critical) / (Sleepiness.Current < Sleepiness.Critical ? 1 - Sleepiness.Critical : Sleepiness.Critical);
+	if (!CanBeHarmed() && !IsGameTypeSingle() && !psActorFlags.test(AF_DISABLE_CONDITION_TEST)) m_fDeltaPower += Sleepiness.PowerBoost * (1.f - Sleepiness.Current) * m_fDeltaTime; /* COOP: see UpdateSatiety */ float SleepinessHealthKoef = ((1.f - Sleepiness.Current) - Sleepiness.Critical) / (Sleepiness.Current < Sleepiness.Critical ? 1 - Sleepiness.Critical : Sleepiness.Critical);
 	if (CanBeHarmed() && !psActorFlags.test(AF_DISABLE_CONDITION_TEST))
 	{
 		m_fDeltaHealth += Sleepiness.HealthBoost * SleepinessHealthKoef * m_fDeltaTime;
