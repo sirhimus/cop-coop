@@ -18,7 +18,7 @@ CAttachmentOwner::~CAttachmentOwner()
 
 void CAttachmentOwner::reload(LPCSTR section)
 {
-	if (!pSettings->line_exist(section, "attachable_items"))
+	if (section && !xr_strcmp(section, "mp_actor") && pSettings->line_exist("actor", "attachable_items")) section = "actor"; /* COOP: coop actor uses the solo attachable_items list (torch model on the head) */ if (!pSettings->line_exist(section, "attachable_items"))
 	{
 		m_attach_item_sections.clear();
 		return;
