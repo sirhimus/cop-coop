@@ -15,10 +15,19 @@ $ErrorActionPreference = 'Stop'
 
 $rel = @(
     'bin\xrGame.dll',
+    # COOP: exports g_script_errors_nonfatal (pure client logs Lua errors); must match xrGame.dll
+    'bin\xrScripts.dll',
     'bin\xrNetServer.dll',
     'gamedata\scripts\mp_game_cl.script',
     'gamedata\configs\mp\fmp_respawn_items.ltx',
-    'gamedata\levels\pripyat_full\level.game'
+    'gamedata\levels\pripyat_full\level.game',
+    # COOP: local-player actor binder (watch, exo HUD, solo update callbacks) + its config
+    'gamedata\scripts\coop_actor.script',
+    'gamedata\configs\mod_system_coop_actor.ltx',
+    # COOP: registers pripyat_full on the PDA map outside single player
+    'gamedata\configs\mod_game_coopmap.ltx',
+    # COOP: addon script with game_object == fixed (compare by id)
+    'ixr_addons\zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz_pf-guardian-compass-buffs\scripts\pf_guardian_compass_buffs.script'
 )
 
 $miss = @($rel | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Fork $_)) })

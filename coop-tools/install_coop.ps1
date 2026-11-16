@@ -7,7 +7,9 @@
 #        3) apply the edits. If step 1 fails, nothing is copied.
 
 param(
-    [Parameter(Mandatory = $true)][string]$GameDir
+    [Parameter(Mandatory = $true)][string]$GameDir,
+    # COOP: also build the A-Life level spawn (copy of gamedata\spawns\all.spawn, about 100 MB). Off by default.
+    [switch]$WithALife
 )
 
 $ErrorActionPreference = 'Stop'
@@ -48,6 +50,17 @@ foreach ($f in $files) {
     }
     Copy-Item -LiteralPath $f.FullName -Destination $dst -Force
     Write-Host "  copied: $rel"
+}
+
+if ($WithALife) {
+    $all = Join-Path $GameDir 'gamedata\spawns\all.spawn'
+    $al  = Join-Path $GameDir 'gamedata\levels\pripyat_full\alife.spawn'
+    if (-not (Test-Path -LiteralPath $all)) {
+        Write-Host "STOP: $all not found (start the game once from the launcher first)." -ForegroundColor Red
+        exit 1
+    }
+    Copy-Item -LiteralPath $all -Destination $al -Force
+    Write-Host "  A-Life: created gamedata\levels\pripyat_full\alife.spawn"
 }
 
 Write-Host "Step 3/3: applying the menu and F1 edits..."

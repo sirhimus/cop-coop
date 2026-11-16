@@ -6,6 +6,7 @@ echo and press Enter. Example: C:\Games\CoP COOP
 echo.
 set /p GD=Game folder:
 set GD=%GD:"=%
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install_coop.ps1" -GameDir "%GD%"
+if "%GD:~-1%"=="\" set GD=%GD:~0,-1%
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install_coop.ps1" -GameDir "%GD%" -WithALife
 echo.
 pause
