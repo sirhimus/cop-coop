@@ -89,5 +89,6 @@ public:
 };
 
 extern SCRIPTS_API CScriptEngine* g_pScriptEngine;
+extern SCRIPTS_API bool g_script_errors_nonfatal; // COOP: pure coop client logs Lua errors instead of crashing
 
 #include "script_engine_inline.h"

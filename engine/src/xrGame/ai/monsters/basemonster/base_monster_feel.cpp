@@ -179,86 +179,8 @@ void CBaseMonster::HitEntity(const CEntity *pEntity, float fDamage, float impuls
 			}
 		}
 
-		if ((OnClient() || IsGameTypeSingle()) && pEntityNC == Actor() && draw_hit_marks)
-		{
-			PROF_EVENT("BaseMonster/Animation/HitEntity");
-
-			SDrawStaticStruct* s = CurrentGameUI()->AddCustomStatic("monster_claws", false, 3.0f);
-			
-			float h1,p1;
-			Device.vCameraDirection.getHP	(h1,p1);
-			Fvector hd				= hit_dir;
-			hd.mul					(-1);
-			float d = -h1 + hd.getH	();
-			s->wnd()->SetHeading	(d);
-			Fvector2 wnd_pos = s->wnd()->GetWndPos();
-			wnd_pos.y	+= 400.0f*_cos(d);
-			wnd_pos.x	+= 500.0f*_sin(d);
-			s->wnd()->SetWndPos(wnd_pos);
-			
-			float time_to_lock		= fDamage * MAX_LOCK_TIME;
-			clamp					(time_to_lock, 0.f, MAX_LOCK_TIME);
-			Actor()->lock_accel_for	(int(time_to_lock * 1000));
-
-			//////////////////////////////////////////////////////////////////////////
-			//
-			//////////////////////////////////////////////////////////////////////////
-			
-			CEffectorCam* ce = Actor()->Cameras().GetCamEffector((ECamEffectorType)effBigMonsterHit);
-			if(!ce)
-			{
-				const shared_str&	eff_sect = pSettings->r_string(cNameSect(), "actor_hit_effect");	
-				if(eff_sect.c_str())
-				{
-					int id						= -1;
-					Fvector						cam_pos,cam_dir,cam_norm;
-					Actor()->cam_Active()->Get	(cam_pos,cam_dir,cam_norm);
-					cam_dir.normalize_safe		();
-					dir.normalize_safe			();
-
-					float ang_diff				= angle_difference	(cam_dir.getH(), dir.getH());
-					Fvector						cp;
-					cp.crossproduct				(cam_dir,dir);
-					bool bUp					=(cp.y>0.0f);
-
-					Fvector cross;
-					cross.crossproduct			(cam_dir, dir);
-					VERIFY						(ang_diff>=0.0f && ang_diff<=PI);
-
-					float _s1 = PI_DIV_8;
-					float _s2 = _s1+PI_DIV_4;
-					float _s3 = _s2+PI_DIV_4;
-					float _s4 = _s3+PI_DIV_4;
-
-					if(ang_diff<=_s1){
-						id = 2;
-					}else {
-						if(ang_diff>_s1 && ang_diff<=_s2){
-							id = (bUp)?5:7;
-						}else
-							if(ang_diff>_s2 && ang_diff<=_s3){
-								id = (bUp)?3:1;
-							}else
-								if(ang_diff>_s3 && ang_diff<=_s4){
-									id = (bUp)?4:6;
-								}else
-									if(ang_diff>_s4){
-										id = 0;
-									}else{
-										VERIFY(0);
-									}
-					}
-					
-					string64				sect_name;
-
-					xr_sprintf					(sect_name,"%s_%d",eff_sect.c_str(), id);
-					AddEffector				(Actor(), effBigMonsterHit, sect_name, fDamage);
-				}
-			}
-			//////////////////////////////////////////////////////////////////////////
-			
-
-		}
+		if ((OnClient() || IsGameTypeSingleCompatible()) && pEntityNC == Actor() && draw_hit_marks) // COOP: solo claws/camera effects also for the host in coop
+			PlayActorHitEffects(dir, hit_dir, fDamage);
 
 		Morale.on_attack_success();
 		
@@ -266,6 +188,89 @@ void CBaseMonster::HitEntity(const CEntity *pEntity, float fDamage, float impuls
 	}
 }
 
+
+// COOP: the effects of a monster bite on the victim's own screen (claws mark, camera shake). Moved out of HitEntity so that
+// the host (server + player) and a pure client in coop can play them too. Must be called on the machine of the victim.
+void CBaseMonster::PlayActorHitEffects(Fvector dir, Fvector hit_dir, float fDamage)
+{
+	CEntity* pEntityNC = Actor();
+	if (!pEntityNC) return;
+		PROF_EVENT("BaseMonster/Animation/HitEntity");
+
+		SDrawStaticStruct* s = CurrentGameUI()->AddCustomStatic("monster_claws", false, 3.0f);
+		
+		float h1,p1;
+		Device.vCameraDirection.getHP	(h1,p1);
+		Fvector hd				= hit_dir;
+		hd.mul					(-1);
+		float d = -h1 + hd.getH	();
+		s->wnd()->SetHeading	(d);
+		Fvector2 wnd_pos = s->wnd()->GetWndPos();
+		wnd_pos.y	+= 400.0f*_cos(d);
+		wnd_pos.x	+= 500.0f*_sin(d);
+		s->wnd()->SetWndPos(wnd_pos);
+		
+		float time_to_lock		= fDamage * MAX_LOCK_TIME;
+		clamp					(time_to_lock, 0.f, MAX_LOCK_TIME);
+		Actor()->lock_accel_for	(int(time_to_lock * 1000));
+
+		//////////////////////////////////////////////////////////////////////////
+		//
+		//////////////////////////////////////////////////////////////////////////
+		
+		CEffectorCam* ce = Actor()->Cameras().GetCamEffector((ECamEffectorType)effBigMonsterHit);
+		if(!ce)
+		{
+			const shared_str&	eff_sect = pSettings->r_string(cNameSect(), "actor_hit_effect");	
+			if(eff_sect.c_str())
+			{
+				int id						= -1;
+				Fvector						cam_pos,cam_dir,cam_norm;
+				Actor()->cam_Active()->Get	(cam_pos,cam_dir,cam_norm);
+				cam_dir.normalize_safe		();
+				dir.normalize_safe			();
+
+				float ang_diff				= angle_difference	(cam_dir.getH(), dir.getH());
+				Fvector						cp;
+				cp.crossproduct				(cam_dir,dir);
+				bool bUp					=(cp.y>0.0f);
+
+				Fvector cross;
+				cross.crossproduct			(cam_dir, dir);
+				VERIFY						(ang_diff>=0.0f && ang_diff<=PI);
+
+				float _s1 = PI_DIV_8;
+				float _s2 = _s1+PI_DIV_4;
+				float _s3 = _s2+PI_DIV_4;
+				float _s4 = _s3+PI_DIV_4;
+
+				if(ang_diff<=_s1){
+					id = 2;
+				}else {
+					if(ang_diff>_s1 && ang_diff<=_s2){
+						id = (bUp)?5:7;
+					}else
+						if(ang_diff>_s2 && ang_diff<=_s3){
+							id = (bUp)?3:1;
+						}else
+							if(ang_diff>_s3 && ang_diff<=_s4){
+								id = (bUp)?4:6;
+							}else
+								if(ang_diff>_s4){
+									id = 0;
+								}else{
+									VERIFY(0);
+								}
+				}
+				
+				string64				sect_name;
+
+				xr_sprintf					(sect_name,"%s_%d",eff_sect.c_str(), id);
+				AddEffector				(Actor(), effBigMonsterHit, sect_name, fDamage);
+			}
+		}
+		//////////////////////////////////////////////////////////////////////////
+}
 
 BOOL  CBaseMonster::feel_vision_isRelevant(CObject* O)
 {

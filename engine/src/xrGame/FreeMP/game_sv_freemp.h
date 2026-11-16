@@ -40,6 +40,8 @@ public:
 	virtual		void				OnPlayerKillPlayer(game_PlayerState* ps_killer, game_PlayerState* ps_killed, KILL_TYPE KillType, SPECIAL_KILL_TYPE SpecialKillType, CSE_Abstract* pWeaponA);
 	virtual		void				OnPlayerRepairItem(NET_Packet& P, ClientID const& clientID);
 	virtual		void				OnEvent(NET_Packet& tNetPacket, u16 type, u32 time, ClientID sender);
+	// COOP: register items created inside an online box in the A-Life registry (as game_sv_Single::OnCreate does)
+	virtual		void				OnCreate(u16 id_who);
 
 	virtual		void				Update();
 

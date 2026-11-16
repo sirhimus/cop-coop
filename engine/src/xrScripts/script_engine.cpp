@@ -53,6 +53,8 @@ int CScriptEngine::lua_panic			(lua_State *L)
 	return			(0);
 }
 
+SCRIPTS_API bool g_script_errors_nonfatal = false; // COOP
+
 void CScriptEngine::lua_error			(lua_State *L)
 {
 	print_output(L, "", LUA_ERRRUN);
@@ -60,6 +62,7 @@ void CScriptEngine::lua_error			(lua_State *L)
 	g_pScriptEngine->on_error	(L);
 
 #if !XRAY_EXCEPTIONS
+	if (g_script_errors_nonfatal) { Msg("! [coop] LUA error ignored (client): %s", lua_tostring(L,-1) ? lua_tostring(L,-1) : ""); return; } // COOP
 	Debug.fatal				(DEBUG_INFO,"LUA error: %s",lua_tostring(L,-1));
 	g_pScriptEngine->print_stack();
 #else
@@ -74,6 +77,7 @@ int CScriptEngine::lua_pcall_failed(lua_State* L)
 	g_pScriptEngine->on_error(L);
 
 #if !XRAY_EXCEPTIONS
+	if (!g_script_errors_nonfatal) // COOP: pure client ignores Lua errors
 	Debug.fatal(DEBUG_INFO, "LUA error: %s", lua_isstring(L, -1) ? lua_tostring(L, -1) : "");
 #endif
 	if (lua_isstring(L, -1))

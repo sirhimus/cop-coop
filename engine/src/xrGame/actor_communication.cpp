@@ -123,6 +123,9 @@ void CActor::TryToTalk()
 
 void CActor::RunTalkDialog(CInventoryOwner* talk_partner, bool disable_break)
 {
+	// COOP: a pure client has no alife data for NPC dialogs (empty dialog id -> fatal in CPhraseDialog). Talk/trade for clients is a separate task.
+	if (!IsGameTypeSingle() && !OnServer())
+		return;
 	//предложить поговорить с нами
 	if(talk_partner->OfferTalk(this))
 	{	

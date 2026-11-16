@@ -192,6 +192,9 @@ void game_sv_freemp::sls_default()
 		const bool has_section = pSettings->section_exist(s_name);
 		LPCSTR cls = (has_section && pSettings->line_exist(s_name, "class")) ? pSettings->r_string(s_name, "class") : "";
 		const bool is_item = has_section && pSettings->line_exist(s_name, "inv_weight");
+		// COOP: with A-Life running the simulator already creates its own copies of the ladders (O_CLMBL) from alife.spawn;
+		// two overlapping copies break climbing, so skip the level.spawn ones.
+		if (ai().get_alife() && (0 == xr_strcmp(cls, "O_CLMBL") || 0 == xr_strcmp(cls, "O_BRKBL") || 0 == xr_strcmp(cls, "SO_HLAMP") || 0 == xr_strcmp(cls, "Z_CFIRE"))) { ++skipped; continue; } // COOP: verified duplicates (counts 896/119/32/22 match A-Life copies)
 		if (!(is_item || wanted_class(cls)))
 		{
 			++skipped;
@@ -751,4 +754,33 @@ BOOL game_sv_freemp::OnTouch(u16 eid_who, u16 eid_what, BOOL bForced)
 	}
 
 	return TRUE;
+}
+
+// COOP: with A-Life active, an item created by script (alife():create) inside an online inventory box goes through
+// Process_spawn and is NOT put into the A-Life object registry in coop (game_sv_mp has no OnCreate). Scripts then
+// cannot find it by alife():object(id) (stash notes/photo cards were duplicated every tick). Register only such
+// parented items, like game_sv_Single::OnCreate does for boxes and traders.
+void game_sv_freemp::OnCreate(u16 id_who)
+{
+	if (!ai().get_alife())
+		return;
+
+	CSE_Abstract* e_who = get_entity_from_eid(id_who);
+	if (!e_who || !e_who->m_bALifeControl || e_who->ID_Parent == 0xffff)
+		return;
+
+	CSE_ALifeObject* alife_object = smart_cast<CSE_ALifeObject*>(e_who);
+	if (!alife_object)
+		return;
+
+	CSE_ALifeDynamicObject* parent = ai().alife().objects().object(alife_object->ID_Parent, true);
+	if (!parent || !smart_cast<CSE_ALifeInventoryBox*>(parent))
+		return;
+
+	// already known to the registry (registered by the A-Life itself)
+	if (ai().alife().objects().object(alife_object->ID, true))
+		return;
+
+	alife_object->m_bOnline = true;
+	alife().create(alife_object);
 }

@@ -32,7 +32,7 @@ u32 get_rank(const shared_str &section)
 		}
 	}
 
-	if (IsGameTypeSingle() && res < 0) {
+	if ((IsGameTypeSingle() || IsGameTypeSingleCompatible()) && res < 0) { // COOP: coop uses solo stalker AI (weapon rank lookup), unknown weapons must not be fatal
 		return 0;
 	}
 

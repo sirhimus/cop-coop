@@ -515,6 +515,7 @@ luabind::object CScriptStorage::name_space(LPCSTR namespace_name)
 	}
 }
 
+extern SCRIPTS_API bool g_script_errors_nonfatal; // COOP
 struct raii_guard 
 {
 	int m_error_code;
@@ -524,7 +525,7 @@ struct raii_guard
 	raii_guard	(int error_code, LPCSTR const& m_description) : m_error_code(error_code), m_error_description(m_description) {}
 	~raii_guard()
 	{
-		if (!m_error_code)
+		if (!m_error_code || g_script_errors_nonfatal) // COOP: pure client logs Lua errors, no assert
 			return;
 
 		R_ASSERT2(!m_error_code, m_error_description);

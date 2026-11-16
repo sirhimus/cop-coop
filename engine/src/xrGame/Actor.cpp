@@ -754,6 +754,14 @@ void	CActor::Hit(SHit* pHDS)
 			HitMark			(HDS.damage(), HDS.dir, HDS.who, HDS.bone(), HDS.p_in_bone_space, HDS.impulse, HDS.hit_type);
 	}
 
+	// COOP: a monster bite must show claws/camera shake on the victim's own screen. The host does it in CBaseMonster::HitEntity;
+	// a pure client learns about the bite only through this hit event.
+	if (!IsGameTypeSingle() && !OnServer() && !g_dedicated_server && g_Alive() && Level().CurrentEntity() == this && HDS.hit_type == ALife::eHitTypeWound)
+	{
+		if (CBaseMonster* coop_mon = smart_cast<CBaseMonster*>(HDS.who))
+			coop_mon->PlayActorHitEffects(HDS.dir, HDS.dir, HDS.damage());
+	}
+
 	if (IsGameTypeSingle())
 	{
 		if (GodMode())
@@ -992,12 +1000,41 @@ void CActor::HitSignal(float perc, Fvector& vLocalDir, CObject* who, s16 element
 	}
 }
 void start_tutorial(LPCSTR name);
+#include "game_sv_mp.h" // COOP
+
 void CActor::Die	(CObject* who)
 {
 #ifdef DEBUG
 	Msg("--- Actor [%s] dies !", this->Name());
 #endif // #ifdef DEBUG
 	inherited::Die		(who);
+
+	// COOP: a player killed by a script (e.g. surge_manager: db.actor:kill(db.actor)) never went through the
+	// OnCritical*HealthLoss paths, so the server never marked it dead and space could not respawn it.
+	// Send the same PLAYER_KILLED event once if the server does not know yet that this player is dead.
+	// COOP: a dead player's body must not stay on the map as a live player marker (arrow + icon)
+	if (!IsGameTypeSingle() && !g_dedicated_server)
+	{
+		Level().MapManager().RemoveMapLocation("actor_location", ID());
+		Level().MapManager().RemoveMapLocation("actor_location_p", ID());
+	}
+
+	if (OnServer() && !IsGameTypeSingle() && Level().Server && Level().Server->game) // COOP
+	{
+		game_PlayerState* coop_ps = Level().Server->game->get_eid(ID());
+		if (coop_ps && !coop_ps->testFlag(GAME_PLAYER_FLAG_VERY_VERY_DEAD))
+		{
+			NET_Packet P;
+			u_EventGen(P, GE_GAME_EVENT, ID());
+			P.w_u16(GAME_EVENT_PLAYER_KILLED);
+			P.w_u16(u16(ID() & 0xffff));
+			P.w_u8(KT_HIT);
+			P.w_u16(who ? u16(who->ID() & 0xffff) : 0);
+			P.w_u16(0);
+			P.w_u8(SKT_NONE);
+			u_EventSend(P);
+		}
+	}
 
 	if (OnServer())
 	{	

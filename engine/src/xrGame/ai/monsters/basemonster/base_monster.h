@@ -193,6 +193,7 @@ public:
 															 bool				draw_hit_marks = true);
 
 	virtual	void			HitEntityInJump					(const CEntity *pEntity) {}
+			void			PlayActorHitEffects				(Fvector dir, Fvector hit_dir, float fDamage); // COOP
 
 	virtual	void			on_before_sell					(CInventoryItem *item);
 	virtual bool			unlimited_ammo					() override { return false; }

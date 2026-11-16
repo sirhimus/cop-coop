@@ -737,6 +737,7 @@ void CController::OnEvent(NET_Packet& P, u16 type)
 		u8 state;
 		P.r_u16(actor_id);
 		P.r_u8(state);
+		if (!Actor()) break; // COOP: spectator/client without actor must not dereference Actor()
 
 		if (state == 0 && actor_id == Actor()->ID())
 		{

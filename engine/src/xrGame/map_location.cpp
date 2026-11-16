@@ -399,7 +399,7 @@ void CMapLocation::UpdateSpot(CUICustomMap* map, CMapSpot* sp )
 	{
 		if (!IsUserDefined())
 		{
-			bool b_alife = !!ai().get_alife();
+			bool b_alife = !!ai().get_alife() && m_owner_se_object != nullptr; // COOP: coop objects (players, MP-spawned) have no A-Life entity
 			if (b_alife && m_flags.test(eHideInOffline) && !m_owner_se_object->m_bOnline)
 			{
 				return;

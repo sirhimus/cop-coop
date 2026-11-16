@@ -144,8 +144,23 @@ void CBaseMonster::SyncWrite(NET_Packet& Packet)
 
 	auto ik_anim_obj = Visual()->dcast_PKinematicsAnimated();
 
-	Packet << ik_anim_obj->ID_Cycle_Safe(m_anim_base->cur_anim_info().name).idx;
-	Packet << ik_anim_obj->ID_Cycle_Safe(m_anim_base->cur_anim_info().name).slot;
+	// COOP: send the motion that is ACTUALLY playing on the skeleton (newest blend of the 'default' part), not only the
+	// name from m_anim_base. Special attacks (controller psy attack, jumps, ...) are played through other controls and
+	// never reach m_anim_base, so remote clients did not see them. Falls back to the old behaviour if there is no blend.
+	MotionID coop_send = ik_anim_obj->ID_Cycle_Safe(m_anim_base->cur_anim_info().name);
+	{
+		const u16 coop_part = ik_anim_obj->LL_PartID("default");
+		const u32 coop_cnt = (coop_part != u16(-1)) ? ik_anim_obj->LL_PartBlendsCount(coop_part) : 0;
+		if (coop_cnt)
+		{
+			CBlend* coop_b = ik_anim_obj->LL_PartBlend(coop_part, coop_cnt - 1);
+			if (coop_b && coop_b->motionID.valid())
+				coop_send = coop_b->motionID;
+		}
+	}
+
+	Packet << coop_send.idx;
+	Packet << coop_send.slot;
 
 	float whealth = GetfHealth();
 	clamp(whealth, 0.f, 1.f);

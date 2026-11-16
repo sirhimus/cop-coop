@@ -1,6 +1,7 @@
 #include "StdAfx.h"
 #include "LevelGameDef.h"
 #include "ai_space.h"
+#include "../xrScripts/script_engine.h" // COOP
 #include "../xrScripts/script_process.h"
 #include "../xrScripts/script_engine.h"
 #include "../xrScripts/script_engine_space.h"
@@ -23,6 +24,10 @@ BOOL CLevel::Load_GameSpecific_Before()
 	g_pGamePersistent->SetLoadStageTitle("st_loading_ai_objects");
 	g_pGamePersistent->LoadTitle();
 	string_path fn_game;
+
+	// COOP: on a pure coop client (not the host) Lua errors from solo scripts are logged, not fatal
+	g_script_errors_nonfatal = (GamePersistent().GameType() != eGameIDSingle && !OnServer());
+	Msg("* [coop] Lua errors nonfatal on this machine: %d", (int)g_script_errors_nonfatal);
 
 	if (GamePersistent().GameType() != eGameIDSingle && OnClient() && FS.exist(fn_game, "$level$", "alife.spawn")) 
 	{
