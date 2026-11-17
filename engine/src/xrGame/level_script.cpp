@@ -355,6 +355,31 @@ void stop_weather_fx()
 	coop_mirror_wfx(2, "", 0.f); // COOP
 }
 
+// COOP: a client tells the host whether its player stands in a surge shelter (its own ray test); the host reads it with coop_cover_state
+static void coop_report_cover(bool covered)
+{
+	if (IsGameTypeSingle() || OnServer())
+		return;
+	CActor* coop_actor = smart_cast<CActor*>(Level().CurrentControlEntity());
+	if (!coop_actor)
+		return;
+	NET_Packet P;
+	CGameObject::u_EventGen(P, GE_GAME_EVENT, coop_actor->ID());
+	P.w_u16(game_sv_freemp::COOP_GAME_EVENT_COVER);
+	P.w_u8(covered ? 1 : 0);
+	CGameObject::u_EventSend(P);
+}
+
+// COOP: host only. -1 = unknown or stale report, 0 = exposed, 1 = in a shelter
+static int coop_cover_state(u16 actor_id)
+{
+	if (IsGameTypeSingle() || !OnServer() || !Level().Server)
+		return -1;
+	if (game_sv_freemp* coop_srv = smart_cast<game_sv_freemp*>(Level().Server->game))
+		return coop_srv->CoopGetCover(actor_id);
+	return -1;
+}
+
 void set_time_factor(float time_factor)
 {
 	if (!OnServer())
@@ -1577,6 +1602,8 @@ void CLevel::script_register(lua_State *L)
 		def("is_wfx_playing",					is_wfx_playing),
 		def("get_wfx_time",						get_wfx_time),
 		def("stop_weather_fx",					stop_weather_fx),
+		def("coop_report_cover",				coop_report_cover),
+		def("coop_cover_state",					coop_cover_state),
 
 		def("environment",						environment),
 		

@@ -645,6 +645,21 @@ void game_sv_freemp::OnEvent(NET_Packet& P, u16 type, u32 time, ClientID sender)
 		OnPlayerRepairItem(P, sender);
 		break;
 	}
+	case COOP_GAME_EVENT_COVER: // COOP: a client reports whether it stands in a surge shelter
+	{
+		const u8 covered = P.r_u8();
+		if (xrClientData* coop_cd = (xrClientData*)m_server->ID_to_client(sender))
+		{
+			if (coop_cd->ps)
+			{
+				SCoopCover coop_rec;
+				coop_rec.covered = covered;
+				coop_rec.time = Device.dwTimeGlobal;
+				m_coop_cover[coop_cd->ps->GameID] = coop_rec;
+			}
+		}
+		break;
+	}
 	case GAME_EVENT_MP_ACTOR_SPAWN:
 	{
 #ifdef IXR_MP_SQL
@@ -833,6 +848,17 @@ void game_sv_freemp::CoopSyncWfx(u8 action, LPCSTR name, float time)
 	P.w_stringZ(name ? name : "");
 	P.w_float(time);
 	u_EventSend(P);
+}
+
+// COOP: shelter state of a player as last reported by its client (stale after 4 s -> unknown)
+int game_sv_freemp::CoopGetCover(u16 actorId)
+{
+	auto it = m_coop_cover.find(actorId);
+	if (it == m_coop_cover.end())
+		return -1;
+	if (Device.dwTimeGlobal - it->second.time > 4000)
+		return -1;
+	return it->second.covered ? 1 : 0;
 }
 
 // COOP: single clock for the coop world = A-Life clock (same as game_sv_Single). Without A-Life: the plain MP clock.

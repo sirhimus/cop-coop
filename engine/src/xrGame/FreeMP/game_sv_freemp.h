@@ -48,6 +48,9 @@ public:
 	// COOP: weather effects (surge): action 0 = start, 1 = start from time, 2 = stop
 	static constexpr u32			COOP_GAME_EVENT_WFX = 0x434F5002u;
 	void							CoopSyncWfx(u8 action, LPCSTR name, float time);
+	// COOP: surge shelter state reported by every client (inside GE_GAME_EVENT; the u16 type is above the engine's own values)
+	static constexpr u16			COOP_GAME_EVENT_COVER = 0xC003;
+	int								CoopGetCover(u16 actorId); // -1 = unknown or stale, 0 = exposed, 1 = in a shelter
 	// COOP: one clock for the coop world = the A-Life clock (as game_sv_Single does); clients get it in net_Export_GameTime
 	using inherited::SetGameTimeFactor;
 	using inherited::SetEnvironmentGameTimeFactor;
@@ -79,4 +82,6 @@ private:
 	u32 m_coop_weather_next = 0;
 	shared_str m_coop_wfx_name; // COOP: weather effect running on the host (re-sent now and then for late joiners)
 	u32 m_coop_wfx_next = 0;
+	struct SCoopCover { u8 covered; u32 time; }; // COOP: last shelter report of every player actor
+	xr_hash_map<u16, SCoopCover> m_coop_cover;
 };
