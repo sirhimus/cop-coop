@@ -9,6 +9,8 @@
 #   4    F1 item spawner works in a FreeMP session (actor lookup, host-only spawn via
 #        the engine command coop_spawn_inv, no alife():create / pstor calls in coop)
 #   5    pf_copyright_music.script: no main-menu music in the in-game Esc menu of a coop session
+#   6    dynamic_callbacks.lua: each script callback runs under pcall on a client (wristwatch works)
+#   7    ui_main_menu.script: coop_solo_alife() so the coop host with A-Life keeps the Exit button
 #
 # Usage (PowerShell):
 #   powershell -ExecutionPolicy Bypass -File apply_coop_patch.ps1 -GameDir "C:\Games\Chronicles of Pripyat" -DryRun
@@ -62,6 +64,31 @@ function Plan-Regex([string]$file, [string]$label, [string]$marker, [string]$re,
         return
     }
     $pending[$file] = [regex]::Replace($text, $re, $rep)
+    Write-Host "[WILL]    $label"
+}
+
+# Edit by exact text: exactly $expected occurrences required. $marker = text that exists only after the edit.
+# Texts are given with LF; the file is edited as it is (the Lua files here use LF).
+function Plan-Literal([string]$file, [string]$label, [string]$marker, [string]$old, [string]$new, [int]$expected = 1) {
+    if (-not (Test-Path -LiteralPath $file)) {
+        Write-Host "[MISSING] $label : $file"
+        $script:problems++
+        return
+    }
+    $text = Get-CurrentText $file
+    if ($text.Contains($marker)) {
+        Write-Host "[ALREADY] $label"
+        return
+    }
+    $n = 0
+    $pos = 0
+    while (($pos = $text.IndexOf($old, $pos, [System.StringComparison]::Ordinal)) -ge 0) { $n++; $pos += $old.Length }
+    if ($n -ne $expected) {
+        Write-Host "[STOP]    $label : text found $n times (expected $expected)"
+        $script:problems++
+        return
+    }
+    $pending[$file] = $text.Replace($old, $new)
     Write-Host "[WILL]    $label"
 }
 
@@ -189,6 +216,92 @@ Plan-Regex $catalog 'pf_f1_item_catalog.script: no pstor_store without A-Life' `
     'xr_logic\.pstor_store\(actor, "pf_spawner_used", true\)' `
     'if alife() ~= nil then xr_logic.pstor_store(actor, "pf_spawner_used", true) end -- COOP' `
     2
+
+# ---- Edit 6: dynamic_callbacks.lua: one failing callback must not cancel the rest on a client ----
+# On a clean client (no alife()) solo scripts fail inside the callback loop; the loop had no pcall,
+# so later callbacks (e.g. the wristwatch update) never ran. On the host nothing changes.
+$cbFile = Join-Path $GameDir 'gamedata\scripts\ixray_system\dynamic_callbacks.lua'
+$cbOldA = @'
+function SendScriptCallback(name,...)
+	if (intercepts[name]) then
+		for func_or_userdata,v in pairs(intercepts[name]) do
+			if (type(func_or_userdata) == "function") then
+'@
+$cbOldA = $cbOldA.Replace("`r`n", "`n")
+$cbNewA = @'
+-- COOP: on a clean client (no A-Life) many solo scripts fail. The callbacks live in a hash table (pairs() order is arbitrary),
+-- so ONE failing callback used to cancel every callback after it (e.g. the wristwatch never updated on the client).
+-- Here each callback runs under pcall on a client, the first error of each callback goes to coop_lua.log. The host is unchanged.
+local coop_cb_logged = {}
+local function coop_cb_error(name, key, err)
+	if coop_cb_logged[key] then return end
+	coop_cb_logged[key] = true
+	pcall(function()
+		local f = io.open(getFS():update_path("$logs$", "coop_lua.log"), "a")
+		if f then f:write("[coop-cb] callback '" .. tostring(name) .. "' error (further identical errors are not logged): " .. tostring(err) .. "\n") f:close() end
+	end)
+end
+local function coop_cb_call(name, key, ...)
+	local ok, err
+	if (type(key) == "function") then
+		ok, err = pcall(key, ...)
+	elseif (key[name]) then
+		ok, err = pcall(key[name], key, ...)
+	else
+		return
+	end
+	if not ok then coop_cb_error(name, key, err) end
+end
+
+function SendScriptCallback(name,...)
+	local coop_ok, coop_srv = pcall(OnServer) -- COOP: no level yet = not a client
+	local coop_safe = coop_ok and coop_srv == false -- COOP: remote client
+	if (intercepts[name]) then
+		for func_or_userdata,v in pairs(intercepts[name]) do
+			if coop_safe then
+				coop_cb_call(name, func_or_userdata, ...)
+			elseif (type(func_or_userdata) == "function") then
+'@
+$cbNewA = $cbNewA.Replace("`r`n", "`n")
+$cbOldB = @'
+				func(...)
+'@
+$cbOldB = $cbOldB.Replace("`r`n", "`n")
+$cbNewB = @'
+				if coop_safe then coop_cb_call(name, func, ...) else func(...) end -- COOP
+'@
+$cbNewB = $cbNewB.Replace("`r`n", "`n")
+Plan-Literal $cbFile 'dynamic_callbacks.lua: callbacks under pcall on a client' `
+    'local coop_cb_logged = {}' $cbOldA $cbNewA
+Plan-Literal $cbFile 'dynamic_callbacks.lua: timed updates under pcall on a client' `
+    'coop_cb_call(name, func, ...)' $cbOldB $cbNewB
+
+# ---- Edit 7: ui_main_menu.script: coop host has alife() too, the menu must treat it as non-solo ----
+# Without it the host with A-Life loses the "Exit" button (the menu thinks it is a solo game).
+Plan-Literal $menuScr 'ui_main_menu.script: coop_solo_alife() helper' `
+    'local function coop_solo_alife()' `
+    "class `"main_menu`" (CUIScriptWnd)`n" `
+    ("-- COOP: true only in a real solo A-Life game. The coop host has alife() too, but the menu must behave as in the non-solo case.`nlocal function coop_solo_alife()`n`treturn alife() ~= nil and IsGameTypeSingle()`nend`n`nclass `"main_menu`" (CUIScriptWnd)`n")
+Plan-Literal $menuScr 'ui_main_menu.script: use_instant_main_hover' `
+    'use_instant_main_hover = not coop_solo_alife()' `
+    'use_instant_main_hover = alife() == nil' `
+    'use_instant_main_hover = not coop_solo_alife()'
+Plan-Literal $menuScr 'ui_main_menu.script: shniaga_node' `
+    'shniaga_node			= not coop_solo_alife() and' `
+    'shniaga_node			= alife() == nil and' `
+    'shniaga_node			= not coop_solo_alife() and'
+Plan-Literal $menuScr 'ui_main_menu.script: main_quit' `
+    'if not coop_solo_alife() and xml:NodeExist("main_quit", 0) then' `
+    'if alife() == nil and xml:NodeExist("main_quit", 0) then' `
+    'if not coop_solo_alife() and xml:NodeExist("main_quit", 0) then'
+Plan-Literal $menuScr 'ui_main_menu.script: condition at line ~297' `
+    'if ( not coop_solo_alife()) then' `
+    'if ( alife() == nil) then' `
+    'if ( not coop_solo_alife()) then'
+Plan-Literal $menuScr 'ui_main_menu.script: condition at line ~399' `
+    'if (coop_solo_alife()) then' `
+    'if (alife() ~= nil) then' `
+    'if (coop_solo_alife()) then'
 
 Write-Host ''
 if ($problems -gt 0) {
