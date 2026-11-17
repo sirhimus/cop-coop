@@ -88,7 +88,7 @@ void CHudAnimatorManager::Update()
 				u16 slot = m_actor->inventory().GetActiveSlot();
 				m_iRestoreSlot = slot;
 
-				if (m_bForceHideItems)
+				if (m_bForceHideItems && !Level().IsClient()) // COOP: a pure client must not hide items locally (the server still holds them active and re-sends them); it asks the server instead, see the branch below
 				{
 					m_actor->inventory().SetActiveSlot(NO_ACTIVE_SLOT);
 					active_item->SwitchState(CHUDState::EHudStates::eHidden);
@@ -121,7 +121,7 @@ void CHudAnimatorManager::Update()
 			{
 				m_bRestoreDetector = true;
 
-				if (m_bForceHideItems)
+				if (m_bForceHideItems && !Level().IsClient()) // COOP: a pure client must not hide items locally (the server still holds them active and re-sends them); it asks the server instead, see the branch below
 				{
 					dev->SwitchState(CHUDState::EHudStates::eHidden);
 					dev->SetState(CHUDState::EHudStates::eHidden);
