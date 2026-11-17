@@ -62,6 +62,9 @@ void	game_cl_GameState::net_import_GameTime		(NET_Packet& P)
 	P.r_float		(EnvironmentTimeFactor);
 
 	u64 OldTime = Level().GetEnvironmentGameTime();
+	// COOP: network jitter must never step the local clock backward: CEnvironment::SetGameTime then subtracts almost a whole day from a running weather effect (TimeDiff wraps) and the effect (surge) ends at once
+	if (!IsGameTypeSingle() && OldTime > GameEnvironmentTime && OldTime - GameEnvironmentTime <= 60000ull)
+		GameEnvironmentTime = OldTime;
 	Level().SetEnvironmentGameTimeFactor	(GameEnvironmentTime,EnvironmentTimeFactor);
 	// COOP: Invalidate() drops the weather blend at once (a visible snap). Small backward steps are network jitter, only a real rewind (>60 game s) invalidates
 	if (OldTime > GameEnvironmentTime && OldTime - GameEnvironmentTime > 60000ull)

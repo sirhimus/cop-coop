@@ -152,6 +152,29 @@ void game_cl_freemp::TranslateGameMessage(u32 msg, NET_Packet& P)
 			m_coop_weather_received = true;
 		}
 	}break;
+	case game_sv_freemp::COOP_GAME_EVENT_WFX: // COOP: the host started/stopped a weather effect (surge)
+	{
+		const u8 coop_action = P.r_u8();
+		shared_str coop_name;
+		P.r_stringZ(coop_name);
+		const float coop_time = P.r_float();
+		if (!OnServer() && g_pGamePersistent)
+		{
+			CEnvironment& coop_env = g_pGamePersistent->Environment();
+			if (coop_env.Current[0] && coop_env.Current[1])
+			{
+				if (coop_action == 2)
+				{
+					if (coop_env.IsWFXPlaying()) coop_env.StopWFX();
+				}
+				else if (coop_name.size() && !coop_env.IsWFXPlaying())
+				{
+					if (coop_action == 0) coop_env.SetWeatherFX(coop_name);
+					else coop_env.StartWeatherFXFromTime(coop_name, coop_time);
+				}
+			}
+		}
+	}break;
 	default:
 		inherited::TranslateGameMessage(msg, P);
 	};

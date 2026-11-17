@@ -7,6 +7,7 @@
 #include "alife_graph_registry.h"
 #include "alife_time_manager.h"
 #include "ai_space.h" // COOP
+#include "../../xrEngine/IGame_Persistent.h" // COOP: weather effect heartbeat
 
 #include "restriction_space.h"
 #include "../xrServerEntities/clsid_game.h"
@@ -731,6 +732,14 @@ void game_sv_freemp::Update()
 		const shared_str coop_w = m_coop_weather_name;
 		CoopSyncWeather(coop_w.c_str(), false);
 	}
+	// COOP: weather effect heartbeat: while the effect runs on the host, tell the clients the remaining time (late joiners, lost message)
+	if (m_coop_wfx_name.size() && Device.dwTimeGlobal >= m_coop_wfx_next)
+	{
+		if (g_pGamePersistent && g_pGamePersistent->Environment().IsWFXPlaying())
+			CoopSyncWfx(1, m_coop_wfx_name.c_str(), g_pGamePersistent->Environment().wfx_time);
+		else
+			m_coop_wfx_name = "";
+	}
         // COOP: destroy the empty players bags queued by OnDetachPlayersBag (not inside OnDetach itself)
         if (!m_coop_bags_to_destroy.empty())
         {
@@ -804,6 +813,25 @@ void game_sv_freemp::CoopSyncWeather(LPCSTR name, bool forced)
 	P.w_u32(COOP_GAME_EVENT_WEATHER);
 	P.w_stringZ(name);
 	P.w_u8(forced ? 1 : 0);
+	u_EventSend(P);
+}
+
+// COOP: send a weather effect (surge) of the host to all clients
+void game_sv_freemp::CoopSyncWfx(u8 action, LPCSTR name, float time)
+{
+	if (action == 2)
+		m_coop_wfx_name = "";
+	else if (name && name[0])
+		m_coop_wfx_name = name;
+	else
+		return;
+	m_coop_wfx_next = Device.dwTimeGlobal + 20000;
+	NET_Packet P;
+	GenerateGameMessage(P);
+	P.w_u32(COOP_GAME_EVENT_WFX);
+	P.w_u8(action);
+	P.w_stringZ(name ? name : "");
+	P.w_float(time);
 	u_EventSend(P);
 }
 

@@ -45,6 +45,9 @@ public:
 	// COOP: weather sync. Lua level.set_weather() on the host is mirrored to every client with a game message
 	static constexpr u32			COOP_GAME_EVENT_WEATHER = 0x434F5001u;
 	void							CoopSyncWeather(LPCSTR name, bool forced);
+	// COOP: weather effects (surge): action 0 = start, 1 = start from time, 2 = stop
+	static constexpr u32			COOP_GAME_EVENT_WFX = 0x434F5002u;
+	void							CoopSyncWfx(u8 action, LPCSTR name, float time);
 	// COOP: one clock for the coop world = the A-Life clock (as game_sv_Single does); clients get it in net_Export_GameTime
 	using inherited::SetGameTimeFactor;
 	using inherited::SetEnvironmentGameTimeFactor;
@@ -74,4 +77,6 @@ private:
         xr_vector<u16> m_coop_bags_to_destroy; // COOP: empty players bags dropped on death, destroyed in Update()
 	shared_str m_coop_weather_name; // COOP: last weather set by the host script (re-sent now and then)
 	u32 m_coop_weather_next = 0;
+	shared_str m_coop_wfx_name; // COOP: weather effect running on the host (re-sent now and then for late joiners)
+	u32 m_coop_wfx_next = 0;
 };

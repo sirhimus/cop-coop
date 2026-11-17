@@ -313,14 +313,30 @@ void set_weather	(LPCSTR weather_name, bool forced)
 		}
 }
 
+// COOP: the host mirrors weather effects (surge, psi storm) to the clients (action 0 = start, 1 = start from time, 2 = stop)
+static void coop_mirror_wfx(u8 action, LPCSTR weather_name, float time)
+{
+	if (!IsGameTypeSingle() && OnServer() && Level().Server)
+	{
+		if (game_sv_freemp* coop_srv = smart_cast<game_sv_freemp*>(Level().Server->game))
+		{
+			coop_srv->CoopSyncWfx(action, weather_name, time);
+		}
+	}
+}
+
 bool set_weather_fx	(LPCSTR weather_name)
 {
-		return		(g_pGamePersistent->Environment().SetWeatherFX(weather_name));
+		const bool coop_ok = g_pGamePersistent->Environment().SetWeatherFX(weather_name);
+		if (coop_ok) coop_mirror_wfx(0, weather_name, 0.f); // COOP
+		return		(coop_ok);
 }
 
 bool start_weather_fx_from_time	(LPCSTR weather_name, float time)
 {
-	return		(g_pGamePersistent->Environment().StartWeatherFXFromTime(weather_name, time));
+	const bool coop_ok = g_pGamePersistent->Environment().StartWeatherFXFromTime(weather_name, time);
+	if (coop_ok) coop_mirror_wfx(1, weather_name, time); // COOP
+	return		(coop_ok);
 }
 
 bool is_wfx_playing	()
@@ -336,6 +352,7 @@ float get_wfx_time	()
 void stop_weather_fx()
 {
 	g_pGamePersistent->Environment().StopWFX();
+	coop_mirror_wfx(2, "", 0.f); // COOP
 }
 
 void set_time_factor(float time_factor)
