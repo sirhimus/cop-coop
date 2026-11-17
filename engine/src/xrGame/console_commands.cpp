@@ -1715,6 +1715,10 @@ public:
 
 		if (weather_name && weather_name[0]) {
 			g_pGamePersistent->Environment().SetWeather(weather_name, IsGameTypeSingle());
+			// COOP: console set_weather on the host is mirrored to the clients too (handy for testing weather sync)
+			if (!IsGameTypeSingle() && OnServer() && Level().Server)
+				if (game_sv_freemp* coop_srv = smart_cast<game_sv_freemp*>(Level().Server->game))
+					coop_srv->CoopSyncWeather(weather_name, false);
 		}
 	}
 

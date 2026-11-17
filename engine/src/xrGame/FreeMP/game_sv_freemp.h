@@ -42,6 +42,19 @@ public:
 	virtual		void				OnEvent(NET_Packet& tNetPacket, u16 type, u32 time, ClientID sender);
 	// COOP: register items created inside an online box in the A-Life registry (as game_sv_Single::OnCreate does)
 	virtual		void				OnCreate(u16 id_who);
+	// COOP: weather sync. Lua level.set_weather() on the host is mirrored to every client with a game message
+	static constexpr u32			COOP_GAME_EVENT_WEATHER = 0x434F5001u;
+	void							CoopSyncWeather(LPCSTR name, bool forced);
+	// COOP: one clock for the coop world = the A-Life clock (as game_sv_Single does); clients get it in net_Export_GameTime
+	using inherited::SetGameTimeFactor;
+	using inherited::SetEnvironmentGameTimeFactor;
+	virtual		ALife::_TIME_ID		GetStartGameTime();
+	virtual		ALife::_TIME_ID		GetGameTime();
+	virtual		float				GetGameTimeFactor();
+	virtual		void				SetGameTimeFactor(const float fTimeFactor);
+	virtual		ALife::_TIME_ID		GetEnvironmentGameTime();
+	virtual		float				GetEnvironmentGameTimeFactor();
+	virtual		void				SetEnvironmentGameTimeFactor(const float fTimeFactor);
 
 	virtual		void				Update();
 
@@ -59,4 +72,6 @@ private:
 	xr_hash_map<u64, xr_vector<shared_str>> DoSpawnList;
 	xrCriticalSection SpawnGuard;
         xr_vector<u16> m_coop_bags_to_destroy; // COOP: empty players bags dropped on death, destroyed in Update()
+	shared_str m_coop_weather_name; // COOP: last weather set by the host script (re-sent now and then)
+	u32 m_coop_weather_next = 0;
 };

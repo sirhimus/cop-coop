@@ -5,8 +5,12 @@
 #include "UIGameFreeMP.h"
 #include "actor_mp_client.h"
 #include "game_sv_freemp.h"
+#include "../../xrEngine/IGame_Persistent.h" // COOP
 #include "ui/UIActorMenu.h"
 #include "ui/UIMainIngameWnd.h"
+#include "ai_space.h" // COOP
+#include "alife_simulator.h" // COOP
+#include "alife_time_manager.h" // COOP
 
 game_cl_freemp::game_cl_freemp()
 {
@@ -135,6 +139,19 @@ void game_cl_freemp::TranslateGameMessage(u32 msg, NET_Packet& P)
 			}
 		}
 	}break;
+	case game_sv_freemp::COOP_GAME_EVENT_WEATHER: // COOP: the host changed the weather
+	{
+		shared_str coop_name;
+		P.r_stringZ(coop_name);
+		const bool coop_forced = P.r_u8() != 0;
+		if (!OnServer() && coop_name.size() && g_pGamePersistent)
+		{
+			// the first message after joining is applied at once, later ones as the host asked (smooth or forced)
+			const bool coop_now = coop_forced || !m_coop_weather_received;
+			g_pGamePersistent->Environment().SetWeather(coop_name, coop_now);
+			m_coop_weather_received = true;
+		}
+	}break;
 	default:
 		inherited::TranslateGameMessage(msg, P);
 	};
@@ -248,4 +265,48 @@ void game_cl_freemp::OnVoiceMessage(NET_Packet* P)
 bool IsGameTypeSingleCompatible()
 {
 	return IsGameTypeSingle() || (g_pGamePersistent->GameType() == eGameIDFreeMP);
+}
+
+// COOP: host: the clock is the A-Life clock (as game_cl_Single); remote client: the clock received from the host
+static inline bool coop_cl_alife_clock() { return ai().get_alife() && ai().alife().initialized(); }
+
+ALife::_TIME_ID game_cl_freemp::GetStartGameTime()
+{
+	return coop_cl_alife_clock() ? ai().alife().time_manager().start_game_time() : inherited::GetStartGameTime();
+}
+
+ALife::_TIME_ID game_cl_freemp::GetGameTime()
+{
+	return coop_cl_alife_clock() ? ai().alife().time_manager().game_time() : inherited::GetGameTime();
+}
+
+float game_cl_freemp::GetGameTimeFactor()
+{
+	return coop_cl_alife_clock() ? ai().alife().time_manager().time_factor() : inherited::GetGameTimeFactor();
+}
+
+void game_cl_freemp::SetGameTimeFactor(const float fTimeFactor)
+{
+	if (OnServer() && Level().Server && Level().Server->game)
+		Level().Server->game->SetGameTimeFactor(fTimeFactor);
+	else
+		inherited::SetGameTimeFactor(fTimeFactor);
+}
+
+ALife::_TIME_ID game_cl_freemp::GetEnvironmentGameTime()
+{
+	return coop_cl_alife_clock() ? ai().alife().time_manager().game_time() : inherited::GetEnvironmentGameTime();
+}
+
+float game_cl_freemp::GetEnvironmentGameTimeFactor()
+{
+	return coop_cl_alife_clock() ? ai().alife().time_manager().time_factor() : inherited::GetEnvironmentGameTimeFactor();
+}
+
+void game_cl_freemp::SetEnvironmentGameTimeFactor(const float fTimeFactor)
+{
+	if (OnServer() && Level().Server && Level().Server->game)
+		Level().Server->game->SetGameTimeFactor(fTimeFactor);
+	else
+		inherited::SetEnvironmentGameTimeFactor(fTimeFactor);
 }

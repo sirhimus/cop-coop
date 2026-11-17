@@ -83,7 +83,8 @@ void	game_sv_mp::Update	()
 	// remove corpses if their number exceed limit
 	for (u32 i=0; i<m_CorpseList.size(); )
 	{
-		if (m_CorpseList.size() <= g_dwMaxCorpses) break;
+		// COOP: in FreeMP the lifetime of player corpses is managed by coop_corpse_can_remove (Actor.cpp); this cap only spammed the log every frame
+		if (IsGameTypeSingleCompatible() || m_CorpseList.size() <= g_dwMaxCorpses) break;
 		
 		u16 CorpseID = m_CorpseList[i];
 		

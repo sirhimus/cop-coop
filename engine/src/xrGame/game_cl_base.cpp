@@ -63,7 +63,8 @@ void	game_cl_GameState::net_import_GameTime		(NET_Packet& P)
 
 	u64 OldTime = Level().GetEnvironmentGameTime();
 	Level().SetEnvironmentGameTimeFactor	(GameEnvironmentTime,EnvironmentTimeFactor);
-	if (OldTime > GameEnvironmentTime)
+	// COOP: Invalidate() drops the weather blend at once (a visible snap). Small backward steps are network jitter, only a real rewind (>60 game s) invalidates
+	if (OldTime > GameEnvironmentTime && OldTime - GameEnvironmentTime > 60000ull)
 		GamePersistent().Environment().Invalidate();
 }
 

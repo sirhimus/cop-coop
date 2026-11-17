@@ -29,6 +29,7 @@
 #include "../xrScripts/script_engine.h"
 #include "game_cl_single.h"
 #include "game_sv_single.h"
+#include "FreeMP/game_sv_freemp.h" // COOP
 #include "map_manager.h"
 #include "map_spot.h"
 #include "map_location.h"
@@ -302,6 +303,14 @@ LPCSTR get_weather	()
 void set_weather	(LPCSTR weather_name, bool forced)
 {
 		g_pGamePersistent->Environment().SetWeather(weather_name,forced);
+		// COOP: the host mirrors every weather change set by the (solo) weather manager to the clients
+		if (!IsGameTypeSingle() && OnServer() && Level().Server)
+		{
+			if (game_sv_freemp* coop_srv = smart_cast<game_sv_freemp*>(Level().Server->game))
+			{
+				coop_srv->CoopSyncWeather(weather_name, forced);
+			}
+		}
 }
 
 bool set_weather_fx	(LPCSTR weather_name)
