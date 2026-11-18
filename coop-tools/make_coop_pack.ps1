@@ -27,7 +27,13 @@ $rel = @(
     # COOP: registers pripyat_full on the PDA map outside single player
     'gamedata\configs\mod_game_coopmap.ltx',
     # COOP: addon script with game_object == fixed (compare by id)
-    'ixr_addons\zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz_pf-guardian-compass-buffs\scripts\pf_guardian_compass_buffs.script'
+    'ixr_addons\zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz_pf-guardian-compass-buffs\scripts\pf_guardian_compass_buffs.script',
+    # COOP: main menu coop window (the button itself is added by apply_coop_patch.ps1, edit 8)
+    'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu\scripts\ui_coop_menu.script',
+    'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu\configs\ui\ui_mm_coop.xml',
+    'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu\configs\ui\ui_mm_coop_16.xml',
+    'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu\configs\text\rus\zz_pf_coop_menu.xml',
+    'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu\configs\text\eng\zz_pf_coop_menu.xml'
 )
 
 $miss = @($rel | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Fork $_)) })

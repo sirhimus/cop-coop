@@ -11,6 +11,7 @@
 #   5    pf_copyright_music.script: no main-menu music in the in-game Esc menu of a coop session
 #   6    dynamic_callbacks.lua: each script callback runs under pcall on a client (wristwatch works)
 #   7    ui_main_menu.script: coop_solo_alife() so the coop host with A-Life keeps the Exit button
+#   8    main menu: COOP button above EXIT (opens the connection window; its files come with the pack)
 #
 # Usage (PowerShell):
 #   powershell -ExecutionPolicy Bypass -File apply_coop_patch.ps1 -GameDir "C:\Games\Chronicles of Pripyat" -DryRun
@@ -302,6 +303,44 @@ Plan-Literal $menuScr 'ui_main_menu.script: condition at line ~399' `
     'if (coop_solo_alife()) then' `
     'if (alife() ~= nil) then' `
     'if (coop_solo_alife()) then'
+
+# ---- Edit 8: main menu button COOP above EXIT (the connection window ui_coop_menu.script, ui_mm_coop*.xml and the strings come with the pack) ----
+$coopXmlOld = '    <main_quit x="0" y="530" width="360" height="54" stretch="1">'
+$coopXmlNew = @'
+    <!-- COOP: coop menu button above EXIT -->
+    <main_coop x="0" y="470" width="360" height="54" stretch="1">
+        <texture>pf_fa_transparent</texture>
+        <text x="76" y="0" width="260" height="54" font="ui_font_pf_fa_menu" align="l" vert_align="c">pf_fa_coop</text>
+        <text_color>
+            <e r="214" g="210" b="199"/>
+            <h r="214" g="210" b="199"/>
+            <t r="197" g="138" b="50"/>
+            <d r="110" g="108" b="101"/>
+        </text_color>
+    </main_coop>
+
+    <main_quit x="0" y="530" width="360" height="54" stretch="1">
+'@
+$coopXmlNew = $coopXmlNew.Replace("`r`n", "`n").TrimEnd("`n")
+Plan-Literal $xml1 'ui_mm_main.xml: COOP button' '<main_coop ' $coopXmlOld $coopXmlNew
+Plan-Literal $xml2 'ui_mm_main_16.xml: COOP button' '<main_coop ' $coopXmlOld $coopXmlNew
+
+Plan-Literal $menuScr 'ui_main_menu.script: COOP button control' `
+    'self.main_coop = xml:Init3tButton' `
+    "`t`tself:Register(self.main_quit, `"btn_quit`")`n`tend`n" `
+    ("`t`tself:Register(self.main_quit, `"btn_quit`")`n`tend`n`n`t-- COOP: coop menu button above EXIT, only in the startup main menu (no level loaded)`n`tif not coop_solo_alife() and not (level.present and level.present()) and xml:NodeExist(`"main_coop`", 0) then`n`t`tself.main_coop = xml:Init3tButton(`"main_coop`", self)`n`t`tself:Register(self.main_coop, `"btn_coop`")`n`tend`n")
+Plan-Literal $menuScr 'ui_main_menu.script: COOP button hover' `
+    'self.main_coop:IsCursorOverWindow()' `
+    "`tfor index, hit in ipairs(self.main_hover_hits) do`n`t`tif hit:IsCursorOverWindow() then`n" `
+    ("`t-- COOP: hover for the coop button (same selector as EXIT)`n`tif self.main_coop ~= nil and self.main_coop:IsCursorOverWindow() then`n`t`tlocal position = self.main_hover_selector:GetWndPos()`n`t`tposition.y = 470`n`t`tself.main_hover_selector:SetWndPos(position)`n`t`tself.main_hover_selector:Show(true)`n`t`treturn`n`tend`n`n`tfor index, hit in ipairs(self.main_hover_hits) do`n`t`tif hit:IsCursorOverWindow() then`n")
+Plan-Literal $menuScr 'ui_main_menu.script: COOP button callback' `
+    'self.OnButton_coop_clicked,' `
+    "`tself:AddCallback(`"btn_quit_to_mm`"," `
+    ("`tself:AddCallback(`"btn_coop`",`t`tui_events.BUTTON_CLICKED,`t`t`t`tself.OnButton_coop_clicked,`t`t`tself) -- COOP`n`tself:AddCallback(`"btn_quit_to_mm`",")
+Plan-Literal $menuScr 'ui_main_menu.script: COOP window handler' `
+    'function main_menu:OnButton_coop_clicked()' `
+    "function main_menu:OnButton_load_clicked()`n" `
+    ("-- COOP: coop connection window (ui_coop_menu.script)`nfunction main_menu:OnButton_coop_clicked()`n`tif self.coop_dlg == nil then`n`t`tself.coop_dlg = ui_coop_menu.coop_dialog()`n`t`tself.coop_dlg.owner = self`n`tend`n`tself.coop_dlg:Refresh()`n`tself.coop_dlg:ShowDialog(true)`n`tself:HideDialog()`n`tself:Show(false)`nend`n`nfunction main_menu:OnButton_load_clicked()`n")
 
 Write-Host ''
 if ($problems -gt 0) {
