@@ -4,7 +4,7 @@
 # Use a COPY of the game folder, not the launcher's own folder.
 #   powershell -ExecutionPolicy Bypass -File install_coop.ps1 -GameDir "C:\Games\CoP COOP"
 # Order: 1) dry run of the edits (nothing written), 2) copy files (originals saved as *.bak_coop_pack),
-#        3) apply the edits. If step 1 fails, nothing is copied.
+#        3) apply the edits, 4) print SHA256 (first 16 chars) of the installed files and compare with the pack. If step 1 fails, nothing is copied.
 
 param(
     [Parameter(Mandatory = $true)][string]$GameDir,
@@ -32,14 +32,14 @@ if (Get-Process -Name xrEngine -ErrorAction SilentlyContinue) {
     exit 1
 }
 
-Write-Host "Step 1/3: checking that the edits fit this mod version (nothing is written)..."
+Write-Host "Step 1/4: checking that the edits fit this mod version (nothing is written)..."
 & powershell -NoProfile -ExecutionPolicy Bypass -File $patch -GameDir $GameDir -DryRun
 if ($LASTEXITCODE -ne 0) {
     Write-Host "STOP: the edits do not fit this install. Nothing was copied." -ForegroundColor Red
     exit 1
 }
 
-Write-Host "Step 2/3: copying our files..."
+Write-Host "Step 2/4: copying our files..."
 $files = Get-ChildItem -LiteralPath $src -Recurse -File
 foreach ($f in $files) {
     $rel = $f.FullName.Substring($src.Length).TrimStart('\')
@@ -63,11 +63,32 @@ if ($WithALife) {
     Write-Host "  A-Life: created gamedata\levels\pripyat_full\alife.spawn"
 }
 
-Write-Host "Step 3/3: applying the menu and F1 edits..."
+Write-Host "Step 3/4: applying the menu and F1 edits..."
 & powershell -NoProfile -ExecutionPolicy Bypass -File $patch -GameDir $GameDir
 if ($LASTEXITCODE -ne 0) {
     Write-Host "STOP: applying the edits failed (files were already copied; originals are *.bak_coop_pack)." -ForegroundColor Red
     exit 1
+}
+
+Write-Host ""
+Write-Host "Step 4/4: checksums of the installed files (compare with FILES.txt)..."
+$bad = 0
+foreach ($f in $files) {
+    $rel = $f.FullName.Substring($src.Length).TrimStart('\')
+    $dst = Join-Path $GameDir $rel
+    if (-not (Test-Path -LiteralPath $dst)) {
+        Write-Host ("  MISSING          {0}" -f $rel) -ForegroundColor Red
+        $bad++
+        continue
+    }
+    $hi = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash
+    $hp = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
+    $st = if ($hi -eq $hp) { 'OK' } else { 'DIFFERS' }
+    $line = '  {0}  {1,12}  {2}  {3}' -f $hi.Substring(0, 16), (Get-Item -LiteralPath $dst).Length, $rel, $st
+    if ($st -eq 'OK') { Write-Host $line } else { Write-Host $line -ForegroundColor Red; $bad++ }
+}
+if ($bad -gt 0) {
+    Write-Host "WARNING: $bad file(s) differ from the pack or are missing." -ForegroundColor Yellow
 }
 
 Write-Host ""
