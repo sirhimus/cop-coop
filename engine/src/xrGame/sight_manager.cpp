@@ -134,7 +134,9 @@ void CSightManager::Exec_Look(float time_delta)
 
 	vfValidateAngleDependency(body.current.yaw, body.target.yaw, head.current.yaw);
 
-	if (!g_dedicated_server && !IsGameTypeSingle())
+	// COOP: this MP-only override set the aim turn speed to 0 (min_speed=0, min_angle=max_angle=31 > PI), so NPCs never turned their body/head
+	// and the globals stayed that way after leaving coop. Disabled: keep the single player values (31 / 0 / 31).
+	if (false && !g_dedicated_server && !IsGameTypeSingle())
 	{
 		g_ai_aim_min_speed = 0;
 		g_ai_aim_min_angle = 31;
