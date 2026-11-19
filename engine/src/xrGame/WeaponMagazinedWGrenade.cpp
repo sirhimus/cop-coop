@@ -665,7 +665,8 @@ void CWeaponMagazinedWGrenade::OnEvent(NET_Packet& P, u16 type)
 		{
 			PlayAnimShoot();
 
-			if (m_eSoundsFlags.test(ESoundsFlags::sf_shoot_grenade_actor))
+			// COOP: the stereo "actor" sound is only for the shooter's own weapon (stereo = always 2D, no distance)
+			if (m_eSoundsFlags.test(ESoundsFlags::sf_shoot_grenade_actor) && (IsGameTypeSingle() || H_Parent() == Level().CurrentControlEntity()))
 			{
 				m_layered_sounds.PlaySound("sndShotGActor", get_LastFP2(), H_Root(), !!GetHUDmode(), false, true);
 			}

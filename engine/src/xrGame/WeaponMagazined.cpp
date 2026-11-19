@@ -1285,6 +1285,10 @@ void CWeaponMagazined::SelectShotSound()
 {
 	int get_elapsed = GetAmmoElapsed() + GetAmmoChamberElapsed();
 	bool parent_actor = ParentIsActor();
+	// COOP: the "...Actor" shot sounds are stereo files (the engine plays stereo as 2D: no distance, no direction) made for the
+	// shooter's own ears; another player's weapon must use the mono 3D variant, like an NPC's
+	if (parent_actor && !IsGameTypeSingle() && H_Parent() != Level().CurrentControlEntity())
+		parent_actor = false;
 
 	if (IsSilencerAttached())
 	{
