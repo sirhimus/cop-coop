@@ -685,7 +685,11 @@ void game_sv_mp::SpawnPlayer(ClientID id, LPCSTR N)
 		{
 			Fvector Pos, Angle;
 			//			ps_who->setFlag(GAME_PLAYER_FLAG_CS_SPECTATOR);
-			if (!GetPosAngleFromActor(id, Pos, Angle)) assign_RP(E, ps_who);
+			if (!GetPosAngleFromActor(id, Pos, Angle))
+			{
+				assign_RP(E, ps_who);
+				E->o_Position.y += 1.7f; // COOP: the free-fly camera sits exactly at the spectator position: the respawn point is on the ground, lift it to eye height
+			}
 			else
 			{
 				E->o_Angle.set(Angle);
@@ -798,9 +802,15 @@ bool	game_sv_mp::GetPosAngleFromActor				(ClientID id, Fvector& Pos, Fvector &An
 	CActor* pActor = smart_cast <CActor*>(pObject);
 	if (!pActor) return false;
 
-	Angle.set(-pActor->cam_Active()->pitch, -pActor->cam_Active()->yaw, -pActor->cam_Active()->roll);
-	Pos.set(pActor->cam_Active()->vPosition);
-	return true;
+	// COOP: the camera of a dead or remote actor is not reliable on the server (death orbit camera below ground, never updated for another player's actor): the spectator camera starts above the body, looking where the body faces
+	{
+		float coop_h, coop_p, coop_b;
+		pActor->XFORM().getHPB(coop_h, coop_p, coop_b);
+		Angle.set(0.f, -coop_h, 0.f);
+		Pos.set(pActor->Position());
+		Pos.y += 1.7f;
+		return true;
+	}
 };
 
 TeamStruct* game_sv_mp::GetTeamData				(u32 Team)

@@ -244,6 +244,9 @@ void CHudAnimatorManager::PlayMotion()
 // hands as anm_show/anm_idle, avoiding a missing-model frame on inventory exit.
 bool CHudAnimatorManager::StartCloseMotion()
 {
+	// COOP: on the host the outro is requested twice (Actor.cpp and the Lua addon pf_hoc_backpack); a second call must report success, otherwise the addon sees "false" and stops the running outro
+	if (!IsGameTypeSingle() && m_bIsPlaying && m_bCoopCloseStarted)
+		return true;
 	if (!m_bIsPlaying || !m_bHoldAfterEnd || !g_player_hud->GetAnimator() ||
 		!pSettings->line_exist(m_section, "anm_hide"))
 		return false;
@@ -264,6 +267,7 @@ bool CHudAnimatorManager::StartCloseMotion()
 	m_bStopAtEndAnimIsRunning = true;
 	if (m_sounds.FindSoundItem("sndHide", false))
 		m_sounds.PlaySound("sndHide", m_actor->Position(), m_actor, !!m_actor->HUDview(), false);
+	m_bCoopCloseStarted = true; // COOP
 	return true;
 }
 
@@ -415,6 +419,7 @@ void CHudAnimatorManager::StopAnimator()
 	m_bHoldAfterEnd = false;
 	m_bDeferInventoryUse = false;
 	m_bForceHideItems = false; // COP_ENGINE_PATCH: COP-ENG-101
+	m_bCoopCloseStarted = false; // COOP
 	if (m_bOwnsActorInputLocks)
 	{
 		m_actor->set_inventory_disabled(m_bInventoryDisabledBeforeStart);

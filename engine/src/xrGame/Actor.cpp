@@ -280,7 +280,7 @@ void CActor::reload	(LPCSTR section)
 	CEntityAlive::reload		(section);
 	CInventoryOwner::reload		(section);
 	material().reload			(section);
-	CStepManager::reload		(section);
+	CStepManager::reload		((!IsGameTypeSingle() && 0 == xr_strcmp(section, "mp_actor") && pSettings->section_exist("actor")) ? "actor" : section); // COOP: solo step table
 	if (!g_dedicated_server)
 		memory().reload			(section);
 	m_location_manager->reload	(section);
@@ -1600,7 +1600,8 @@ void CActor::UpdateCL()
 		else if (!s_coop_bp_closing && HudAnimator()->GetSection() == "pf_hoc_backpack_open" && CurrentGameUI() && !CurrentGameUI()->ActorMenu().IsShown())
 		{
 			s_coop_bp_closing = true;
-			if (!HudAnimator()->StartCloseMotion())
+			const bool coop_bp_ok = HudAnimator()->StartCloseMotion();
+			if (!coop_bp_ok)
 				HudAnimator()->StopAnimator();
 		}
 	}

@@ -13,6 +13,7 @@
 #include "entity_alive.h"
 #include "CharacterPhysicsSupport.h"
 #include "../Include/xrRender/Kinematics.h"
+#include "Level.h" // COOP: IsGameTypeSingle
 
 CMaterialManager::CMaterialManager	(CObject *object, CPHMovementControl *movement_control)
 {
@@ -35,6 +36,9 @@ BOOL debug_character_material_load = FALSE;
 
 void CMaterialManager::Load			(LPCSTR section)
 {
+	// COOP: the multiplayer actor has its own material (creatures\human): footsteps sounded different from solo; use the solo hero's material (creatures\actor)
+	if (!IsGameTypeSingle() && 0 == xr_strcmp(*m_object->cNameSect(), "mp_actor") && pSettings->section_exist("actor"))
+		section = "actor";
 	R_ASSERT3				(pSettings->line_exist(section,"material"),"Material not found in the section ",*(m_object->cNameSect()));
 	m_my_material_idx		= GMLib.GetMaterialIdx(READ_IF_EXISTS(pSettings, r_string, section, "material", "default_object"));
 	

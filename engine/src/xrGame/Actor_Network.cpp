@@ -951,7 +951,7 @@ void CActor::OnChangeVisual()
 
 	CheckExo();
 
-	CStepManager::reload(cNameSect().c_str());
+	CStepManager::reload((!IsGameTypeSingle() && 0 == xr_strcmp(cNameSect().c_str(), "mp_actor") && pSettings->section_exist("actor")) ? "actor" : cNameSect().c_str()); // COOP: solo step table
 
 	SetCallbacks();
 	m_anims->Create(V);

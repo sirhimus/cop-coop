@@ -71,6 +71,7 @@ private:
 	bool m_bNonmodalUi = false;
 	bool m_bHoldAfterEnd = false;
 	bool m_bDeferInventoryUse = false;
+	bool m_bCoopCloseStarted = false; // COOP: the backpack outro has been started (by Actor.cpp or the Lua addon)
 	u16 m_pendingInventoryUseItemId = u16(-1);
 	float m_fHudFov = 0.0f;
 	float m_fHudFovFactor = 1.0f;

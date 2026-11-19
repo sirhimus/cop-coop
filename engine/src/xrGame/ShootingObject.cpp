@@ -227,7 +227,8 @@ void CShootingObject::StartParticles(CParticlesObject*& pParticles, LPCSTR parti
 	pParticles->SetLiveUpdate(TRUE);
 
 	UpdateParticles(pParticles, pos, vel);
-	CSpectator* tmp_spectr = IsGameTypeSingle() ? nullptr : Level().CurrentControlEntity()->cast_spectator();
+	// COOP: CurrentControlEntity() is null on a client that has not got its actor yet (events from the server arrive earlier)
+	CSpectator* tmp_spectr = (IsGameTypeSingle() || Level().CurrentControlEntity() == nullptr) ? nullptr : Level().CurrentControlEntity()->cast_spectator();
 	bool in_hud_mode = IsHudModeNow();
 	if (in_hud_mode && tmp_spectr && (tmp_spectr->GetActiveCam() != CSpectator::eacFirstEye))
 	{
@@ -313,7 +314,8 @@ void CShootingObject::OnShellDrop(const Fvector& play_pos, const Fvector& parent
 	particles_pos.c.set		(play_pos);
 
 	pShellParticles->UpdateParent		(particles_pos, parent_vel);
-	CSpectator* tmp_spectr = IsGameTypeSingle() ? nullptr : Level().CurrentControlEntity()->cast_spectator();
+	// COOP: CurrentControlEntity() is null on a client that has not got its actor yet (events from the server arrive earlier)
+	CSpectator* tmp_spectr = (IsGameTypeSingle() || Level().CurrentControlEntity() == nullptr) ? nullptr : Level().CurrentControlEntity()->cast_spectator();
 	bool in_hud_mode = IsHudModeNow();
 	if (in_hud_mode && tmp_spectr && (tmp_spectr->GetActiveCam() != CSpectator::eacFirstEye))
 	{

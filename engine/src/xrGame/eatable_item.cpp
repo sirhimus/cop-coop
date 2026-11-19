@@ -142,6 +142,18 @@ void CEatableItem::OnH_B_Independent(bool just_before_destroy)
 	inherited::OnH_B_Independent(just_before_destroy);
 }
 
+// COOP: the use-animation callback must not hold a raw item pointer: the item can be destroyed before the animation ends (client crash in CHudAnimatorManager::CallLeftCallback); look it up by id when the callback fires
+static u16 s_coop_eat_item_id = u16(-1);
+static void coop_eat_item_cb()
+{
+	const u16 id = s_coop_eat_item_id;
+	s_coop_eat_item_id = u16(-1);
+	CObject* obj = (id != u16(-1)) ? Level().Objects.net_Find(id) : nullptr;
+	CEatableItem* item = (obj && !obj->getDestroy()) ? smart_cast<CEatableItem*>(obj) : nullptr;
+	if (item)
+		item->EatableEffects();
+}
+
 bool CEatableItem::UseBy(CEntityAlive* entity_alive)
 {
 	CInventoryOwner* IO = smart_cast<CInventoryOwner*>(entity_alive);
@@ -178,7 +190,13 @@ bool CEatableItem::UseBy(CEntityAlive* entity_alive)
 			if (actor && actor == Actor() && actor->HudAnimator())
 			{
 				actor->StartAnimator(m_iMaxUses > 1 && m_iRemainingUses == 1 && m_sLastUseAnimator.size() > 0 ? m_sLastUseAnimator : m_sUseAnimator);
-				actor->HudAnimator()->SetLeftCallback({this, &CEatableItem::EatableEffects});
+				if (IsGameTypeSingle())
+					actor->HudAnimator()->SetLeftCallback({this, &CEatableItem::EatableEffects});
+				else // COOP: look the item up by id when the callback fires
+				{
+					s_coop_eat_item_id = object_id();
+					actor->HudAnimator()->SetLeftCallback(xr_delegate<void()>(&coop_eat_item_cb));
+				}
 			}
 		}
 	}
