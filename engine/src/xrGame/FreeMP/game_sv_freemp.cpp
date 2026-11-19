@@ -595,6 +595,9 @@ void game_sv_freemp::OnPlayerRepairItem(NET_Packet& P, ClientID const& clientID)
 	m_server->SendTo(clientID, NP);
 }
 
+// COOP: defined in level_script.cpp (calls coop_net.on_client_message of the host's Lua)
+void coop_deliver_client_lua_message(u16 actor_id, LPCSTR msg);
+
 void game_sv_freemp::OnEvent(NET_Packet& P, u16 type, u32 time, ClientID sender)
 {
 	switch (type)
@@ -657,6 +660,17 @@ void game_sv_freemp::OnEvent(NET_Packet& P, u16 type, u32 time, ClientID sender)
 				coop_rec.time = Device.dwTimeGlobal;
 				m_coop_cover[coop_cd->ps->GameID] = coop_rec;
 			}
+		}
+		break;
+	}
+	case COOP_GAME_EVENT_LUAC: // COOP: a text message of a client's Lua
+	{
+		xr_string coop_msg;
+		P.r_stringZ(coop_msg);
+		if (xrClientData* coop_cd = (xrClientData*)m_server->ID_to_client(sender))
+		{
+			if (coop_cd->ps)
+				coop_deliver_client_lua_message(coop_cd->ps->GameID, coop_msg.c_str());
 		}
 		break;
 	}
@@ -847,6 +861,23 @@ void game_sv_freemp::CoopSyncWfx(u8 action, LPCSTR name, float time)
 	P.w_u8(action);
 	P.w_stringZ(name ? name : "");
 	P.w_float(time);
+	u_EventSend(P);
+}
+
+// COOP: send a text message of the host's Lua to every client (they hand it to coop_net.on_message)
+void game_sv_freemp::CoopSendLua(LPCSTR msg)
+{
+	if (!msg || !msg[0])
+		return;
+	if (xr_strlen(msg) > 7000)
+	{
+		Msg("! [coop-net] message too long (%u), dropped", (u32)xr_strlen(msg));
+		return;
+	}
+	NET_Packet P;
+	GenerateGameMessage(P);
+	P.w_u32(COOP_GAME_EVENT_LUA);
+	P.w_stringZ(msg);
 	u_EventSend(P);
 }
 

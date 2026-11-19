@@ -123,6 +123,9 @@ void game_cl_freemp::shedule_Update(u32 dt)
 	}
 }
 
+// COOP: defined in level_script.cpp (calls coop_net.on_message of the Lua scripts)
+void coop_deliver_lua_message(LPCSTR msg);
+
 void game_cl_freemp::TranslateGameMessage(u32 msg, NET_Packet& P)
 {
 	switch (msg)
@@ -151,6 +154,13 @@ void game_cl_freemp::TranslateGameMessage(u32 msg, NET_Packet& P)
 			g_pGamePersistent->Environment().SetWeather(coop_name, coop_now);
 			m_coop_weather_received = true;
 		}
+	}break;
+	case game_sv_freemp::COOP_GAME_EVENT_LUA: // COOP: a text message of the host's Lua
+	{
+		xr_string coop_msg;
+		P.r_stringZ(coop_msg);
+		if (!OnServer())
+			coop_deliver_lua_message(coop_msg.c_str());
 	}break;
 	case game_sv_freemp::COOP_GAME_EVENT_WFX: // COOP: the host started/stopped a weather effect (surge)
 	{

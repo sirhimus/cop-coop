@@ -370,6 +370,48 @@ static void coop_report_cover(bool covered)
 	CGameObject::u_EventSend(P);
 }
 
+// COOP: host only. Sends a text to every client; they receive it in coop_net.on_message(str) (generic host -> clients channel)
+static void coop_broadcast(LPCSTR msg)
+{
+	if (IsGameTypeSingle() || !OnServer() || !Level().Server || !msg)
+		return;
+	if (game_sv_freemp* coop_srv = smart_cast<game_sv_freemp*>(Level().Server->game))
+		coop_srv->CoopSendLua(msg);
+}
+
+// COOP: clients. Called when the host's message arrives (game_cl_freemp.cpp)
+void coop_deliver_lua_message(LPCSTR msg)
+{
+	luabind::functor<void> coop_f;
+	if (!ai().script_engine().functor("coop_net.on_message", coop_f))
+		return;
+	coop_f(msg);
+}
+
+// COOP: a client sends a text to the host; the host receives it in coop_net.on_client_message(actor_id, str)
+static void coop_send_host(LPCSTR msg)
+{
+	if (IsGameTypeSingle() || OnServer() || !msg || !msg[0] || xr_strlen(msg) > 900)
+		return;
+	CActor* coop_actor = smart_cast<CActor*>(Level().CurrentControlEntity());
+	if (!coop_actor)
+		return;
+	NET_Packet P;
+	CGameObject::u_EventGen(P, GE_GAME_EVENT, coop_actor->ID());
+	P.w_u16(game_sv_freemp::COOP_GAME_EVENT_LUAC);
+	P.w_stringZ(msg);
+	CGameObject::u_EventSend(P);
+}
+
+// COOP: host. Called when a client's message arrives (game_sv_freemp.cpp)
+void coop_deliver_client_lua_message(u16 actor_id, LPCSTR msg)
+{
+	luabind::functor<void> coop_f;
+	if (!ai().script_engine().functor("coop_net.on_client_message", coop_f))
+		return;
+	coop_f((int)actor_id, msg);
+}
+
 // COOP: host only. -1 = unknown or stale report, 0 = exposed, 1 = in a shelter
 static int coop_cover_state(u16 actor_id)
 {
@@ -1604,6 +1646,8 @@ void CLevel::script_register(lua_State *L)
 		def("stop_weather_fx",					stop_weather_fx),
 		def("coop_report_cover",				coop_report_cover),
 		def("coop_cover_state",					coop_cover_state),
+		def("coop_broadcast",					coop_broadcast), // COOP
+		def("coop_send_host",					coop_send_host), // COOP
 
 		def("environment",						environment),
 		
