@@ -126,6 +126,45 @@ void game_cl_freemp::shedule_Update(u32 dt)
 // COOP: defined in level_script.cpp (calls coop_net.on_message of the Lua scripts)
 void coop_deliver_lua_message(LPCSTR msg);
 
+// COOP: find a keyframe by weather cycle name and keyframe time ("20:00:00")
+static CEnvDescriptor* coop_find_env_desc(CEnvironment& env, const shared_str& weather, const shared_str& ident)
+{
+	auto it = env.WeatherCycles.find(weather);
+	if (it == env.WeatherCycles.end())
+		return nullptr;
+	for (CEnvDescriptor* d : it->second)
+		if (d->m_identifier == ident)
+			return d;
+	return nullptr;
+}
+
+// COOP: make the client blend the same pair of keyframes as the host. Textures of the keyframes that leave the pair are
+// released, textures of the new ones are created only if they were not already in use (same handling as SelectEnvs).
+static void coop_apply_env_pair(CEnvironment& env, const shared_str& w0, const shared_str& i0, const shared_str& w1, const shared_str& i1)
+{
+	CEnvDescriptor* d0 = coop_find_env_desc(env, w0, i0);
+	CEnvDescriptor* d1 = coop_find_env_desc(env, w1, i1);
+	if (!d0 || !d1)
+	{
+		Msg("! [coop-wpair] keyframe not found: %s/%s %s/%s", w0.c_str(), i0.c_str(), w1.c_str(), i1.c_str());
+		return;
+	}
+	CEnvDescriptor* o0 = env.Current[0];
+	CEnvDescriptor* o1 = env.Current[1];
+	if (o0 == d0 && o1 == d1)
+		return;
+	if (o0 && o0 != d0 && o0 != d1)
+		o0->on_device_destroy();
+	if (o1 && o1 != o0 && o1 != d0 && o1 != d1)
+		o1->on_device_destroy();
+	env.Current[0] = d0;
+	env.Current[1] = d1;
+	if (d0 != o0 && d0 != o1)
+		d0->on_device_create();
+	if (d1 != d0 && d1 != o0 && d1 != o1)
+		d1->on_device_create();
+}
+
 void game_cl_freemp::TranslateGameMessage(u32 msg, NET_Packet& P)
 {
 	switch (msg)
@@ -147,12 +186,25 @@ void game_cl_freemp::TranslateGameMessage(u32 msg, NET_Packet& P)
 		shared_str coop_name;
 		P.r_stringZ(coop_name);
 		const bool coop_forced = P.r_u8() != 0;
+		// COOP: the pair of keyframes the host blends now (cycle name + keyframe time for both)
+		shared_str coop_w0, coop_i0, coop_w1, coop_i1;
+		const bool coop_has_pair = P.r_u8() != 0;
+		if (coop_has_pair)
+		{
+			P.r_stringZ(coop_w0);
+			P.r_stringZ(coop_i0);
+			P.r_stringZ(coop_w1);
+			P.r_stringZ(coop_i1);
+		}
 		if (!OnServer() && coop_name.size() && g_pGamePersistent)
 		{
 			// the first message after joining is applied at once, later ones as the host asked (smooth or forced)
 			const bool coop_now = coop_forced || !m_coop_weather_received;
-			g_pGamePersistent->Environment().SetWeather(coop_name, coop_now);
+			CEnvironment& coop_env = g_pGamePersistent->Environment();
+			coop_env.SetWeather(coop_name, coop_now);
 			m_coop_weather_received = true;
+			if (coop_has_pair && !coop_env.bWFX)
+				coop_apply_env_pair(coop_env, coop_w0, coop_i0, coop_w1, coop_i1);
 		}
 	}break;
 	case game_sv_freemp::COOP_GAME_EVENT_LUA: // COOP: a text message of the host's Lua

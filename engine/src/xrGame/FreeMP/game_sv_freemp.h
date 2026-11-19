@@ -15,6 +15,8 @@ public:
 	virtual							~game_sv_freemp();
 
 	virtual		void				Create(shared_str& options);
+	// COOP: a new player never spawns on top of a living one (two bodies in one spot throw one of them into the sky)
+	virtual		void				assign_RP(CSE_Abstract* E, game_PlayerState* ps_who);
 
 
 	virtual		bool				UseSKin() const { return false; }

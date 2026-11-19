@@ -229,6 +229,75 @@ void game_sv_freemp::Create(shared_str& options)
 	m_CorpseList.clear();
 }
 
+// COOP: spawn point choice. The stock choice is random and does not look at who stands there: two players on one point end up
+// inside each other and the physics throws one of them far up. Points with a living player within COOP_RP_CLEAR_RADIUS are skipped
+// (if every point is taken, the one farthest from any player is used), and a chosen point is held for a few seconds so two
+// spawns in the same moment (the first body may not exist yet) do not pick the same point.
+void game_sv_freemp::assign_RP(CSE_Abstract* E, game_PlayerState* ps_who)
+{
+	CSE_ALifeCreatureActor* coop_pa = smart_cast<CSE_ALifeCreatureActor*>(E);
+	if (!coop_pa)
+	{
+		inherited::assign_RP(E, ps_who); // spectators and everything else: as before
+		return;
+	}
+	const u32 coop_team = coop_pa->g_team();
+	if (coop_team >= TEAM_COUNT || rpoints[coop_team].empty())
+	{
+		inherited::assign_RP(E, ps_who);
+		return;
+	}
+	constexpr float COOP_RP_CLEAR_RADIUS = 2.0f;
+	constexpr u32   COOP_RP_HOLD_MS = 4000;
+
+	xr_vector<RPoint>& coop_rp = rpoints[coop_team];
+	xr_vector<float> coop_mind(coop_rp.size(), flt_max);
+	u32 coop_players = 0;
+	struct coop_rp_scan
+	{
+		xr_vector<RPoint>* rp;
+		xr_vector<float>* mind;
+		game_PlayerState* self;
+		u32* players;
+		void operator()(IClient* client)
+		{
+			xrClientData* cl = static_cast<xrClientData*>(client);
+			game_PlayerState* ps = cl->ps;
+			if (!ps || ps == self || ps->testFlag(GAME_PLAYER_FLAG_VERY_VERY_DEAD))
+				return;
+			CActor* a = smart_cast<CActor*>(Level().Objects.net_Find(ps->GameID));
+			if (!a || !a->g_Alive())
+				return;
+			++(*players);
+			for (u32 i = 0; i < rp->size(); ++i)
+			{
+				const float d = (*rp)[i].P.distance_to(a->Position());
+				if (d < (*mind)[i])
+					(*mind)[i] = d;
+			}
+		}
+	} coop_scan{ &coop_rp, &coop_mind, ps_who, &coop_players };
+	m_server->ForEachClientDo(coop_scan);
+
+	const u32 coop_now = Level().timeServer();
+	xr_vector<u32> coop_free;
+	for (u32 i = 0; i < coop_rp.size(); ++i)
+		if (coop_mind[i] > COOP_RP_CLEAR_RADIUS && coop_rp[i].TimeToUnfreeze <= coop_now)
+			coop_free.push_back(i);
+
+	u32 coop_pick = 0;
+	if (!coop_free.empty())
+		coop_pick = coop_free[::Random.randI((int)coop_free.size())];
+	else
+		for (u32 i = 1; i < coop_rp.size(); ++i) // every point is taken or held: the one farthest from any living player
+			if (coop_mind[i] > coop_mind[coop_pick])
+				coop_pick = i;
+
+	coop_rp[coop_pick].TimeToUnfreeze = coop_now + COOP_RP_HOLD_MS;
+	E->o_Position.set(coop_rp[coop_pick].P);
+	E->o_Angle.set(coop_rp[coop_pick].A);
+}
+
 // player connect #1
 void game_sv_freemp::OnPlayerConnect(ClientID id_who)
 {
@@ -830,6 +899,19 @@ void game_sv_freemp::OnCreate(u16 id_who)
 	alife().create(alife_object);
 }
 
+// COOP: name of the weather cycle that owns a keyframe descriptor (the pair of keyframes can come from two different cycles)
+static bool coop_find_env_owner(CEnvironment& env, CEnvDescriptor* d, shared_str& owner)
+{
+	for (auto& kv : env.WeatherCycles)
+		for (CEnvDescriptor* x : kv.second)
+			if (x == d)
+			{
+				owner = kv.first;
+				return true;
+			}
+	return false;
+}
+
 // COOP: send the host's current weather to all clients (and remember it for the periodic re-send)
 void game_sv_freemp::CoopSyncWeather(LPCSTR name, bool forced)
 {
@@ -842,6 +924,21 @@ void game_sv_freemp::CoopSyncWeather(LPCSTR name, bool forced)
 	P.w_u32(COOP_GAME_EVENT_WEATHER);
 	P.w_stringZ(name);
 	P.w_u8(forced ? 1 : 0);
+	// COOP: the exact pair of keyframes the host is blending now (two clients that cross the hour boundary at different moments
+	// would otherwise pick different "next" keyframes). Not sent while a weather effect (surge) is playing.
+	shared_str coop_w0, coop_w1;
+	bool coop_has_pair = false;
+	CEnvironment* coop_env = g_pGamePersistent ? &g_pGamePersistent->Environment() : nullptr;
+	if (coop_env && !coop_env->bWFX && coop_env->Current[0] && coop_env->Current[1])
+		coop_has_pair = coop_find_env_owner(*coop_env, coop_env->Current[0], coop_w0) && coop_find_env_owner(*coop_env, coop_env->Current[1], coop_w1);
+	P.w_u8(coop_has_pair ? 1 : 0);
+	if (coop_has_pair)
+	{
+		P.w_stringZ(coop_w0.c_str());
+		P.w_stringZ(coop_env->Current[0]->m_identifier.c_str());
+		P.w_stringZ(coop_w1.c_str());
+		P.w_stringZ(coop_env->Current[1]->m_identifier.c_str());
+	}
 	u_EventSend(P);
 }
 
