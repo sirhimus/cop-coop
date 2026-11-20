@@ -220,7 +220,10 @@ void CStepManager::update(bool b_hud_view)
 	if (!m_blend)				return;
 
 	float dist_sqr = m_object->Position().distance_to_sqr(Device.vCameraPosition);
-	bool b_play = dist_sqr < 400.0f; //20m
+	// COOP: the stock code stops every step sound and step particle at 20 m, in the middle of audible range; the footsteps of another player
+	// are played up to 40 m (the 3D attenuation of the sound itself makes them fade out by then)
+	const float coop_hear_sqr = (!IsGameTypeSingle() && m_object->cast_actor()) ? 1600.0f : 400.0f;
+	bool b_play = dist_sqr < coop_hear_sqr; //20m (40m for players in coop)
 
 	// получить параметры шага
 	SStepParam	&step		= m_step_info.params;
@@ -248,6 +251,18 @@ void CStepManager::update(bool b_hud_view)
 			if( !material_picked )
 			{
 				mtl_pair		= m_object->material().get_current_pair();
+				// COOP: the solo hero's material (creatures\actor) uses STEREO step sounds, which the engine plays as 2D (no distance, no direction).
+				// They are for the player's own ears; the steps of another player use the mono creatures\human sounds (3D, like an NPC)
+				if (!IsGameTypeSingle() && mtl_pair && m_object->cast_actor() && m_object != Level().CurrentControlEntity())
+				{
+					static const u16 coop_human_mtl = GMLib.GetMaterialIdx("creatures\\human");
+					if (coop_human_mtl != GAMEMTL_NONE_IDX)
+					{
+						SGameMtlPair* coop_pair = GMLib.GetMaterialPair(coop_human_mtl, m_object->material().last_material_idx());
+						if (coop_pair)
+							mtl_pair = coop_pair;
+					}
+				}
 
 				material_picked = true;
 			}
