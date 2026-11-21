@@ -15,6 +15,7 @@
 #   9    pf_dynamic_stashes.script: stashes materialise/discover around EVERY player, map marks and tips go to the clients, box search by a client
 #   10   lz_nm_equipment.script: helmet animation waits out the start-kit batch in coop
 #   11   lz_new_mechanics.script: a client without alife() runs only the helmet step of the update chain
+#   12   se_zones.script: anomaly zones go online/offline by the distance to the nearest living player (engine alife():coop_player_distance_sqr), not to the solo hero
 #
 # Usage (PowerShell):
 #   powershell -ExecutionPolicy Bypass -File apply_coop_patch.ps1 -GameDir "C:\Games\Chronicles of Pripyat" -DryRun
@@ -674,6 +675,33 @@ $n = @'
 '@
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $files11 'lz_new_mechanics.script (client chain): hunk 1/1 (orig. line 343)' $n $o $n
+
+$files12 = @((Join-Path $GameDir 'ixr_addons\zzzzzzzzzz_pf-procedural-anomalies-test\scripts\se_zones.script'))
+$o = @'
+local function pf_actor_distance_sqr(zone)
+	local simulator = alife()
+	local actor = simulator and simulator:actor()
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+-- COOP: in coop alife():actor() is the unmoving solo hero (a ghost at the spawn point), so only the zones around the spawn ever came online.
+-- The engine function alife():coop_player_distance_sqr(pos) returns the squared distance to the NEAREST LIVING PLAYER (to the hero in single player
+-- or when coop_alife_switch is 0). pf_coop_dist_state: nil = not probed yet, true/false = the engine has / has not that function.
+local pf_coop_dist_state = nil
+local function pf_actor_distance_sqr(zone)
+	local simulator = alife()
+	if simulator and pf_coop_dist_state ~= false then -- COOP
+		local ok, d = pcall(function() return simulator:coop_player_distance_sqr(zone.position) end)
+		if ok and type(d) == "number" then
+			pf_coop_dist_state = true
+			return d
+		end
+		if pf_coop_dist_state == nil then pf_coop_dist_state = false end
+	end
+	local actor = simulator and simulator:actor()
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files12 'se_zones.script (zones by the distance to the nearest player): hunk 1/1 (orig. line 100)' $n $o $n
 
 Write-Host ''
 if ($problems -gt 0) {
