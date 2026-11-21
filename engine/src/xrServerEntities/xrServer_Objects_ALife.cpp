@@ -590,11 +590,21 @@ extern bool IsGameTypeSingle();
 
 bool CSE_ALifeObject::can_switch_online		() const
 {
+#ifdef XRGAME_EXPORTS
+	extern int g_coop_alife_switch; // COOP: console variable coop_alife_switch (defined in console_commands.cpp)
+	if (g_coop_alife_switch && !IsGameTypeSingle())
+		return match_configuration() && !!m_flags.is(flSwitchOnline); // COOP: coop uses the same rule as single player
+#endif
 	return IsGameTypeSingle() ? (match_configuration() && !!m_flags.is(flSwitchOnline)) : true;
 }
 
 bool CSE_ALifeObject::can_switch_offline	() const
 {
+#ifdef XRGAME_EXPORTS
+	extern int g_coop_alife_switch; // COOP: see can_switch_online
+	if (g_coop_alife_switch && !IsGameTypeSingle())
+		return !match_configuration() || !!m_flags.is(flSwitchOffline); // COOP: coop uses the same rule as single player
+#endif
 	return IsGameTypeSingle() ? (!match_configuration() || !!m_flags.is(flSwitchOffline)) : false;
 }
 

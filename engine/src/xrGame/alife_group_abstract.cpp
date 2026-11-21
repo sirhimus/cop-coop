@@ -7,6 +7,7 @@
 ////////////////////////////////////////////////////////////////////////////
 
 #include "StdAfx.h"
+float coop_alife_distance(const Fvector& pos); // COOP: distance used by the A-Life online/offline switch (game_sv_freemp.cpp)
 #include "xrServer_Objects_ALife.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
@@ -152,7 +153,7 @@ void CSE_ALifeGroupAbstract::try_switch_offline		()
 				// to switch offline
 				break;
 			
-			if (I->alife().graph().actor()->o_Position.distance_to(tpGroupMember->o_Position) <= I->alife().offline_distance())
+			if (coop_alife_distance(tpGroupMember->o_Position) <= I->alife().offline_distance()) // COOP:
 				// so, it is not ready, breaking a cycle, because we can't 
 				// switch group offline since not all the group members are ready
 				// to switch offline

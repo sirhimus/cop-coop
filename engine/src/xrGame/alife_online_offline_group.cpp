@@ -7,6 +7,7 @@
 ////////////////////////////////////////////////////////////////////////////
 
 #include "StdAfx.h"
+float coop_alife_distance(const Fvector& pos); // COOP: distance used by the A-Life online/offline switch (game_sv_freemp.cpp)
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
@@ -187,7 +188,7 @@ void CSE_ALifeOnlineOfflineGroup::try_switch_online		()
 		VERIFY3					((*I).second->g_Alive(),"Incorrect situation : some of the OnlineOffline group members is dead",(*I).second->name_replace());
 		VERIFY3					((*I).second->can_switch_online(),"Incorrect situation : some of the OnlineOffline group members cannot be switched online due to their personal properties",(*I).second->name_replace());
 		VERIFY3					((*I).second->can_switch_offline(),"Incorrect situation : some of the OnlineOffline group members cannot be switched online due to their personal properties",(*I).second->name_replace());
-		if (alife().graph().actor()->o_Position.distance_to((*I).second->o_Position) > alife().online_distance()){
+		if (coop_alife_distance((*I).second->o_Position) > alife().online_distance()){ // COOP:
 			continue;
 		}
 		inherited1::try_switch_online	();
@@ -216,7 +217,7 @@ void CSE_ALifeOnlineOfflineGroup::try_switch_offline	()
 		VERIFY3					((*I).second->can_switch_offline(),"Incorrect situation : some of the OnlineOffline group members cannot be switched online due to their personal properties",(*I).second->name_replace());
 		VERIFY3					((*I).second->can_switch_online(),"Incorrect situation : some of the OnlineOffline group members cannot be switched online due to their personal properties",(*I).second->name_replace());
 	
-		if (alife().graph().actor()->o_Position.distance_to((*I).second->o_Position) <= alife().offline_distance())
+		if (coop_alife_distance((*I).second->o_Position) <= alife().offline_distance()) // COOP:
 			return;
 	}
 

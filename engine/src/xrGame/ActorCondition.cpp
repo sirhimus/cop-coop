@@ -221,7 +221,7 @@ float CActorCondition::GetZoneMaxPower( ALife::EHitType hit_type ) const
 void CActorCondition::UpdateCondition()
 {
 	// FX: Хак для кат-сцен (GODMODE_RT)
-	if (!psActorFlags.test(AF_GODMODE))
+	if (!psActorFlags.test(AF_GODMODE) || !IsGameTypeSingle()) // COOP: g_god must not switch off satiety/thirst/boosters in coop (it persists in user.ltx; GodMode() is already false there)
 	{
 		Alcohol.Current += Alcohol.Variability * m_fDeltaTime;
 		clamp(Alcohol.Current, 0.0f, 1.0f);

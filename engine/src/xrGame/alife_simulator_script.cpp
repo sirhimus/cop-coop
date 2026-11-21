@@ -347,6 +347,17 @@ CSE_ALifeCreatureActor *get_actor				(const CALifeSimulator *self_)
 	return								(self_->graph().actor());
 }
 
+// COOP: squared distance from a point to the nearest LIVING player (coop), or to the solo hero when coop_alife_switch is 0 / in single player.
+// Scripts that decide the online/offline state of objects by the distance to alife():actor() (e.g. se_zones.script of the procedural anomalies)
+// stay at the unmoving solo hero in coop; they call this instead.
+float coop_alife_distance(const Fvector& pos); // game_sv_freemp.cpp
+float coop_player_distance_sqr(const CALifeSimulator* self_, const Fvector& pos)
+{
+	THROW(self_);
+	const float d = coop_alife_distance(pos);
+	return d * d;
+}
+
 KNOWN_INFO_VECTOR* registry(const CALifeSimulator* self_, const ALife::_OBJECT_ID& id)
 {
 	THROW(self_);
@@ -501,6 +512,7 @@ void CALifeSimulator::script_register			(lua_State *L)
 			.def("release",					&CALifeSimulator__release2)												  
 			.def("spawn_id",				&CALifeSimulator__spawn_id)
 			.def("actor",					&get_actor)
+			.def("coop_player_distance_sqr",	&coop_player_distance_sqr) // COOP: nearest living player (see above)
 			.def("has_info",				&has_info)
 			.def("dont_has_info",			&dont_has_info)
 			.def("give_info",				&AlifeGiveInfo)

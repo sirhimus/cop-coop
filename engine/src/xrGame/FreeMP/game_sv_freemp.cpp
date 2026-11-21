@@ -166,6 +166,8 @@ void game_sv_freemp::sls_default()
 		return;
 	}
 
+	extern int g_coop_skip_level_zones; // COOP: console variable coop_skip_level_zones (console_commands.cpp)
+	extern int g_coop_alife_switch; // COOP: skipping level.spawn zones is only safe when the A-Life switch manages the registry copies
 	auto wanted_class = [](LPCSTR c) -> bool
 	{
 		static const char* exact[] = { "O_CLMBL", "O_BRKBL", "O_DSTR_S", "O_PHYS_S", "SO_HLAMP", "Z_CFIRE" };
@@ -196,7 +198,7 @@ void game_sv_freemp::sls_default()
 		const bool is_item = has_section && pSettings->line_exist(s_name, "inv_weight");
 		// COOP: with A-Life running the simulator already creates its own copies of the ladders (O_CLMBL) from alife.spawn;
 		// two overlapping copies break climbing, so skip the level.spawn ones.
-		if (ai().get_alife() && (0 == xr_strcmp(cls, "O_CLMBL") || 0 == xr_strcmp(cls, "O_BRKBL") || 0 == xr_strcmp(cls, "SO_HLAMP") || 0 == xr_strcmp(cls, "Z_CFIRE"))) { ++skipped; continue; } // COOP: verified duplicates (counts 896/119/32/22 match A-Life copies)
+		if (ai().get_alife() && (0 == xr_strcmp(cls, "O_CLMBL") || 0 == xr_strcmp(cls, "O_BRKBL") || 0 == xr_strcmp(cls, "SO_HLAMP") || 0 == xr_strcmp(cls, "Z_CFIRE") || (g_coop_skip_level_zones && g_coop_alife_switch && 0 == strncmp(cls, "ZS_", 3)))) { ++skipped; continue; } // COOP: verified duplicates (counts 896/119/32/22 match A-Life copies)
 		if (!(is_item || wanted_class(cls)))
 		{
 			++skipped;
@@ -1031,4 +1033,61 @@ void game_sv_freemp::SetEnvironmentGameTimeFactor(const float fTimeFactor)
 		ai().get_alife()->time_manager().set_time_factor(fTimeFactor); // COOP: non-const accessor
 	else
 		inherited::SetEnvironmentGameTimeFactor(fTimeFactor);
+}
+
+// COOP: A-Life online/offline switch (console variable coop_alife_switch 1). Distance used by the switch code (alife_dynamic_object.cpp,
+// alife_group_abstract.cpp, alife_online_offline_group.cpp): in single player it is the distance to the solo hero (unchanged);
+// in coop it is the distance to the NEAREST LIVING PLAYER (host or any client), so an object stays online while any player is close.
+// The player list is rebuilt at most 5 times a second. With no living player the solo hero is used (as before).
+extern int   g_coop_alife_switch;
+extern float g_coop_alife_distance;
+float coop_alife_distance(const Fvector& pos)
+{
+	CALifeSimulator* sim = ai().get_alife();
+	if (!sim)
+		return 0.f;
+	const Fvector hero_pos = sim->graph().actor()->o_Position;
+	if (IsGameTypeSingle() || !g_coop_alife_switch || !g_pGameLevel || !Level().Server)
+		return hero_pos.distance_to(pos);
+
+	static xr_vector<Fvector> s_players;
+	static u32 s_next = 0;
+	const u32 now = Device.dwTimeGlobal;
+	if (now >= s_next)
+	{
+		s_next = now + 200;
+		xr_vector<Fvector> scanned; // COOP: a scan with nobody alive must NOT replace the last known positions (death/respawn would switch the whole world)
+		struct coop_alife_scan
+		{
+			xr_vector<Fvector>* out;
+			void operator()(IClient* client)
+			{
+				xrClientData* cl = static_cast<xrClientData*>(client);
+				CSE_ALifeCreatureActor* a = cl ? smart_cast<CSE_ALifeCreatureActor*>(cl->owner) : nullptr;
+				if (a && a->g_Alive())
+					out->push_back(a->o_Position);
+			}
+		} coop_scan{ &scanned };
+		Level().Server->ForEachClientDo(coop_scan);
+		if (!scanned.empty())
+			s_players.swap(scanned);
+		// online radius = coop_alife_distance; the engine keeps its own factor (online = switch * (1 - factor))
+		const float ratio = sim->online_distance() / sim->switch_distance();
+		if (ratio > 0.1f)
+		{
+			const float want = g_coop_alife_distance / ratio;
+			if (_abs(sim->switch_distance() - want) > 0.5f)
+				sim->set_switch_distance(want);
+		}
+	}
+	float best = flt_max;
+	for (u32 i = 0; i < s_players.size(); ++i)
+		best = _min(best, s_players[i].distance_to(pos));
+	return s_players.empty() ? hero_pos.distance_to(pos) : best;
+}
+
+// COOP: with coop_alife_switch 1 the actor of a player is never switched offline by the A-Life (alife_dynamic_object.cpp try_switch_offline)
+bool coop_alife_keep_online(const CSE_ALifeDynamicObject* obj)
+{
+	return g_coop_alife_switch && !IsGameTypeSingle() && smart_cast<const CSE_ALifeCreatureActor*>(obj) != nullptr;
 }

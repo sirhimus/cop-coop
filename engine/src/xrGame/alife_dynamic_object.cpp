@@ -7,6 +7,9 @@
 ////////////////////////////////////////////////////////////////////////////
 
 #include "StdAfx.h"
+float coop_alife_distance(const Fvector& pos); // COOP: distance used by the A-Life online/offline switch (game_sv_freemp.cpp)
+class CSE_ALifeDynamicObject; // COOP: forward declaration
+bool coop_alife_keep_online(const CSE_ALifeDynamicObject* obj); // COOP: player actors never go offline (game_sv_freemp.cpp)
 #include "xrServer_Objects_ALife.h"
 #include "alife_simulator.h"
 #include "alife_schedule_registry.h"
@@ -158,7 +161,7 @@ void CSE_ALifeDynamicObject::try_switch_online		()
 		return;
 	}
 
-	if (alife().graph().actor()->o_Position.distance_to(o_Position) > alife().online_distance()) {
+	if (coop_alife_distance(o_Position) > alife().online_distance()) { // COOP:
 		on_failed_switch_online();
 		return;
 	}
@@ -168,6 +171,7 @@ void CSE_ALifeDynamicObject::try_switch_online		()
 
 void CSE_ALifeDynamicObject::try_switch_offline		()
 {
+	if (coop_alife_keep_online(this)) return; // COOP: a player actor never goes offline
 	if (!can_switch_offline())
 		return;
 	
@@ -176,7 +180,7 @@ void CSE_ALifeDynamicObject::try_switch_offline		()
 		return;
 	}
 
-	if (alife().graph().actor()->o_Position.distance_to(o_Position) <= alife().offline_distance())
+	if (coop_alife_distance(o_Position) <= alife().offline_distance()) // COOP:
 		return;
 
 	alife().switch_offline		(this);
