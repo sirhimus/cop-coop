@@ -784,7 +784,10 @@ void CCar::VisualUpdate(float fov)
 	Fvector lin_vel = zero_vel;
 	if(m_pPhysicsShell)
 	{
-		if (IsMyCar() || IsGameTypeSingle())
+		// COOP: Interpolate() follows only network updates. The host owns the car and never receives them, so the
+		// visual (XFORM, bones, doors) stayed frozen in the spawn pose while the physics shell lived on its own.
+		// The server follows its own physics shell until real updates (a remote driver) arrive.
+		if (IsMyCar() || IsGameTypeSingle() || (OnServer() && m_CarNetUpdates.empty()))
 		{
 			m_pPhysicsShell->InterpolateGlobalTransform(&XFORM());
 		}
