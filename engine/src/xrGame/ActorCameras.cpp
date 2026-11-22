@@ -520,11 +520,22 @@ void CActor::cam_Update(float dt, float fFOV)
 	float& cam_pitch_cur = cameras[eacFirstEye]->pitch;
 	static float cam_pitch_prev = cam_pitch_cur;
 
-	fFPCamYawMagnitude = angle_difference_signed(cam_yaw_prev, cam_yaw_cur) / Device.fTimeDelta; // L+ / R-
-	fFPCamPitchMagnitude = angle_difference_signed(cam_pitch_prev, cam_pitch_cur) / Device.fTimeDelta; //U+ / D-
+	// COOP: cam_yaw_prev/cam_pitch_prev are static, i.e. shared by EVERY CActor. On the host several actors run
+	// cam_Update, so the local value was computed against another actor's angles and the Hike weapon inertia
+	// pushed the weapon sideways in proportion to the angle difference. Only the camera owner updates them.
+	if (Level().CurrentViewEntity() == this)
+	{
+		fFPCamYawMagnitude = angle_difference_signed(cam_yaw_prev, cam_yaw_cur) / Device.fTimeDelta; // L+ / R-
+		fFPCamPitchMagnitude = angle_difference_signed(cam_pitch_prev, cam_pitch_cur) / Device.fTimeDelta; //U+ / D-
 
-	cam_yaw_prev = cam_yaw_cur;
-	cam_pitch_prev = cam_pitch_cur;
+		cam_yaw_prev = cam_yaw_cur;
+		cam_pitch_prev = cam_pitch_cur;
+	}
+	else
+	{
+		fFPCamYawMagnitude = 0.0f;
+		fFPCamPitchMagnitude = 0.0f;
+	}
 	//--#SM+ End#--
 
 #ifdef DEBUG
