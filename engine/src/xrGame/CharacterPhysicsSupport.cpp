@@ -542,7 +542,9 @@ void CCharacterPhysicsSupport::in_Hit( SHit &H, bool is_killing )
 	if( ( !m_EntityAlife.g_Alive() || is_killing ) )
 		m_character_shell_control.set_kill_hit( H );
 
-	if(!m_pPhysicsShell&&is_killing)
+	// COOP: the next block handles actors (it skips an actor sitting in a vehicle). Calling KillHit for such an actor
+	// here crashed: CreateShell() returns early for a seated actor and EndActivateFreeShell() used the null shell.
+	if(!m_pPhysicsShell&&is_killing&&m_eType!=etActor)
 		KillHit( H );
 
 	if (!m_pPhysicsShell && is_killing)

@@ -1065,7 +1065,17 @@ float coop_alife_distance(const Fvector& pos)
 				xrClientData* cl = static_cast<xrClientData*>(client);
 				CSE_ALifeCreatureActor* a = cl ? smart_cast<CSE_ALifeCreatureActor*>(cl->owner) : nullptr;
 				if (a && a->g_Alive())
-					out->push_back(a->o_Position);
+				{
+					// COOP: while a player sits in a car the server-side actor position is stale (the car is exported instead).
+					Fvector coop_pos = a->o_Position;
+					CObject* coop_obj = Level().Objects.net_Find(a->ID);
+					CActor* coop_actor = coop_obj ? smart_cast<CActor*>(coop_obj) : nullptr;
+					CHolderCustom* coop_holder = coop_actor ? coop_actor->Holder() : nullptr;
+					CCar* coop_car = coop_holder ? coop_holder->cast_car() : nullptr;
+					if (coop_car)
+						coop_pos = coop_car->Position();
+					out->push_back(coop_pos);
+				}
 			}
 		} coop_scan{ &scanned };
 		Level().Server->ForEachClientDo(coop_scan);
