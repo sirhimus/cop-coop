@@ -1,8 +1,8 @@
 @echo off
 echo ==== Chronicles of Pripyat COOP installer ====
 echo.
-echo Paste the full path of the GAME COPY folder (the one that contains the bin and gamedata folders)
-echo and press Enter. Example: C:\Games\CoP COOP
+echo Paste the full path of the GAME folder installed by the launcher (the one that contains the bin and gamedata folders)
+echo and press Enter. Example: C:\Games\Chronicles of Pripyat 4.26 IX-Ray
 echo.
 set /p GD=Game folder:
 set GD=%GD:"=%

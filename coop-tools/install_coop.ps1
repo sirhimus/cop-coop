@@ -1,7 +1,7 @@
 # install_coop.ps1
 # Copies our coop files (folder "game" next to this script) into a Chronicles of Pripyat install
 # and applies the non-engine edits (apply_coop_patch.ps1). ASCII only.
-# Use a COPY of the game folder, not the launcher's own folder.
+# COOP: install into the game folder the launcher installed (the launcher must already be updated to the current version); start the game through the launcher.
 #   powershell -ExecutionPolicy Bypass -File install_coop.ps1 -GameDir "C:\Games\CoP COOP"
 # Order: 1) dry run of the edits (nothing written), 2) copy files (originals saved as *.bak_coop_pack),
 #        3) apply the edits, 4) print SHA256 (first 16 chars) of the installed files and compare with the pack. If step 1 fails, nothing is copied.
@@ -92,5 +92,5 @@ if ($bad -gt 0) {
 }
 
 Write-Host ""
-Write-Host "DONE. Start the game from bin\xrEngine.exe of THIS folder (not from the launcher)." -ForegroundColor Green
+Write-Host "DONE. Start the game through the LAUNCHER (do not press the launcher hash check button, it would wipe the coop files)." -ForegroundColor Green # COOP:
 exit 0
