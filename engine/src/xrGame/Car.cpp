@@ -459,7 +459,7 @@ bool CCar::CanStoreInTrunk(float additional_weight) const
 
 // COOP: car <-> actor contacts are cancelled when the actor is not in charge of the car. A followed (network) car is teleported
 // every frame without velocity, so a touching player got huge impulses (thrown aside, killed, car pushed / exploded).
-// Client: every car not driven by this client. Host: every actor except the host's own player.
+// Client: other players actors vs a car not driven by this client (carfix11: the own actor touches every car). Host: every actor except the host own player.
 static void coop_CarActorContactCallback(bool& do_colide, bool bo1, dContact& c, SGameMtl*, SGameMtl*)
 {
 	if (!do_colide || IsGameTypeSingle())
@@ -476,7 +476,8 @@ static void coop_CarActorContactCallback(bool& do_colide, bool bo1, dContact& c,
 		coop_c = coop_u2 ? smart_cast<CCar*>(coop_u2->ph_ref_object) : nullptr;
 	if (!coop_c)
 		return;
-	if (OnClient() ? !coop_c->IsMyCar() : (coop_a != Actor()))
+	// COOP (carfix11): the local player collides with every car, a followed car is pinned to its network pose every frame (a moving wall)
+	if (coop_a != Actor() && (OnServer() || !coop_c->IsMyCar()))
 	{
 		do_colide = false;
 	}
