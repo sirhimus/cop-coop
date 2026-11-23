@@ -973,7 +973,19 @@ void CCar::UpdateCL()
 		const float coop_k = 1.f - expf(-Device.fTimeDelta * 14.f);
 		coop_r.yaw = angle_lerp(coop_r.yaw, coop_head_dq(m_coop_head_yaw), coop_k);
 		coop_r.pitch = angle_lerp(coop_r.pitch, coop_head_dq(m_coop_head_pitch), coop_k);
+		// COOP: hands on the wheel for the observers: the driver machine plays the steering animation from his keys; here it follows the front wheels
+		float coop_wa = m_steering_wheels.empty() ? 0.f : m_steering_wheels.begin()->GetSteerAngle();
+		if (m_dcp_white_niva_profile && m_steer_invert)
+			coop_wa = -coop_wa;
+		const s8 coop_want = (coop_wa < -0.08f || (m_coop_hands == 1 && coop_wa < -0.04f)) ? 1 : ((coop_wa > 0.08f || (m_coop_hands == -1 && coop_wa > 0.04f)) ? -1 : 0);
+		if (coop_want != m_coop_hands)
+		{
+			m_coop_hands = coop_want;
+			OwnerActor()->steer_Vehicle(float(coop_want));
+		}
 	}
+	else
+		m_coop_hands = 0; // COOP: nobody to animate (our own player is animated by his keys)
 
 	if (Owner())
 	{

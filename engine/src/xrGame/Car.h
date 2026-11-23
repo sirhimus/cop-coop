@@ -892,6 +892,7 @@ public:
 	// COOP: head angles of the driver (signed byte = 1/256 of a turn), received in the car packet, applied to a remote driver in UpdateCL
 	u8 m_coop_head_yaw = 0;
 	u8 m_coop_head_pitch = 0;
+	s8 m_coop_hands = 0; // COOP: steering animation shown on a remote driver (-1 left, 0 straight, 1 right)
 	// COOP: "inside" = the player of THIS machine sits in the car (single player: somebody sits in it)
 	bool CoopInside() const;
 	virtual void SyncRead(NET_Packet& Packet);
