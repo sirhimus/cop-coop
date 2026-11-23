@@ -9,6 +9,7 @@
 #include "Car.h"
 #include "Actor.h"
 #include "Level.h"
+#include "FreeMP/game_sv_freemp.h" // COOP: COOP_GAME_EVENT_CAR_DOOR
 #include "CharacterPhysicsSupport.h"
 #include "../Include/xrRender/Kinematics.h"
 #include "../xrPhysics/MathUtils.h"
@@ -365,6 +366,24 @@ void CCarDoor::Update()
 
 void CCarDoor::Use()
 {
+	// COOP: a door is operated where the physics of the car is simulated (the driver's machine, else the host).
+	if (pCar && !IsGameTypeSingle() && pCar->CoopDoorRoute(bone_id, 0))
+		return;
+	// COOP: a client does not own a car it is not driving: its own door motion is overwritten by the host states. Ask the host
+	// to operate the door (reliable event); the new state replicates to everybody.
+	if (pCar && !IsGameTypeSingle() && OnClient() && !pCar->IsMyCar())
+	{
+		if (CActor* coop_a = smart_cast<CActor*>(Level().CurrentControlEntity()))
+		{
+			NET_Packet coop_P;
+			CGameObject::u_EventGen(coop_P, GE_GAME_EVENT, coop_a->ID());
+			coop_P.w_u16(game_sv_freemp::COOP_GAME_EVENT_CAR_DOOR);
+			coop_P.w_u16(pCar->ID());
+			coop_P.w_u16(bone_id);
+			CGameObject::u_EventSend(coop_P);
+		}
+		return;
+	}
 	// COP_ENGINE_PATCH: COP-ENG-197 - one native interaction operates every leaf.
 	if (pCar->UseLinkedDoorGroup(bone_id))
 		return;
@@ -679,6 +698,15 @@ bool CCarDoor::TestPass(const Fvector& pos,const Fvector& dir)
 
 bool CCarDoor::CanEnter(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos)
 {
+	// COOP: client mirrors the door state. A client never runs Open()/Update() for a car it does not drive (door use is a host
+	// event), so state stayed closed and Enter always refused. Judge by the real hinge angle; the state is restored on exit.
+	struct SCoopStateGuard { CCarDoor* d; eState saved; bool active; ~SCoopStateGuard() { if (active) d->state = saved; } } coop_guard = { this, state, false };
+	if (pCar && !IsGameTypeSingle() && OnClient() && !pCar->IsMyCar() && Joint && Joint->bActive)
+	{
+		const float coop_mid = 0.5f * (opened_angle + closed_angle);
+		state = (pos_open * GetAngle() > pos_open * coop_mid) ? opened : closed;
+		coop_guard.active = true;
+	}
 	if (pCar->m_dcp_white_niva_profile)
 	{
 		// COP_ENGINE_PATCH: COP-ENG-059 - the saved logical open state is

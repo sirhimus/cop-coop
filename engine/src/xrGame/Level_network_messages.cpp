@@ -16,6 +16,7 @@
 #include "file_transfer.h"
 #include "Message_Filter.h"
 #include "../xrPhysics/IPHWorld.h"
+#include "Car.h"
 
 extern LPCSTR map_ver_string;
 LPSTR remove_version_option(LPCSTR opt_str, LPSTR new_opt_str, u32 new_opt_str_size)
@@ -164,6 +165,10 @@ void CLevel::ClientReceive()
 					break;
 				}
 				O->net_Import(*P);
+				// COOP: the state of a car driven by a client (owner, engine, lights, physics bones) comes in SyncWrite()
+				// of the client; net_Import() alone read nothing for a car.
+				if (CCar* coop_car = smart_cast<CCar*>(O))
+					coop_car->SyncRead(*P);
 		//---------------------------------------------------
 				UpdateDeltaUpd(timeServer());
 				if (pObjects4CrPr.empty() && pActors4CrPr.empty())

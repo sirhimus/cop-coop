@@ -55,6 +55,11 @@ public:
 	void							CoopSendLua(LPCSTR msg);
 	// COOP: surge shelter state reported by every client (inside GE_GAME_EVENT; the u16 type is above the engine's own values)
 	static constexpr u16			COOP_GAME_EVENT_COVER = 0xC003;
+	// COOP: a client uses a door of a car it does not drive; the host operates it (u16 car id, u16 door bone id)
+	static constexpr u16			COOP_GAME_EVENT_CAR_DOOR = 0xC005; // + u8 cmd (0 use, 1 open, 2 close)
+	// COOP: the host forwards a door command to the client that drives the car (game message: u16 actor id of the driver, u16 car id, u16 door bone, u8 cmd)
+	static constexpr u32			COOP_GAME_EVENT_CAR_DOOR_FWD = 0x434F5004u;
+	void							CoopSendCarDoor(u16 actorId, u16 carId, u16 bone, u8 cmd);
 	// COOP: generic client -> host text channel for Lua: level.coop_send_host(str) on a client, coop_net.on_client_message(actor id, str) on the host
 	static constexpr u16			COOP_GAME_EVENT_LUAC = 0xC004;
 	int								CoopGetCover(u16 actorId); // -1 = unknown or stale, 0 = exposed, 1 = in a shelter

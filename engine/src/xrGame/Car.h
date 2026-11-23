@@ -881,6 +881,16 @@ public:
 	CInventory* GetInventory() { return &CInventoryOwner::inventory(); }
 
 	bool IsMyCar() const;
+	// COOP: who simulates the car. Followers only show network states (see CCar::PhDataUpdate).
+	bool CoopPhysOwner() const;
+	bool CoopDoorRoute(u16 bone, u8 cmd); // true = the command was forwarded to the owner (or dropped), do not run it here
+	void CoopDoorCmd(u16 bone, u8 cmd, bool forwarded = false); // cmd 0 = use (toggle), 1 = open, 2 = close
+	void CoopSetFollower(bool follower);
+	void CoopFollowerUpdate();
+	bool m_coop_follower = false;
+	u32 m_coop_follower_since = 0;
+	// COOP: "inside" = the player of THIS machine sits in the car (single player: somebody sits in it)
+	bool CoopInside() const;
 	virtual void SyncRead(NET_Packet& Packet);
 	virtual void SyncWrite(NET_Packet& Packet);
 private:

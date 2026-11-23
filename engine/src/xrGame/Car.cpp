@@ -19,6 +19,8 @@
 #include "xrServer_Objects_ALife_Items.h"
 #include "../Include/xrRender/Kinematics.h"
 #include "Level.h"
+#include "xrServer.h" // COOP: door commands
+#include "FreeMP/game_sv_freemp.h" // COOP: door commands
 #include "ui/UIMainIngameWnd.h"
 #include "CarWeapon.h"
 #include "game_object_space.h"
@@ -253,6 +255,166 @@ bool CCar::IsMyCar() const
 	return Actor()->Holder() == this;
 }
 
+// COOP: the player of THIS machine sits in the car (single player: somebody sits in it)
+bool CCar::CoopInside() const
+{
+	return IsGameTypeSingle() ? const_cast<CCar*>(this)->Owner() != nullptr : IsMyCar();
+}
+
+// COOP: set while a forwarded door command runs: a machine that is not the owner drops it instead of bouncing it back
+static bool s_coop_door_nofwd = false;
+
+// COOP: does this machine simulate the physics of the car? The driver's machine does; a car without a driver belongs to the host.
+bool CCar::CoopPhysOwner() const
+{
+	if (IsGameTypeSingle() || IsMyCar())
+		return true;
+	if (OnServer())
+	{
+		CActor* a = const_cast<CCar*>(this)->OwnerActor();
+		return !(a && a != Actor());
+	}
+	return false;
+}
+
+// COOP: a door command of a player reaches the owner of the physics. Returns true when it was forwarded or dropped.
+bool CCar::CoopDoorRoute(u16 bone, u8 cmd)
+{
+	if (IsGameTypeSingle() || CoopPhysOwner())
+		return false;
+	if (s_coop_door_nofwd)
+		return true;
+	if (OnClient())
+	{
+		if (CActor* a = smart_cast<CActor*>(Level().CurrentControlEntity()))
+		{
+			NET_Packet P;
+			CGameObject::u_EventGen(P, GE_GAME_EVENT, a->ID());
+			P.w_u16(game_sv_freemp::COOP_GAME_EVENT_CAR_DOOR);
+			P.w_u16(ID());
+			P.w_u16(bone);
+			P.w_u8(cmd);
+			CGameObject::u_EventSend(P);
+		}
+		return true;
+	}
+	// the host, a remote client drives: hand it to that client
+	if (CActor* a = OwnerActor())
+	{
+		if (Level().Server)
+			if (game_sv_freemp* g = smart_cast<game_sv_freemp*>(Level().Server->game))
+				g->CoopSendCarDoor(a->ID(), ID(), bone, cmd);
+	}
+	return true;
+}
+
+void CCar::CoopDoorCmd(u16 bone, u8 cmd, bool forwarded)
+{
+	xr_map<u16, CCarDoor>::iterator i = m_doors.find(bone);
+	if (i == m_doors.end() && !is_Door(bone, i))
+		return;
+	const bool saved = s_coop_door_nofwd;
+	s_coop_door_nofwd = forwarded;
+	if (cmd == 0)
+		i->second.Use();
+	else if (!CoopDoorRoute(i->first, cmd))
+	{
+		if (cmd == 1) i->second.Open(); else i->second.Close();
+	}
+	s_coop_door_nofwd = saved;
+}
+
+// COOP: switch between "simulated here" and "follower". A follower gets every part teleported from the network; the
+// joints of the copy must not pull the parts back (closed door = hinge limited to 0, idle steering = limited to straight).
+void CCar::CoopSetFollower(bool follower)
+{
+	if (follower)
+	{
+		m_coop_follower_since = Device.dwTimeGlobal;
+		for (SWheelSteer& w : m_steering_wheels)
+		{
+			w.pwheel->SetSteerLimits(w.hi_limit, w.lo_limit);
+			w.pwheel->ApplySteerAxisVel(0.f);
+			w.pwheel->ApplySteerAxisTorque(0.f);
+			w.limited = true;
+		}
+		for (auto& kv : m_doors)
+		{
+			CCarDoor& d = kv.second;
+			d.update = false;
+			if (d.Joint && d.Joint->bActive && d.state != CCarDoor::broken)
+			{
+				d.Joint->SetLimits(d.saved_lo, d.saved_hi, 0);
+				d.Joint->SetForce(0.f, 0);
+				d.Joint->SetVelocity(0.f, 0);
+			}
+		}
+		m_doors_update.clear();
+		NeutralDrive();
+	}
+	else
+	{
+		// this machine takes the physics over: arm the joints from what the parts look like right now
+		if (!m_steering_wheels.empty())
+		{
+			const float st = PKinematics(Visual())->LL_UserData()->r_float("car_definition", "steering_torque");
+			for (SWheelSteer& w : m_steering_wheels)
+			{
+				w.pwheel->ApplySteerAxisTorque(st);
+				w.limited = false;
+			}
+		}
+		b_wheels_limited = false;
+		SteerIdle();
+		for (auto& kv : m_doors)
+		{
+			CCarDoor& d = kv.second;
+			d.update = false;
+			if (!d.Joint || !d.Joint->bActive || d.state == CCarDoor::broken)
+				continue;
+			const float mid = 0.5f * (d.opened_angle + d.closed_angle);
+			if (d.pos_open * d.GetAngle() > d.pos_open * mid)
+			{
+				d.state = CCarDoor::opened;
+				d.Joint->SetLimits(d.saved_lo, d.saved_hi, 0);
+				d.NeutralTorque(d.torque);
+				if (d.lock_open)
+					d.LockOpenAngle();
+			}
+			else
+			{
+				d.state = CCarDoor::closed;
+				d.Joint->SetLimits(0, 0, 0);
+			}
+		}
+		m_doors_update.clear();
+		if (m_pPhysicsShell)
+			m_pPhysicsShell->Enable();
+	}
+}
+
+void CCar::CoopFollowerUpdate()
+{
+	m_doors_update.clear();
+	for (auto& kv : m_doors)
+	{
+		CCarDoor& d = kv.second;
+		d.update = false;
+		if (!d.Joint || !d.Joint->bActive || d.state == CCarDoor::broken)
+			continue;
+		// COOP: hysteresis (a swinging door must not toggle the state); a real change plays the sound that the owner played
+		const float coop_span = d.pos_open * (d.opened_angle - d.closed_angle);
+		const float coop_frac = coop_span > EPS ? d.pos_open * (d.GetAngle() - d.closed_angle) / coop_span : 0.f;
+		const bool coop_was_open = (d.state == CCarDoor::opened || d.state == CCarDoor::opening);
+		const bool coop_is_open = coop_was_open ? coop_frac > 0.03f : coop_frac > 0.06f; // COOP: sound when the door leaves / reaches the closed position
+		d.state = coop_is_open ? CCarDoor::opened : CCarDoor::closed;
+		if (coop_is_open != coop_was_open && !m_CarNetUpdates.empty() && Device.dwTimeGlobal - m_coop_follower_since > 4000 && m_car_sound)
+			m_car_sound->QueueDoorSound(d.bone_id, coop_is_open);
+	}
+	if (!m_steering_wheels.empty())
+		m_steer_angle = m_steering_wheels.begin()->GetSteerAngle() * 0.1f + m_steer_angle * 0.9f;
+}
+
 void CCar::cb_Steer(CBoneInstance* B)
 {
 	VERIFY2(fsimilar(DET(B->mTransform), 1.f, DET_CHECK_EPS), "Bones receive returns 0 matrix");
@@ -293,6 +455,31 @@ bool CCar::CanStoreInTrunk(float additional_weight) const
 		return true;
 
 	return inventory().TotalWeight() + _max(0.f, additional_weight) <= m_trunk_max_weight + EPS;
+}
+
+// COOP: car <-> actor contacts are cancelled when the actor is not in charge of the car. A followed (network) car is teleported
+// every frame without velocity, so a touching player got huge impulses (thrown aside, killed, car pushed / exploded).
+// Client: every car not driven by this client. Host: every actor except the host's own player.
+static void coop_CarActorContactCallback(bool& do_colide, bool bo1, dContact& c, SGameMtl*, SGameMtl*)
+{
+	if (!do_colide || IsGameTypeSingle())
+		return;
+	dxGeomUserData* coop_u1 = PHRetrieveGeomUserData(c.geom.g1);
+	dxGeomUserData* coop_u2 = PHRetrieveGeomUserData(c.geom.g2);
+	CActor* coop_a = coop_u1 ? smart_cast<CActor*>(coop_u1->ph_ref_object) : nullptr;
+	if (!coop_a)
+		coop_a = coop_u2 ? smart_cast<CActor*>(coop_u2->ph_ref_object) : nullptr;
+	if (!coop_a)
+		return;
+	CCar* coop_c = coop_u1 ? smart_cast<CCar*>(coop_u1->ph_ref_object) : nullptr;
+	if (!coop_c)
+		coop_c = coop_u2 ? smart_cast<CCar*>(coop_u2->ph_ref_object) : nullptr;
+	if (!coop_c)
+		return;
+	if (OnClient() ? !coop_c->IsMyCar() : (coop_a != Actor()))
+	{
+		do_colide = false;
+	}
 }
 
 BOOL CCar::net_Spawn(CSE_Abstract* DC)
@@ -429,6 +616,7 @@ void CCar::SpawnInitPhysics(CSE_Abstract* D)
 	// COP_ENGINE_PATCH: COP-ENG-123 - applies to occupied and parked vehicles;
 	// actor attach/detach must not remove the AI contact notification.
 	PPhysicsShell()->add_ObjectContactCallback(CharacterContactCallback);
+	PPhysicsShell()->add_ObjectContactCallback(coop_CarActorContactCallback); // COOP: see coop_CarActorContactCallback
 
 	SetDefaultNetState(so);
 	CPHUpdateObject::Activate();
@@ -787,7 +975,8 @@ void CCar::VisualUpdate(float fov)
 		// COOP: Interpolate() follows only network updates. The host owns the car and never receives them, so the
 		// visual (XFORM, bones, doors) stayed frozen in the spawn pose while the physics shell lived on its own.
 		// The server follows its own physics shell until real updates (a remote driver) arrive.
-		if (IsMyCar() || IsGameTypeSingle() || (OnServer() && m_CarNetUpdates.empty()))
+		// COOP: also on the client until the first network update arrives (was OnServer() only): the parked client car hung in the spawn pose.
+		if (IsMyCar() || IsGameTypeSingle() || m_CarNetUpdates.empty())
 		{
 			m_pPhysicsShell->InterpolateGlobalTransform(&XFORM());
 		}
@@ -798,10 +987,26 @@ void CCar::VisualUpdate(float fov)
 		m_pPhysicsShell->get_LinearVel(lin_vel);
 	}
 
+	// COOP: a remote-driven copy has no throttle input here, so its engine sound idled. Derive rpm from the received speed.
+	if (Owner() && !IsMyCar() && b_engine_on && m_CarNetUpdates.size() >= 2)
+	{
+		const SCarNetUpdate& coop_a = m_CarNetUpdates[m_CarNetUpdates.size() - 2];
+		const SCarNetUpdate& coop_b = m_CarNetUpdates.back();
+		const u32 coop_dt = coop_b.TimeStamp - coop_a.TimeStamp;
+		float coop_speed = 0.f;
+		if (coop_dt > 0 && Device.dwTimeGlobal - coop_b.TimeStamp < 300 && !coop_a.StateVec.empty() && coop_a.StateVec.size() == coop_b.StateVec.size())
+		{
+			Fvector coop_d;
+			coop_d.sub(coop_b.StateVec[0].position, coop_a.StateVec[0].position);
+			coop_speed = coop_d.magnitude() / (float(coop_dt) * 0.001f);
+		}
+		(void)coop_speed; // COOP: rpm now comes from the driver's packet (SyncRead), the speed guess is not used any more
+	}
 	m_car_sound->Update();
 	if (Owner())
 	{
-		if (m_pPhysicsShell->isEnabled() || OnClient())
+		// COOP: a remote driver on the host must follow the seat too (it stayed where it entered).
+		if (m_pPhysicsShell->isEnabled() || OnClient() || (!IsGameTypeSingle() && !IsMyCar())) // COOP: network games only (solo unchanged)
 		{
 			Owner()->XFORM().mul_43(XFORM(), m_sits_transforms[0]);
 		}
@@ -874,14 +1079,42 @@ void CCar::Interpolate()
 	// simple linear interpolation...
 	if (m_CarNetUpdates.size() >= 2)
 	{
-		auto& first = m_CarNetUpdates.front();
-		auto& last = m_CarNetUpdates.back();
+		// COOP: render 100 ms in the past between the two buffered updates around that time (was: oldest..newest, played in a
+		// burst, then the car stood still until the next packet = jerky).
+		const s32 coop_render = s32(Device.dwTimeGlobal) - 100;
+		size_t coop_i1 = m_CarNetUpdates.size() - 1;
+		for (size_t coop_k = 1; coop_k < m_CarNetUpdates.size(); ++coop_k)
+			if (s32(m_CarNetUpdates[coop_k].TimeStamp) > coop_render) { coop_i1 = coop_k; break; }
+		auto& first = m_CarNetUpdates[coop_i1 - 1];
+		auto& last = m_CarNetUpdates[coop_i1];
 		u32 elementsCnt = first.StateVec.size();
 
 		for (u32 i = 0; i < elementsCnt; i++)
 		{
 			SPHNetState newState = m_CarNetUpdates.back().StateVec[i];
-			float f = InterpolateStates(i, first, last, newState);
+			// COOP: time-shifted interpolation (signed math: an update newer than the render time gives factor 0).
+			float f = 1.f;
+			{
+				const u32 coop_den = last.TimeStamp - first.TimeStamp;
+				float coop_f = coop_den ? float(coop_render - s32(first.TimeStamp)) / float(coop_den) : 1.f;
+				clamp(coop_f, 0.f, 1.f);
+				newState.position.lerp(first.StateVec[i].position, last.StateVec[i].position, coop_f);
+				newState.quaternion.slerp(first.StateVec[i].quaternion, last.StateVec[i].quaternion, coop_f);
+				// COOP: remote car parts follow velocity. enabled=false (default of a received state) made set_State() disable the body
+				// every frame; zero velocity made parts stand still between frames.
+				newState.enabled = true;
+				newState.angular_vel.set(0.f, 0.f, 0.f);
+				if (coop_den > 0 && coop_den < 500)
+				{
+					Fvector coop_v;
+					coop_v.sub(last.StateVec[i].position, first.StateVec[i].position);
+					coop_v.mul(1000.f / float(coop_den));
+					clamp(coop_v.x, -32.f, 32.f); clamp(coop_v.y, -32.f, 32.f); clamp(coop_v.z, -32.f, 32.f);
+					newState.linear_vel = coop_v;
+				}
+				else
+					newState.linear_vel.set(0.f, 0.f, 0.f);
+			}
 
 			if (f == 0)
 				return;
@@ -896,6 +1129,10 @@ void CCar::Interpolate()
 		}
 	}
 
+	// COOP: set_State teleports without velocity, so the shell fell asleep and its bones (doors, hood, trunk) stopped updating
+	// until something touched the car. Keep it awake while we follow network states. (hypothesis)
+	if (!m_pPhysicsShell->isEnabled())
+		m_pPhysicsShell->Enable();
 	m_pPhysicsShell->InterpolateGlobalTransform(&XFORM());
 }
 
@@ -909,20 +1146,55 @@ void CCar::SyncRead(NET_Packet& P)
 
 	u16 owner;
 	P.r_u16(owner);
-	m_current_transmission_num = P.r_u32();
+	// COOP: the gear belongs to the driver. The server value is stale for the car we drive (it overwrote our gear with 0).
+	const u32 coop_gearw = P.r_u32();
+	const u32 coop_gear = coop_gearw & 0xFFu;
+	if (!IsMyCar())
+	{
+		// COOP: a gear change of the driver plays the gearbox sound and the pitch transition here too; rpm comes from the driver.
+		if (m_current_transmission_num != coop_gear && Owner() && b_engine_on && m_current_transmission_num != 0 && coop_gear != 0)
+		{
+			m_transmission_previous_rpm = m_current_rpm;
+			m_transmission_switch_time = Device.dwTimeGlobal;
+			if (m_car_sound)
+				m_car_sound->TransmissionSwitch();
+		}
+		m_current_transmission_num = coop_gear;
+		const float coop_rpm = float((coop_gearw >> 8) & 0xFFFFu) * (2048.f / 65535.f);
+		if (Owner() && b_engine_on)
+			m_current_rpm = 0.5f * m_current_rpm + 0.5f * coop_rpm;
+	}
 
 	if (owner != u16(-1))
 	{
 		if (!(IsMyCar()))
 		{
 			if (auto* act = smart_cast<CActor*>(Level().Objects.net_Find(owner)))
-				act->attach_Vehicle(this);
+			{
+				// COOP: the local player controls its own seat; a stale packet must not seat it again after it left.
+				if (act != Actor())
+				{
+					act->attach_Vehicle(this);
+				}
+			}
 		}
 	}
 	else
 	{
+		// COOP: the owner left. detach_Actor() resets only the car side; the other player's actor stayed seated
+		// (m_holder, sitting animation, no movement), so clients saw the host still inside. Reverse attach_Vehicle() fully.
 		if (OwnerActor())
-			detach_Actor();
+		{
+			CActor* coop_remote = OwnerActor();
+			if (!IsMyCar() && coop_remote->Holder() == this)
+			{
+				coop_remote->detach_Vehicle();
+			}
+			// COOP: never detach OUR OWN car because of a network packet: Owner() became null while Holder()==this
+			// (IsMyCar() true) and the next key release crashed in CCar::OnKeyboardRelease.
+			else if (!IsMyCar())
+				detach_Actor();
+		}
 	}
 
 	if (!IsMyCar())
@@ -949,10 +1221,11 @@ void CCar::SyncRead(NET_Packet& P)
 		SPHNetState state{ 0 };
 
 		P.r_vec3(state.position);
-		P.r_float_q8(state.quaternion.x, -1.0, 1.0);
-		P.r_float_q8(state.quaternion.y, -1.0, 1.0);
-		P.r_float_q8(state.quaternion.z, -1.0, 1.0);
-		P.r_float_q8(state.quaternion.w, -1.0, 1.0);
+		// COOP: car quaternion 16 bit read (matches SyncWrite)
+		P.r_float_q16(state.quaternion.x, -1.0, 1.0);
+		P.r_float_q16(state.quaternion.y, -1.0, 1.0);
+		P.r_float_q16(state.quaternion.z, -1.0, 1.0);
+		P.r_float_q16(state.quaternion.w, -1.0, 1.0);
 
 		update.StateVec.push_back(state);
 	}
@@ -960,8 +1233,13 @@ void CCar::SyncRead(NET_Packet& P)
 	if (!IsMyCar())
 		m_CarNetUpdates.push_back(update);
 
-	while (m_CarNetUpdates.size() > 2)
+	// COOP: buffer 4 updates (was 2) for the time-shifted interpolation.
+	while (m_CarNetUpdates.size() > 4)
 		m_CarNetUpdates.pop_front();
+
+	// COOP: no driver any more: the server car follows its own physics again (else it stayed frozen at the last received pose).
+	if (OnServer() && owner == u16(-1))
+		m_CarNetUpdates.clear();
 }
 
 void CCar::SyncWrite(NET_Packet& P)
@@ -977,7 +1255,9 @@ void CCar::SyncWrite(NET_Packet& P)
 	else
 		P.w_u16(u16(-1));
 
-	P.w_u32((u32)m_current_transmission_num);
+	// COOP: engine rpm of the driver travels in the upper 24 bits of the gear field (16 bit, 0..2048 rad/s); the server entity passes it on
+	const u32 coop_rpm_q = (u32)clampr(m_current_rpm * (65535.f / 2048.f), 0.f, 65535.f);
+	P.w_u32(((u32)m_current_transmission_num & 0xFFu) | (coop_rpm_q << 8));
 
 	if (OnClient() || m_CarNetUpdates.empty())
 	{
@@ -991,10 +1271,11 @@ void CCar::SyncWrite(NET_Packet& P)
 			item->get_State(State);
 
 			P.w_vec3(State.position);
-			P.w_float_q8(State.quaternion.x, -1.0, 1.0);
-			P.w_float_q8(State.quaternion.y, -1.0, 1.0);
-			P.w_float_q8(State.quaternion.z, -1.0, 1.0);
-			P.w_float_q8(State.quaternion.w, -1.0, 1.0);
+			// COOP: car quaternion 16 bit (was 8 bit: parts jittered)
+			P.w_float_q16(State.quaternion.x, -1.0, 1.0);
+			P.w_float_q16(State.quaternion.y, -1.0, 1.0);
+			P.w_float_q16(State.quaternion.z, -1.0, 1.0);
+			P.w_float_q16(State.quaternion.w, -1.0, 1.0);
 		}
 	}
 	else
@@ -1007,10 +1288,11 @@ void CCar::SyncWrite(NET_Packet& P)
 			SPHNetState State = vec[i];
 
 			P.w_vec3(State.position);
-			P.w_float_q8(State.quaternion.x, -1.0, 1.0);
-			P.w_float_q8(State.quaternion.y, -1.0, 1.0);
-			P.w_float_q8(State.quaternion.z, -1.0, 1.0);
-			P.w_float_q8(State.quaternion.w, -1.0, 1.0);
+			// COOP: car quaternion 16 bit (was 8 bit: parts jittered)
+			P.w_float_q16(State.quaternion.x, -1.0, 1.0);
+			P.w_float_q16(State.quaternion.y, -1.0, 1.0);
+			P.w_float_q16(State.quaternion.z, -1.0, 1.0);
+			P.w_float_q16(State.quaternion.w, -1.0, 1.0);
 		}
 	}
 }
@@ -1341,7 +1623,8 @@ void CCar::detach_Actor()
 	DBgClearPlots();
 #endif
 
-	if (!g_dedicated_server)
+	// COOP: the car panel belongs to the player who drives (detach).
+	if (!g_dedicated_server && IsMyCar())
 	{
 		CUICarPanel& Panel = CurrentGameUI()->UIMainIngameWnd->CarPanel();
 		Panel.Show(false);
@@ -1396,7 +1679,8 @@ bool CCar::attach_Actor(CGameObject* actor)
 	processing_activate();
 	ReleaseHandBreak();
 
-	if (!g_dedicated_server)
+	// COOP: the car panel belongs to the player who drives (attach); the host got it when a client sat in a car.
+	if (!g_dedicated_server && IsMyCar())
 	{
 		CUICarPanel& Panel = CurrentGameUI()->UIMainIngameWnd->CarPanel();
 		Panel.Show(true);
@@ -1463,6 +1747,9 @@ u16 CCar::resolve_door_bone(u16 id) const
 
 bool CCar::Enter(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos)
 {
+	// COOP: an occupied car cannot be entered (network game); no door is judged, nothing happens
+	if (!IsGameTypeSingle() && Owner())
+		return false;
 	Fvector enter_pos;
 	enter_pos.add(pos, foot_pos);
 	enter_pos.mul(0.5f);
@@ -2932,11 +3219,11 @@ bool CCar::Use(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos)
 		{
 			auto auxiliary = m_doors.find(bone_id);
 			if (auxiliary != m_doors.end())
-				auxiliary->second.Open();
+				{ if (!CoopDoorRoute(bone_id, 1)) auxiliary->second.Open(); } // COOP: trunk panel opens where the physics is
 		}
 		auto trunk = m_doors.find(m_bone_trunk);
 		if (trunk != m_doors.end())
-			trunk->second.Open();
+			{ if (!CoopDoorRoute(m_bone_trunk, 1)) trunk->second.Open(); } // COOP: trunk lid opens where the physics is
 		CurrentGameUI()->StartCarBody(Actor(), this);
 		return false;
 	}
@@ -3004,10 +3291,11 @@ bool CCar::Use(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos)
 				if (m_dcp_white_niva_profile)
 				{
 					// Donor DCP only operates the panel from its reachable side.
-					if ((Owner() && !front) || (!Owner() && front))
+					// COOP: inside = the player who presses F sits in this car (not just "somebody sits in it")
+					if ((CoopInside() && !front) || (!CoopInside() && front))
 						i->second.Use();
 				}
-				else if ((Owner()) || (!Owner() && front))
+				else if (CoopInside() || (!CoopInside() && front))
 				{
 					i->second.Use();
 				}
@@ -3018,12 +3306,12 @@ bool CCar::Use(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos)
 	}
 	if (m_dcp_white_niva_profile)
 	{
-		if (Owner())
+		if (CoopInside()) // COOP: only the player who sits inside exits (a host outside must not throw a client driver out)
 			return Exit(pos, dir);
 		return Enter(pos, dir, foot_pos);
 	}
 
-	if (Owner())
+	if (CoopInside()) // COOP: only the player who sits inside exits (not DCP path)
 	{
 		return Exit(pos, dir);
 	}
@@ -3259,13 +3547,13 @@ void CCar::CloseProfileTrunk()
 
 	auto trunk = m_doors.find(m_bone_trunk);
 	if (trunk != m_doors.end())
-		trunk->second.Close();
+		{ if (!CoopDoorRoute(m_bone_trunk, 2)) trunk->second.Close(); } // COOP: trunk lid closes where the physics is
 
 	for (u16 bone_id : m_trunk_aux_bones)
 	{
 		auto auxiliary = m_doors.find(bone_id);
 		if (auxiliary != m_doors.end())
-			auxiliary->second.Close();
+			{ if (!CoopDoorRoute(bone_id, 2)) auxiliary->second.Close(); } // COOP: trunk panel closes where the physics is
 	}
 }
 
@@ -3723,6 +4011,22 @@ void CCar::UpdateDcpBodyRollDamping(float step)
 
 void CCar::PhDataUpdate(float step)
 {
+	// COOP: car logic (engine, steering, doors) runs only where the physics of the car is simulated. A follower only shows
+	// network states; its joints are released so they do not pull the teleported parts back (jerking doors/wheels/hood).
+	if (!IsGameTypeSingle())
+	{
+		const bool coop_follow = !CoopPhysOwner();
+		if (coop_follow != m_coop_follower)
+		{
+			m_coop_follower = coop_follow;
+			CoopSetFollower(coop_follow);
+		}
+		if (coop_follow)
+		{
+			CoopFollowerUpdate();
+			return;
+		}
+	}
 	UpdateDcpWheelFriction(step);
 	UpdateDcpBodyRollDamping(step);
 
@@ -3971,6 +4275,10 @@ void CCar::GetRayExplosionSourcePos(Fvector& pos)
 
 void CCar::net_Relcase(CObject* O)
 {
+	// COOP: the seated actor object is destroyed (player left / died). Only CActor::m_holder was cleared, the car kept a
+	// dangling Owner() and the next UpdateCL crashed in CActor::currentFOV. Detach while the actor is still alive.
+	if (!IsGameTypeSingle() && O && Owner() && static_cast<CObject*>(Owner()) == O)
+		detach_Actor();
 	CExplosive::net_Relcase(O);
 	inherited::net_Relcase(O);
 

@@ -304,6 +304,10 @@ void CActor::OnEvent(NET_Packet& P, u16 type)
 		}break;
 	case GEG_PLAYER_ATTACH_HOLDER:
 		{
+			// COOP: remote actor ignores holder events. The broadcast runs use_Holder() on every machine with the LOCAL camera;
+			// on the host that toggled doors and threw the seated client out. A remote driver is seated by CCar::SyncRead.
+			if (!IsGameTypeSingle() && this != Actor())
+				break;
 			u16 id_ = P.r_u16();
 			CObject* O	= Level().Objects.net_Find	(id_);
 			if (!O){
@@ -312,7 +316,8 @@ void CActor::OnEvent(NET_Packet& P, u16 type)
 			}
 			VERIFY(m_holder==nullptr);
 			CHolderCustom* holder = O->cast_holder_custom();
-			if (!holder->Engaged())
+			// COOP: a car is used even when somebody sits in it (panels are operated from outside; CCar::Enter refuses a second seat)
+			if (!holder->Engaged() || (!IsGameTypeSingle() && holder->cast_car()))
 			{
 				use_Holder(holder);
 			}
@@ -320,6 +325,9 @@ void CActor::OnEvent(NET_Packet& P, u16 type)
 		}break;
 	case GEG_PLAYER_DETACH_HOLDER:
 		{
+			// COOP: remote actor ignores holder events (see GEG_PLAYER_ATTACH_HOLDER above); unseated by CCar::SyncRead.
+			if (!IsGameTypeSingle() && this != Actor())
+				break;
 			if (m_holder == nullptr)
 			{
 				break;

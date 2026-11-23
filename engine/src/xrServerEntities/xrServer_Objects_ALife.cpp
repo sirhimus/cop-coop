@@ -1887,10 +1887,11 @@ void CSE_ALifeCar::SyncRead(NET_Packet& P)
 		SPHNetState State;
 		P.r_vec3(State.position);
 
-		P.r_float_q8(State.quaternion.x, -1.0, 1.0);
-		P.r_float_q8(State.quaternion.y, -1.0, 1.0);
-		P.r_float_q8(State.quaternion.z, -1.0, 1.0);
-		P.r_float_q8(State.quaternion.w, -1.0, 1.0);
+		// COOP: server car quaternion 16 bit read (must match CCar::SyncWrite)
+		P.r_float_q16(State.quaternion.x, -1.0, 1.0);
+		P.r_float_q16(State.quaternion.y, -1.0, 1.0);
+		P.r_float_q16(State.quaternion.z, -1.0, 1.0);
+		P.r_float_q16(State.quaternion.w, -1.0, 1.0);
 
 		StateVec.push_back(State);
 	}
@@ -1914,10 +1915,11 @@ void CSE_ALifeCar::SyncWrite(NET_Packet& P)
 		const SPHNetState& State = StateVec[i];
 		P.w_vec3(State.position);
 
-		P.w_float_q8(State.quaternion.x, -1.0, 1.0);
-		P.w_float_q8(State.quaternion.y, -1.0, 1.0);
-		P.w_float_q8(State.quaternion.z, -1.0, 1.0);
-		P.w_float_q8(State.quaternion.w, -1.0, 1.0);
+		// COOP: server car quaternion 16 bit write (must match CCar::SyncRead)
+		P.w_float_q16(State.quaternion.x, -1.0, 1.0);
+		P.w_float_q16(State.quaternion.y, -1.0, 1.0);
+		P.w_float_q16(State.quaternion.z, -1.0, 1.0);
+		P.w_float_q16(State.quaternion.w, -1.0, 1.0);
 	}
 }
 

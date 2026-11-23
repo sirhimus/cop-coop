@@ -719,6 +719,15 @@ void game_sv_freemp::OnEvent(NET_Packet& P, u16 type, u32 time, ClientID sender)
 		OnPlayerRepairItem(P, sender);
 		break;
 	}
+	case COOP_GAME_EVENT_CAR_DOOR: // COOP: a client uses a door of a car it does not drive; the host operates it
+	{
+		const u16 coop_car_id = P.r_u16();
+		const u16 coop_door_bone = P.r_u16();
+		const u8 coop_door_cmd = P.r_elapsed() ? P.r_u8() : u8(0); // COOP: door command (0 use, 1 open, 2 close)
+		if (CCar* coop_car = smart_cast<CCar*>(Level().Objects.net_Find(coop_car_id)))
+			coop_car->CoopDoorCmd(coop_door_bone, coop_door_cmd);
+		break;
+	}
 	case COOP_GAME_EVENT_COVER: // COOP: a client reports whether it stands in a surge shelter
 	{
 		const u8 covered = P.r_u8();
@@ -977,6 +986,19 @@ void game_sv_freemp::CoopSendLua(LPCSTR msg)
 	GenerateGameMessage(P);
 	P.w_u32(COOP_GAME_EVENT_LUA);
 	P.w_stringZ(msg);
+	u_EventSend(P);
+}
+
+// COOP: the host forwards a door command to the client that drives the car (every client gets it, only the driver acts)
+void game_sv_freemp::CoopSendCarDoor(u16 actorId, u16 carId, u16 bone, u8 cmd)
+{
+	NET_Packet P;
+	GenerateGameMessage(P);
+	P.w_u32(COOP_GAME_EVENT_CAR_DOOR_FWD);
+	P.w_u16(actorId);
+	P.w_u16(carId);
+	P.w_u16(bone);
+	P.w_u8(cmd);
 	u_EventSend(P);
 }
 

@@ -279,7 +279,8 @@ void	CCar::OnCameraChange		(int type)
 		{
 			if (!m_dcp_white_niva_profile)
 				m_camera_current_position = &m_camera_position;
-			Owner()->setVisible(FALSE);
+			// COOP: remote driver stays visible. Only the player who drives hides his own model in the first person view.
+			Owner()->setVisible((!IsGameTypeSingle() && !IsMyCar()) ? TRUE : FALSE);
 		}
 		else if(active_camera->tag==ectFirst)
 		{

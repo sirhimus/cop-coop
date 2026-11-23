@@ -172,7 +172,8 @@ void CCar::OnKeyboardPress(int cmd)
 		break;
 	};
 
-	if (OnClient())
+	// COOP: Owner() can be null (the car was detached by the network); it crashed here.
+	if (OnClient() && Owner())
 	{
 		NET_Packet P;
 		CGameObject::u_EventGen(P, GE_GAME_EVENT, Owner()->ID());
@@ -207,7 +208,8 @@ void CCar::OnKeyboardRelease(int cmd)
 		break;
 	};
 
-	if (OnClient())
+	// COOP: Owner() can be null (release)
+	if (OnClient() && Owner())
 	{
 		NET_Packet P;
 		CGameObject::u_EventGen(P, GE_GAME_EVENT, Owner()->ID());

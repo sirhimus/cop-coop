@@ -10,6 +10,8 @@
 #include "ui/UIMainIngameWnd.h"
 #include "ai_space.h" // COOP
 #include "alife_simulator.h" // COOP
+#include "Car.h" // COOP: forwarded door commands
+#include "Actor.h" // COOP
 #include "alife_time_manager.h" // COOP
 
 game_cl_freemp::game_cl_freemp()
@@ -206,6 +208,16 @@ void game_cl_freemp::TranslateGameMessage(u32 msg, NET_Packet& P)
 			if (coop_has_pair && !coop_env.bWFX)
 				coop_apply_env_pair(coop_env, coop_w0, coop_i0, coop_w1, coop_i1);
 		}
+	}break;
+	case game_sv_freemp::COOP_GAME_EVENT_CAR_DOOR_FWD: // COOP: the host forwards a door command to the driver of a car
+	{
+		const u16 coop_fa = P.r_u16();
+		const u16 coop_fc = P.r_u16();
+		const u16 coop_fb = P.r_u16();
+		const u8 coop_fcmd = P.r_u8();
+		if (!OnServer() && Actor() && Actor()->ID() == coop_fa)
+			if (CCar* coop_fcar = smart_cast<CCar*>(Level().Objects.net_Find(coop_fc)))
+				coop_fcar->CoopDoorCmd(coop_fb, coop_fcmd, true);
 	}break;
 	case game_sv_freemp::COOP_GAME_EVENT_LUA: // COOP: a text message of the host's Lua
 	{

@@ -23,6 +23,9 @@
 #include "../xrNetServer/NET_AuthCheck.h"
 #include "Actor.h"
 #include "holder_custom.h"
+#include "Car.h"
+// COOP: id of the car this client sent as its controlled object last time (-1 = none); see CLevel::ClientSend
+static u16 s_coop_driven_car = u16(-1);
 
 #include "../xrPhysics/PhysicsCommon.h"
 ENGINE_API bool g_dedicated_server;
@@ -190,6 +193,31 @@ void CLevel::ClientSend()
 //	if () 
 	{
 //		if (!(Game().local_player) || Game().local_player->testFlag(GAME_PLAYER_FLAG_VERY_VERY_DEAD)) return;
+		// COOP: the client stopped driving: tell the host once (reliable). Otherwise the host keeps the car owned by
+		// the client forever. After leaving, the car state (owner = -1) is exported by the same SyncWrite.
+		if (!OnServer() && s_coop_driven_car != u16(-1))
+		{
+			bool coop_still_driving = false;
+			if (CActor* coop_a = smart_cast<CActor*>(CurrentControlEntity()))
+				if (coop_a->Holder() && coop_a->Holder()->cast_game_object() && coop_a->Holder()->cast_game_object()->ID() == s_coop_driven_car)
+					coop_still_driving = true;
+			if (!coop_still_driving)
+			{
+				CObject* coop_o = Objects.net_Find(s_coop_driven_car);
+				CCar* coop_c = coop_o ? smart_cast<CCar*>(coop_o) : nullptr;
+				if (coop_c)
+				{
+					NET_Packet coop_E;
+					coop_E.w_begin(M_CL_UPDATE);
+					coop_E.w_u16(s_coop_driven_car);
+					coop_E.w_u32(0);
+					coop_o->net_Export(coop_E);
+					coop_c->SyncWrite(coop_E);
+					Send(coop_E, net_flags(TRUE, TRUE));
+				}
+				s_coop_driven_car = u16(-1);
+			}
+		}
 		if (CurrentControlEntity()) 
 		{
 			CObject* pObj = CurrentControlEntity();
@@ -213,6 +241,16 @@ void CLevel::ClientSend()
 				P.w_u32			(0);	//reserved place for client's ping
 
 				pObj->net_Export			(P);
+				// COOP: a car keeps its whole state (owner, engine, lights, physics bones) in SyncWrite(), not in net_Export().
+				// Without it this packet stayed empty (not sent) and the host never saw a client-driven car.
+				if (!OnServer())
+				{
+					if (CCar* coop_car = smart_cast<CCar*>(pObj))
+					{
+						coop_car->SyncWrite(P);
+						s_coop_driven_car = pObj->ID();
+					}
+				}
 
 				if (P.B.count>9)				
 				{
