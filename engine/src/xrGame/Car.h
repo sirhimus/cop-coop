@@ -889,6 +889,9 @@ public:
 	void CoopFollowerUpdate();
 	bool m_coop_follower = false;
 	u32 m_coop_follower_since = 0;
+	// COOP: head angles of the driver (signed byte = 1/256 of a turn), received in the car packet, applied to a remote driver in UpdateCL
+	u8 m_coop_head_yaw = 0;
+	u8 m_coop_head_pitch = 0;
 	// COOP: "inside" = the player of THIS machine sits in the car (single player: somebody sits in it)
 	bool CoopInside() const;
 	virtual void SyncRead(NET_Packet& Packet);

@@ -928,6 +928,16 @@ BOOL CCar::AlwaysTheCrow()
 	return (m_car_weapon && m_car_weapon->IsActive());
 }
 
+// COOP: head angle <-> signed byte (1/256 of a turn, zero is exact)
+static u8 coop_head_q(float a)
+{
+	return u8(iFloor(angle_normalize_signed(a) / (PI_MUL_2 / 256.f) + 0.5f) & 0xFF);
+}
+static float coop_head_dq(u8 q)
+{
+	return float(s8(q)) * (PI_MUL_2 / 256.f);
+}
+
 void CCar::UpdateCL()
 {
 	inherited::UpdateCL();
@@ -956,6 +966,14 @@ void CCar::UpdateCL()
 			m_memory->set_camera(m_car_weapon->ViewCameraPos(), m_car_weapon->ViewCameraDir(), m_car_weapon->ViewCameraNorm());
 	}
 	ASCUpdate();
+	// COOP: the head of a remote driver follows the angles that his machine sent (his actor is not exported while he sits in a car)
+	if (!IsGameTypeSingle() && OwnerActor() && !IsMyCar())
+	{
+		SRotation& coop_r = OwnerActor()->Orientation();
+		const float coop_k = 1.f - expf(-Device.fTimeDelta * 14.f);
+		coop_r.yaw = angle_lerp(coop_r.yaw, coop_head_dq(m_coop_head_yaw), coop_k);
+		coop_r.pitch = angle_lerp(coop_r.pitch, coop_head_dq(m_coop_head_pitch), coop_k);
+	}
 
 	if (Owner())
 	{
@@ -1149,7 +1167,8 @@ void CCar::SyncRead(NET_Packet& P)
 	P.r_u16(owner);
 	// COOP: the gear belongs to the driver. The server value is stale for the car we drive (it overwrote our gear with 0).
 	const u32 coop_gearw = P.r_u32();
-	const u32 coop_gear = coop_gearw & 0xFFu;
+	// COOP: layout of the u32 field: gear 4 bits, engine rpm 12 bits (0.5 rad/s step), head yaw 8 bits, head pitch 8 bits (server passes it on)
+	const u32 coop_gear = coop_gearw & 0xFu;
 	if (!IsMyCar())
 	{
 		// COOP: a gear change of the driver plays the gearbox sound and the pitch transition here too; rpm comes from the driver.
@@ -1161,7 +1180,9 @@ void CCar::SyncRead(NET_Packet& P)
 				m_car_sound->TransmissionSwitch();
 		}
 		m_current_transmission_num = coop_gear;
-		const float coop_rpm = float((coop_gearw >> 8) & 0xFFFFu) * (2048.f / 65535.f);
+		const float coop_rpm = float((coop_gearw >> 4) & 0xFFFu) * (2048.f / 4095.f);
+		m_coop_head_yaw = u8((coop_gearw >> 16) & 0xFFu);
+		m_coop_head_pitch = u8((coop_gearw >> 24) & 0xFFu);
 		if (Owner() && b_engine_on)
 			m_current_rpm = 0.5f * m_current_rpm + 0.5f * coop_rpm;
 	}
@@ -1257,8 +1278,15 @@ void CCar::SyncWrite(NET_Packet& P)
 		P.w_u16(u16(-1));
 
 	// COOP: engine rpm of the driver travels in the upper 24 bits of the gear field (16 bit, 0..2048 rad/s); the server entity passes it on
-	const u32 coop_rpm_q = (u32)clampr(m_current_rpm * (65535.f / 2048.f), 0.f, 65535.f);
-	P.w_u32(((u32)m_current_transmission_num & 0xFFu) | (coop_rpm_q << 8));
+	const u32 coop_rpm_q = (u32)clampr(m_current_rpm * (4095.f / 2048.f), 0.f, 4095.f);
+	// COOP: head of the driver: our own seated player is turned by the camera (CCar::cam_Update), for others we pass on what we received
+	u8 coop_hy = m_coop_head_yaw, coop_hp = m_coop_head_pitch;
+	if (OwnerActor() && IsMyCar())
+	{
+		coop_hy = coop_head_q(OwnerActor()->Orientation().yaw);
+		coop_hp = coop_head_q(OwnerActor()->Orientation().pitch);
+	}
+	P.w_u32(_min((u32)m_current_transmission_num, 15u) | (coop_rpm_q << 4) | ((u32)coop_hy << 16) | ((u32)coop_hp << 24));
 
 	if (OnClient() || m_CarNetUpdates.empty())
 	{
