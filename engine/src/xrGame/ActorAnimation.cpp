@@ -302,6 +302,58 @@ void CActor::steer_Vehicle(float angle)
 	}
 }
 
+// COOP: proportional steering hands for the observers (v2, carfix17). k = -1 (full left) .. 1 (full right), 0 = straight.
+//  The steering clip is started once per direction and then frozen (speed 0) at the share of its length that matches the wheel angle.
+//  The last real frame of a stop_at_end clip is at (length - END_EPS); past it the engine blends back to the first frame, so we never go beyond it.
+void CActor::coop_steer_Vehicle(float k)
+{
+	CHolderCustom* holder = m_holder;
+	if (holder == nullptr)
+	{
+		m_coop_steer_blend = nullptr;
+		m_coop_steer_dir = 0;
+		return;
+	}
+	// hysteresis: a direction is entered at |k| > 0.06 and left at |k| < 0.02 (no blinking around the straight position)
+	const float ak = _abs(k);
+	s8 dir = m_coop_steer_dir;
+	if (dir != 0 && (ak < 0.02f || ((k > 0.0f) != (dir > 0))))
+		dir = 0;
+	if (dir == 0 && ak > 0.06f)
+		dir = (k > 0.0f) ? 1 : -1;
+	if (dir == 0)
+	{
+		if (m_coop_steer_dir != 0)
+		{
+			m_coop_steer_dir = 0;
+			m_coop_steer_blend = nullptr;
+			steer_Vehicle(0.0f);
+		}
+		return;
+	}
+	CCar* car = holder->cast_car();
+	if (car == nullptr)
+		return;
+	SVehicleAnimCollection& anims = m_vehicle_anims->m_vehicles_type_collections[car->DriverAnimationType()];
+	const MotionID motion = (dir > 0) ? anims.steer_right : anims.steer_left;
+	if (!motion.valid())
+		return;
+	CBlend* b = m_coop_steer_blend;
+	const bool alive = (dir == m_coop_steer_dir) && b && b->blend_state() != CBlend::eFREE_SLOT && b->motionID == motion;
+	if (!alive)
+	{
+		IKinematicsAnimated* ka = Visual()->dcast_PKinematicsAnimated();
+		b = ka->PlayCycle(motion);
+		m_coop_steer_blend = b;
+		m_coop_steer_dir = dir;
+	}
+	if (b && b->timeTotal > END_EPS)
+	{
+		b->speed = 0.0f;
+		b->timeCurrent = (b->timeTotal - END_EPS) * clampr(ak, 0.0f, 1.0f);
+	}
+}
+
 void legs_play_callback(CBlend* blend)
 {
 	CActor* object = (CActor*)blend->CallbackParam;

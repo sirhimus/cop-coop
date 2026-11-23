@@ -356,6 +356,7 @@ public:
 public:
 	void					detach_Vehicle			();
 	void					steer_Vehicle			(float angle);
+	void					coop_steer_Vehicle	(float k); // COOP: proportional steering hands for observers, k = -1 (left) .. 1 (right)
 	void					attach_Vehicle			(CHolderCustom* vehicle);
 	bool					use_HolderEx			(CHolderCustom* object, bool bForce);
 
@@ -393,6 +394,8 @@ public:
 
 	CBlend*					m_current_legs_blend;
 	CBlend*					m_current_torso_blend;
+	CBlend*					m_coop_steer_blend = nullptr; // COOP: frozen steering clip shown on a remote driver
+	s8						m_coop_steer_dir = 0;
 	CBlend*					m_current_jump_blend;
 	MotionID				m_current_legs;
 	MotionID				m_current_torso;
