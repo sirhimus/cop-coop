@@ -180,6 +180,7 @@ enum {
 	GE_STALKER_DIALOG,
 	GE_STALKER_ANIMATION,
 	GE_TRADER_FLAGS,
+	GEG_COOP_PASSENGER,	// COOP: a player sits down on / leaves the front passenger seat of a car (u16 actor id, u8 1 = sits, 0 = leaves)
 
 	GE_FORCEDWORD				= u32(-1)
 };

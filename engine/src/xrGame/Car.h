@@ -893,6 +893,20 @@ public:
 	u8 m_coop_head_yaw = 0;
 	u8 m_coop_head_pitch = 0;
 	s8 m_coop_hands = 0; // COOP: steering animation shown on a remote driver (-1 left, 0 straight, 1 right)
+	// COOP: second seat (front passenger, bone seat_right). The driver stays the owner (m_owner); the passenger is kept apart.
+	CGameObject* m_coop_pass = nullptr;
+	CActor* m_coop_pass_actor = nullptr;
+	Fmatrix m_coop_pass_xform;
+	Fvector m_coop_pass_eye_shift = { 0.f, 0.f, 0.f };
+	u8 m_coop_pass_head_yaw = 0; // COOP: head angles of the front passenger, received from his machine (carfix21)
+	u8 m_coop_pass_head_pitch = 0;
+	u16 m_coop_pass_sent = 0xFFFF; // COOP: the angles this machine sent last (passenger = me)
+	u32 m_coop_pass_sent_t = 0;
+	u8 m_coop_enter_seat = 0; // set by Enter(): 0 = driver, 1 = front passenger
+	bool CoopIsPassengerMe() const;
+	bool CoopAttachPassenger(CGameObject* actor);
+	void CoopDetachPassenger();
+	u8 CoopTakeEnterSeat() { const u8 s = m_coop_enter_seat; m_coop_enter_seat = 0; return s; }
 	// COOP: "inside" = the player of THIS machine sits in the car (single player: somebody sits in it)
 	bool CoopInside() const;
 	virtual void SyncRead(NET_Packet& Packet);

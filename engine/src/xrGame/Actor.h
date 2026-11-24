@@ -396,6 +396,10 @@ public:
 	CBlend*					m_current_torso_blend;
 	CBlend*					m_coop_steer_blend = nullptr; // COOP: frozen steering clip shown on a remote driver
 	s8						m_coop_steer_dir = 0;
+	u8						m_coop_seat = 0; // COOP: seat in the vehicle (0 = driver or none, 1 = front passenger)
+	u8						CoopSeat() const { return m_coop_seat; }
+	float					m_coop_steer_k = 0.f; // COOP: smoothed wheel angle for the hands of a remote driver
+	float					m_coop_steer_dead = 0.f; // COOP: dead zone (carfix24): the value the hands really follow
 	CBlend*					m_current_jump_blend;
 	MotionID				m_current_legs;
 	MotionID				m_current_torso;

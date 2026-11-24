@@ -224,7 +224,7 @@ void CLevel::ClientSend()
 
 			if (CActor* act = smart_cast<CActor*>(pObj))
 			{
-				if (act->Holder() != nullptr)
+				if (act->Holder() != nullptr && act->CoopSeat() == 0) // COOP: only the driver exports the car (a passenger only follows it)
 				{
 					if (CObject* holder = act->Holder()->cast_game_object())
 					{

@@ -315,6 +315,23 @@ void CActor::coop_steer_Vehicle(float k)
 		return;
 	}
 	// hysteresis: a direction is entered at |k| > 0.06 and left at |k| < 0.02 (no blinking around the straight position)
+	// COOP: low-pass filter (carfix21): the front wheels of a followed car shake a little at speed; the proportional hands copied that
+	m_coop_steer_k += (k - m_coop_steer_k) * (1.0f - expf(-Device.fTimeDelta * 5.0f)); // carfix22: softer (was 8)
+	k = m_coop_steer_k;
+	// COOP: smooth dead zone (carfix27 backlash): small shakes of the wheel angle (rough road) do not move the hands, a real turn is followed continuously
+	//  (carfix24 held the value and then jumped by 5% at once: jerky hands). m_coop_steer_dead follows k with a play of +-band; near the straight position a second
+	//  soft dead zone gives exactly 0; full lock still maps to exactly 1.
+	{
+		const float coop_band = 0.05f;
+		const float coop_d = k - m_coop_steer_dead;
+		if (coop_d > coop_band)
+			m_coop_steer_dead = k - coop_band;
+		else if (coop_d < -coop_band)
+			m_coop_steer_dead = k + coop_band;
+		const float coop_ad = _abs(m_coop_steer_dead);
+		k = (coop_ad > coop_band) ? ((m_coop_steer_dead > 0.f ? 1.f : -1.f) * (coop_ad - coop_band) / (1.f - 2.f * coop_band)) : 0.f;
+		k = clampr(k, -1.f, 1.f);
+	}
 	const float ak = _abs(k);
 	s8 dir = m_coop_steer_dir;
 	if (dir != 0 && (ak < 0.02f || ((k > 0.0f) != (dir > 0))))

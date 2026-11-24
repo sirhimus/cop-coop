@@ -19,7 +19,7 @@
 
 void CCar::OnMouseMove(int dx, int dy)
 {
-	if (!IsMyCar())
+	if (!IsMyCar() && !CoopIsPassengerMe()) // COOP: the passenger looks around too
 		return;
 
 	CCameraBase* C = active_camera;
@@ -125,6 +125,16 @@ void CCar::vfProcessInputKey	(int iCommand, bool bPressed)
 
 void CCar::OnKeyboardPress(int cmd)
 {
+	if (CoopIsPassengerMe() && !IsMyCar() && !g_dedicated_server) // COOP: the passenger switches his own camera (carfix24); the other keys are the driver's
+	{
+		if (cmd == kCAM_1)
+			OnCameraChange(ectFirst);
+		else if (cmd == kCAM_2)
+			OnCameraChange(active_camera->tag != ectChase ? ectChase : ectFirst);
+		else if (cmd == kCAM_3)
+			OnCameraChange(ectFree);
+		return;
+	}
 	if (!IsMyCar() && !g_dedicated_server)
 		return;
 	// COP_ENGINE_PATCH: COP-ENG-203 - reuse the user's native slot bindings.

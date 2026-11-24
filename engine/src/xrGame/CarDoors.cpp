@@ -538,6 +538,14 @@ bool CCarDoor::IsInArea(const Fvector& pos,const Fvector& dir)
 
 bool CCarDoor::CanExit(const Fvector& pos, const Fvector& dir)
 {
+	// COOP (carfix28): a client that does not drive the car never runs Update() of the doors, so the state stays "closed" (see CanEnter); judge by the real hinge angle
+	struct SCoopExitGuard { CCarDoor* d; eState saved; bool active; ~SCoopExitGuard() { if (active) d->state = saved; } } coop_guard = { this, state, false };
+	if (pCar && !IsGameTypeSingle() && OnClient() && !pCar->IsMyCar() && Joint && Joint->bActive)
+	{
+		const float coop_mid = 0.5f * (opened_angle + closed_angle);
+		state = (pos_open * GetAngle() > pos_open * coop_mid) ? opened : closed;
+		coop_guard.active = true;
+	}
 	if (pCar->m_dcp_white_niva_profile)
 	{
 		// COP_ENGINE_PATCH: COP-ENG-057 - only actual entry panels may select an

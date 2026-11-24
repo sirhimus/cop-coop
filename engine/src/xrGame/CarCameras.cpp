@@ -228,6 +228,8 @@ void	CCar::cam_Update			(float dt, float fov)
 	const bool gunner = IsWeaponMode();
 	if (!gunner) UpdateVehicleCameraDynamics(dt);
 	Fvector local_camera_position = *m_camera_current_position;
+	if (CoopIsPassengerMe() && active_camera && active_camera->tag == ectFirst)
+		local_camera_position.add(m_coop_pass_eye_shift); // COOP: the eye of the passenger sits at the other seat
 	if (m_vehicle_camera_dynamics && active_camera && active_camera->tag == ectFirst)
 		local_camera_position.add(m_camera_local_offset);
 	XFORM().transform_tiny			(P, local_camera_position);
@@ -244,8 +246,11 @@ void	CCar::cam_Update			(float dt, float fov)
 	switch(active_camera->tag) {
 	case ectFirst:
 		// rotate head
-		if(OwnerActor()) OwnerActor()->Orientation().yaw	= -active_camera->yaw;
-		if(OwnerActor()) OwnerActor()->Orientation().pitch	= -active_camera->pitch;
+		{ // COOP: the passenger turns his own head
+			CActor* coop_va = CoopIsPassengerMe() ? m_coop_pass_actor : OwnerActor();
+			if (coop_va) coop_va->Orientation().yaw = -active_camera->yaw;
+			if (coop_va) coop_va->Orientation().pitch = -active_camera->pitch;
+		}
 		break;
 	case ectChase:						break;
 	case ectFree:						break;
@@ -290,6 +295,13 @@ void	CCar::OnCameraChange		(int type)
 		}
 	}
 	
+	if (!Owner() && CoopIsPassengerMe() && !m_dcp_white_niva_profile && active_camera) // COOP: the passenger alone in the car picks the camera anchor like a driver would (carfix24)
+	{
+		if (type == ectFirst)
+			m_camera_current_position = &m_camera_position;
+		else if (active_camera->tag == ectFirst)
+			m_camera_current_position = &m_camera_position_2;
+	}
 	if (!active_camera||active_camera->tag!=type){
 		active_camera	= camera[type];
 		if (ectFree==type){

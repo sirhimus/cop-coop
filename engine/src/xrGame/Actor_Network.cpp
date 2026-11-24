@@ -15,6 +15,7 @@
 #include "../xrPhysics/IPHWorld.h"
 #include "../xrPhysics/ActorCameraCollision.h"
 #include "Level.h"
+#include "Car.h" // COOP: CCar::CoopDetachPassenger
 #include "game_cl_base.h"
 #include "InfoPortion.h"
 #include "alife_registry_wrappers.h"
@@ -825,8 +826,12 @@ void CActor::net_Relcase(CObject* O)
 	}
 	if(HC&&HC==m_holder)
 	{
-		m_holder->detach_Actor();
+		if (m_coop_seat == 1 && HC->cast_car()) // COOP: a passenger must not detach the driver
+			HC->cast_car()->CoopDetachPassenger();
+		else
+			m_holder->detach_Actor();
 		m_holder=nullptr;
+		m_coop_seat = 0;
 	}
 	inherited::net_Relcase	(O);
 
