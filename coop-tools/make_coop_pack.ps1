@@ -23,6 +23,7 @@ $rel = @(
     'gamedata\levels\pripyat_full\level.game',
     # COOP: local-player actor binder (watch, exo HUD, solo update callbacks) + its config
     'gamedata\scripts\coop_actor.script',
+    'gamedata\scripts\coop_winter.script',
     # COOP: Lua channel host <-> client (stash marks, tips, box search); used by the patched pf_dynamic_stashes.script (apply_coop_patch.ps1, edit 9)
     'gamedata\scripts\coop_net.script',
     'gamedata\configs\mod_system_coop_actor.ltx',
