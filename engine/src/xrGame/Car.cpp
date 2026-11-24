@@ -262,33 +262,126 @@ bool CCar::CoopInside() const
 }
 
 // COOP: the player of THIS machine sits in the second seat (front passenger)
+
+// COOP (carfix31): the seat of a passenger (nullptr: he is not a passenger of this car)
+const CCar::SCoopSeat* CCar::CoopSeatOf(const CActor* a) const
+{
+	if (!a)
+		return nullptr;
+	for (const SCoopSeat& s : m_coop_seats)
+		if (s.actor == a)
+			return &s;
+	return nullptr;
+}
+
+const CCar::SCoopSeat* CCar::CoopSeatMe() const
+{
+	return CoopSeatOf(Actor());
+}
+
+CCar::SCoopSeat* CCar::CoopSeatMe()
+{
+	return CoopSeatOf(Actor());
+}
+
+bool CCar::CoopAnyPassenger() const
+{
+	for (const SCoopSeat& s : m_coop_seats)
+		if (s.obj)
+			return true;
+	return false;
+}
+
+CActor* CCar::CoopFirstPassengerActor() const
+{
+	for (const SCoopSeat& s : m_coop_seats)
+		if (s.actor)
+			return s.actor;
+	return nullptr;
+}
+
+// COOP (carfix31): first free passenger seat id (1..CoopSeatCount()), 0 = all taken
+u8 CCar::CoopFreePassengerSeat() const
+{
+	for (u8 id = 1; id <= CoopSeatCount() && id <= COOP_PASS_SEATS; ++id)
+		if (!m_coop_seats[id - 1].obj)
+			return id;
+	return 0;
+}
+
+// COOP (carfix33): the rear seat of this model = the front passenger seat bone + this offset (metres, model space); no keys = no rear seats
+bool CCar::CoopRearSeatOffset(u8 seat, Fvector& off) const
+{
+	if (seat != 2 && seat != 3)
+		return false;
+	const char* key = seat == 2 ? "coop_rear_left" : "coop_rear_right";
+	const char* sect = cNameSect().c_str();
+	if (!pSettings->line_exist(sect, key))
+		return false;
+	off = pSettings->r_fvector3(sect, key);
+	return true;
+}
+
+bool CCar::CoopRearSeatsEnabled() const
+{
+	Fvector t;
+	return !IsGameTypeSingle() && CoopRearSeatOffset(2, t) && CoopRearSeatOffset(3, t);
+}
+
+u8 CCar::CoopRearSeatForDoor(u16 bone) const
+{
+	if (!CoopRearSeatsEnabled())
+		return 0;
+	IKinematics* K = smart_cast<IKinematics*>(Visual());
+	if (!K)
+		return 0;
+	if (bone != K->LL_BoneID("back_left_door") && bone != K->LL_BoneID("back_right_door"))
+		return 0;
+	const u16 sl = K->LL_BoneID("seat_left");
+	if (bone == BI_NONE || sl == BI_NONE)
+		return 0;
+	const float door_x = K->LL_GetData(bone).bind_transform.c.x;
+	const float seat_x = K->LL_GetBoneInstance(sl).mTransform.c.x;
+	return door_x * seat_x > 0.f ? 2 : 3; // the rear door on the side of the driver leads to the rear left seat
+}
+
 bool CCar::CoopIsPassengerMe() const
 {
-	return m_coop_pass && Actor() && m_coop_pass->ID() == Actor()->ID();
+	return CoopSeatMe() != nullptr;
 }
 
 // COOP: the front passenger sits down (bone seat_right). The driver stays the owner of the car.
-bool CCar::CoopAttachPassenger(CGameObject* actor)
+bool CCar::CoopAttachPassenger(CGameObject* actor, u8 seat)
 {
-	if (m_coop_pass || CPHDestroyable::Destroyed())
+	if (seat < 1 || seat > COOP_PASS_SEATS || CPHDestroyable::Destroyed())
 		return false;
+	SCoopSeat& coop_s = m_coop_seats[seat - 1];
+	if (coop_s.obj)
+		return false;
+	Fvector coop_off = { 0.f, 0.f, 0.f }; // COOP (carfix33): every passenger seat = the front passenger seat bone + an offset
+	if (seat >= 2 && !CoopRearSeatOffset(seat, coop_off))
+		return false;
+	const char* coop_bone = "seat_right";
 	IKinematics* K = smart_cast<IKinematics*>(Visual());
-	const u16 seat_id = K->LL_BoneID("seat_right");
+	const u16 seat_id = K->LL_BoneID(coop_bone);
 	if (seat_id == BI_NONE)
 		return false;
-	m_coop_pass_xform.set(K->LL_GetBoneInstance(seat_id).mTransform);
-	m_coop_pass_eye_shift.set(0.f, 0.f, 0.f);
+	coop_s.xform.set(K->LL_GetBoneInstance(seat_id).mTransform);
+	coop_s.xform.c.add(coop_off);
+	coop_s.eye_shift.set(0.f, 0.f, 0.f);
 	CInifile* ini = K->LL_UserData();
 	if (ini && ini->line_exist("car_definition", "driver_place"))
 	{
 		const u16 drv = K->LL_BoneID(ini->r_string("car_definition", "driver_place"));
 		if (drv != BI_NONE)
-			m_coop_pass_eye_shift.sub(m_coop_pass_xform.c, K->LL_GetBoneInstance(drv).mTransform.c); // eye of the passenger = eye of the driver + the shift between the seats
+			coop_s.eye_shift.sub(coop_s.xform.c, K->LL_GetBoneInstance(drv).mTransform.c); // eye of the passenger = eye of the driver + the shift between the seats
 	}
-	m_coop_pass = actor;
-	m_coop_pass_actor = smart_cast<CActor*>(actor);
-	m_coop_pass_sent = 0xFFFF; // COOP: send the head angles right after sitting down
-	m_coop_pass_sent_t = 0;
+	coop_s.obj = actor;
+	coop_s.actor = smart_cast<CActor*>(actor);
+	coop_s.head_yaw = 0;
+	coop_s.head_pitch = 0;
+	coop_s.sent = 0xFFFF; // COOP: send the head angles right after sitting down
+	coop_s.sent_t = 0;
 	processing_activate(); // a car without a driver does not update itself otherwise (seat, camera)
 	if (CoopIsPassengerMe())
 		OnCameraChange(ectFirst);
@@ -296,14 +389,16 @@ bool CCar::CoopAttachPassenger(CGameObject* actor)
 }
 
 // COOP: the front passenger leaves the seat
-void CCar::CoopDetachPassenger()
+void CCar::CoopDetachPassenger(u8 seat)
 {
-	if (!m_coop_pass)
+	if (seat < 1 || seat > COOP_PASS_SEATS)
 		return;
-	m_coop_pass->setVisible(TRUE);
-	m_coop_pass = nullptr;
-	m_coop_pass_actor = nullptr;
-	if (!Owner())
+	SCoopSeat& coop_s = m_coop_seats[seat - 1];
+	if (!coop_s.obj)
+		return;
+	coop_s.obj->setVisible(TRUE);
+	coop_s = SCoopSeat();
+	if (!Owner() && !CoopAnyPassenger())
 		processing_deactivate();
 }
 
@@ -312,8 +407,8 @@ Fvector CCar::CoopDeadExitPosition(const CActor* actor) const
 {
 	Fvector seat_pos = actor->Position();
 	float seat_x = 0.f;
-	if (actor == m_coop_pass_actor)
-		seat_x = m_coop_pass_xform.c.x;
+	if (const SCoopSeat* coop_ds = CoopSeatOf(actor))
+		seat_x = coop_ds->xform.c.x;
 	else if (!m_sits_transforms.empty())
 		seat_x = m_sits_transforms[0].c.x;
 	const float side = seat_x < 0.f ? -1.f : 1.f;
@@ -978,9 +1073,10 @@ void CCar::UpdateEx(float fov)
 
 	VisualUpdate(fov);
 
-	if (CoopIsPassengerMe() && active_camera)
-		m_coop_pass->setVisible(active_camera->tag != ectFirst); // COOP: the passenger has his own body hidden in first person (own body hidden in first person)
-	CActor* OwnerLocal = CoopIsPassengerMe() ? m_coop_pass_actor : OwnerActor(); // COOP: the passenger has his own camera
+	SCoopSeat* coop_me_ex = CoopSeatMe();
+	if (coop_me_ex && active_camera)
+		coop_me_ex->obj->setVisible(active_camera->tag != ectFirst); // COOP: the passenger has his own body hidden in first person (own body hidden in first person)
+	CActor* OwnerLocal = coop_me_ex ? coop_me_ex->actor : OwnerActor(); // COOP: the passenger has his own camera
 	if (OwnerLocal && OwnerLocal->IsMyCamera() && OwnerLocal->HasCameraEffector())
 	{
 		cam_Update(Device.fTimeDelta, fov);
@@ -1032,23 +1128,26 @@ void CCar::UpdateCL()
 			m_memory->set_camera(m_car_weapon->ViewCameraPos(), m_car_weapon->ViewCameraDir(), m_car_weapon->ViewCameraNorm());
 	}
 	ASCUpdate();
-	// COOP: head of the front passenger (carfix21): his machine sends the angles (up to 10 per second, only when they change), the other machines turn his head
-	if (!IsGameTypeSingle() && m_coop_pass_actor)
+	// COOP: heads of the passengers (carfix21, per seat since carfix31): the machine of each passenger sends his angles (up to 10 per second, only when they change), the other machines turn his head
+	if (!IsGameTypeSingle())
+	for (SCoopSeat& coop_s : m_coop_seats)
 	{
-		if (CoopIsPassengerMe())
+		if (!coop_s.actor)
+			continue;
+		if (Actor() && coop_s.obj->ID() == Actor()->ID())
 		{
-			if (Device.dwTimeGlobal - m_coop_pass_sent_t >= 100)
+			if (Device.dwTimeGlobal - coop_s.sent_t >= 100)
 			{
-				m_coop_pass_sent_t = Device.dwTimeGlobal;
-				const u8 coop_py = coop_head_q(m_coop_pass_actor->Orientation().yaw);
-				const u8 coop_pp = coop_head_q(m_coop_pass_actor->Orientation().pitch);
+				coop_s.sent_t = Device.dwTimeGlobal;
+				const u8 coop_py = coop_head_q(coop_s.actor->Orientation().yaw);
+				const u8 coop_pp = coop_head_q(coop_s.actor->Orientation().pitch);
 				const u16 coop_pkey = u16(coop_py) | (u16(coop_pp) << 8);
-				if (coop_pkey != m_coop_pass_sent)
+				if (coop_pkey != coop_s.sent)
 				{
-					m_coop_pass_sent = coop_pkey;
+					coop_s.sent = coop_pkey;
 					NET_Packet coop_pev;
 					CGameObject::u_EventGen(coop_pev, GEG_COOP_PASSENGER, ID());
-					coop_pev.w_u16(m_coop_pass->ID());
+					coop_pev.w_u16(coop_s.obj->ID());
 					coop_pev.w_u8(2);
 					coop_pev.w_u8(coop_py);
 					coop_pev.w_u8(coop_pp);
@@ -1058,10 +1157,10 @@ void CCar::UpdateCL()
 		}
 		else
 		{
-			SRotation& coop_pr = m_coop_pass_actor->Orientation();
+			SRotation& coop_pr = coop_s.actor->Orientation();
 			const float coop_pk = 1.f - expf(-Device.fTimeDelta * 14.f);
-			coop_pr.yaw = angle_lerp(coop_pr.yaw, coop_head_dq(m_coop_pass_head_yaw), coop_pk);
-			coop_pr.pitch = angle_lerp(coop_pr.pitch, coop_head_dq(m_coop_pass_head_pitch), coop_pk);
+			coop_pr.yaw = angle_lerp(coop_pr.yaw, coop_head_dq(coop_s.head_yaw), coop_pk);
+			coop_pr.pitch = angle_lerp(coop_pr.pitch, coop_head_dq(coop_s.head_pitch), coop_pk);
 		}
 	}
 	// COOP: the head of a remote driver follows the angles that his machine sent (his actor is not exported while he sits in a car)
@@ -1083,9 +1182,9 @@ void CCar::UpdateCL()
 	else
 		m_coop_hands = 0; // COOP: nobody to animate (our own player is animated by his keys)
 
-	if (Owner() || m_coop_pass_actor) // COOP: also with a passenger only (no driver): his seat and camera still need an update
+	if (Owner() || CoopAnyPassenger()) // COOP: also with a passenger only (no driver): his seat and camera still need an update
 	{
-		UpdateEx((Owner() ? Owner()->cast_actor() : m_coop_pass_actor)->currentFOV());
+		UpdateEx((Owner() ? Owner()->cast_actor() : CoopFirstPassengerActor())->currentFOV());
 		return;
 	}
 
@@ -1130,9 +1229,12 @@ void CCar::VisualUpdate(float fov)
 		(void)coop_speed; // COOP: rpm now comes from the driver's packet (SyncRead), the speed guess is not used any more
 	}
 	m_car_sound->Update();
-	if (m_coop_pass)
+	for (SCoopSeat& coop_s : m_coop_seats)
 	{
-		m_coop_pass->XFORM().mul_43(XFORM(), m_coop_pass_xform); // COOP: the front passenger follows his seat
+		if (coop_s.obj)
+		{
+			coop_s.obj->XFORM().mul_43(XFORM(), coop_s.xform); // COOP: the passengers follow their seats
+		}
 	}
 	if (Owner())
 	{
@@ -1759,7 +1861,7 @@ void CCar::detach_Actor()
 	m_current_rpm = m_min_rpm;
 
 	HandBreak();
-	if (!m_coop_pass) // COOP: a passenger still needs the updates
+	if (!CoopAnyPassenger()) // COOP: a passenger still needs the updates
 		processing_deactivate();
 #ifdef DEBUG
 	DBgClearPlots();
@@ -1889,12 +1991,15 @@ u16 CCar::resolve_door_bone(u16 id) const
 
 bool CCar::Enter(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos)
 {
-	// COOP: both seats taken: nothing happens. With a driver the new player takes the front passenger seat.
+	// COOP: front doors: with a driver the new player takes the front passenger seat (an empty car gives the driver seat); all taken: nothing happens.
+	// COOP (carfix33): the rear doors of a car with rear seats lead to the rear seat of their side.
 	u8 coop_seat = 0;
-	if (!IsGameTypeSingle() && Owner() && m_coop_pass)
-		return false;
-	if (!IsGameTypeSingle() && Owner()) // COOP: a car with a driver gives the passenger seat (an empty car gives the driver seat)
-		coop_seat = 1;
+	bool coop_front_full = false;
+	if (!IsGameTypeSingle() && Owner())
+	{
+		coop_seat = CoopFreePassengerSeat();
+		coop_front_full = coop_seat == 0;
+	}
 	m_coop_enter_seat = 0;
 	Fvector enter_pos;
 	enter_pos.add(pos, foot_pos);
@@ -1902,12 +2007,26 @@ bool CCar::Enter(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos
 
 	for (auto& [ID, CarObj] : m_doors)
 	{
-		if (CarObj.CanEnter(pos, dir, enter_pos))
+		const u8 coop_rear = IsGameTypeSingle() ? 0 : CoopRearSeatForDoor(ID);
+		const bool coop_saved_ne = CarObj.non_enterable;
+		if (coop_rear)
+			CarObj.non_enterable = false; // COOP (carfix33): this rear door is an entrance for its rear seat
+		const bool coop_can = CarObj.CanEnter(pos, dir, enter_pos);
+		CarObj.non_enterable = coop_saved_ne;
+		if (!coop_can)
+			continue;
+		if (coop_rear)
 		{
-			m_coop_enter_seat = coop_seat; // COOP: the seat is taken by CActor::attach_Vehicle
-			//m_doors[ID].Open();
+			if (m_coop_seats[coop_rear - 1].obj)
+				return false; // this rear seat is taken
+			m_coop_enter_seat = coop_rear;
 			return true;
 		}
+		if (coop_front_full)
+			return false;
+		m_coop_enter_seat = coop_seat; // COOP: the seat is taken by CActor::attach_Vehicle
+		//m_doors[ID].Open();
+		return true;
 	}
 	return false;
 }
@@ -1916,17 +2035,23 @@ bool CCar::Exit(const Fvector& pos, const Fvector& dir)
 {
 	IKinematics* coop_exit_K = smart_cast<IKinematics*>(Visual());
 	// COOP (carfix28 passenger exit): the passenger first tries the open doors of his own side, then any other open door (e.g. the driver left and his door stayed open)
-	const int coop_passes = CoopIsPassengerMe() ? 2 : 1;
+	const SCoopSeat* coop_me = CoopSeatMe();
+	const int coop_passes = coop_me ? 2 : 1;
 	for (int coop_pass = 0; coop_pass < coop_passes; ++coop_pass)
 	for (auto& [ID, CarObj] : m_doors)
 	{
 		if (coop_passes == 2 && coop_exit_K)
 		{
-			const bool coop_own_side = coop_exit_K->LL_GetData(ID).bind_transform.c.x * m_coop_pass_xform.c.x > 0.f;
+			const bool coop_own_side = coop_exit_K->LL_GetData(ID).bind_transform.c.x * coop_me->xform.c.x > 0.f;
 			if (coop_pass == 0 ? !coop_own_side : coop_own_side)
 				continue;
 		}
-		if (CarObj.CanExit(pos, dir))
+		// COOP (carfix35): a rear-seat passenger may leave through the rear door of his own side if it is open (no aim test)
+		const bool coop_rear_exit = coop_me && !IsGameTypeSingle() && CoopRearSeatForDoor(ID) == u8(coop_me - m_coop_seats + 1);
+		CarObj.coop_no_aim = coop_rear_exit;
+		const bool coop_can_exit = CarObj.CanExit(pos, dir);
+		CarObj.coop_no_aim = false;
+		if (coop_can_exit)
 		{
 			m_exit_bone = ID;
 			CarObj.GetExitPosition(m_exit_position);
@@ -4014,11 +4139,14 @@ void CCar::OnEvent(NET_Packet& P, u16 type)
 			const u16 coop_aid = P.r_u16();
 			const u8 coop_sit = P.r_u8();
 			u8 coop_hy = 0, coop_hp = 0; // COOP: head angles of the passenger (coop_sit == 2, carfix21)
+			u8 coop_sp = 1; // COOP (carfix33): the seat id (mode 1)
 			if (coop_sit == 2)
 			{
 				coop_hy = P.r_u8();
 				coop_hp = P.r_u8();
 			}
+			else if (coop_sit == 1)
+				coop_sp = P.r_u8();
 			if (IsGameTypeSingle())
 				break;
 			CActor* coop_a = smart_cast<CActor*>(Level().Objects.net_Find(coop_aid));
@@ -4026,23 +4154,25 @@ void CCar::OnEvent(NET_Packet& P, u16 type)
 				break;
 			if (coop_sit == 2) // head only (carfix21)
 			{
-				if (m_coop_pass == coop_a)
+				if (SCoopSeat* coop_hs = CoopSeatOf(coop_a))
 				{
-					m_coop_pass_head_yaw = coop_hy;
-					m_coop_pass_head_pitch = coop_hp;
+					coop_hs->head_yaw = coop_hy;
+					coop_hs->head_pitch = coop_hp;
 				}
 			}
 			else if (coop_sit)
 			{
 				if (!coop_a->Holder())
 				{
-					m_coop_enter_seat = 1;
+					m_coop_enter_seat = coop_sp;
 					coop_a->attach_Vehicle(this);
 					m_coop_enter_seat = 0;
 				}
 			}
-			else if (coop_a->Holder() == this && coop_a->CoopSeat() == 1)
+			else if (coop_a->Holder() == this && coop_a->CoopSeat() != 0)
 			{
+				const SCoopSeat* coop_ls = CoopSeatOf(coop_a);
+				const float coop_sx = coop_ls ? coop_ls->xform.c.x : 1.f;
 				// the exit point of that player is not known here: take a door of the passenger side (his real position arrives with his next update)
 				IKinematics* coop_K = smart_cast<IKinematics*>(Visual());
 				bool coop_found = false;
@@ -4050,7 +4180,7 @@ void CCar::OnEvent(NET_Packet& P, u16 type)
 				{
 					if (coop_door.non_enterable || coop_id == m_bone_trunk || !coop_K)
 						continue;
-					if (coop_K->LL_GetData(coop_id).bind_transform.c.x * m_coop_pass_xform.c.x > 0.01f)
+					if (coop_K->LL_GetData(coop_id).bind_transform.c.x * coop_sx > 0.01f)
 					{
 						coop_door.GetExitPosition(m_exit_position);
 						coop_found = true;
@@ -4348,8 +4478,11 @@ void CCar::CarExplode()
 		A->detach_Vehicle();
 		if (A->g_Alive() <= 0.f)A->character_physics_support()->movement()->DestroyCharacter();
 	}
-	if (CActor* coop_pa = m_coop_pass_actor) // COOP: the front passenger leaves the exploding car too
+	for (SCoopSeat& coop_s : m_coop_seats) // COOP: the passengers leave the exploding car too
 	{
+		CActor* coop_pa = coop_s.actor;
+		if (!coop_pa)
+			continue;
 		if (!m_doors.empty())
 			m_doors.begin()->second.GetExitPosition(m_exit_position);
 		else

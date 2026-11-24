@@ -26,6 +26,7 @@ $rel = @(
     # COOP: Lua channel host <-> client (stash marks, tips, box search); used by the patched pf_dynamic_stashes.script (apply_coop_patch.ps1, edit 9)
     'gamedata\scripts\coop_net.script',
     'gamedata\configs\mod_system_coop_actor.ltx',
+    'gamedata\configs\mod_system_coop_seats.ltx',
     # COOP: registers pripyat_full on the PDA map outside single player
     'gamedata\configs\mod_game_coopmap.ltx',
     # COOP: addon script with game_object == fixed (compare by id)

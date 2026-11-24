@@ -46,6 +46,7 @@ public:
 	bool IsInArea(const Fvector& pos, const Fvector& dir);
 	bool IsFront(const Fvector& pos, const Fvector& dir);
 	bool CanExit(const Fvector& pos, const Fvector& dir);
+	bool coop_no_aim = false; // COOP (carfix35): a rear-seat passenger leaves through his rear door without aiming at it
 	bool TestPass(const Fvector& pos, const Fvector& dir);
 	void GetExitPosition(Fvector& pos);
 	void ApplyOpenTorque();

@@ -894,18 +894,35 @@ public:
 	u8 m_coop_head_pitch = 0;
 	s8 m_coop_hands = 0; // COOP: steering animation shown on a remote driver (-1 left, 0 straight, 1 right)
 	// COOP: second seat (front passenger, bone seat_right). The driver stays the owner (m_owner); the passenger is kept apart.
-	CGameObject* m_coop_pass = nullptr;
-	CActor* m_coop_pass_actor = nullptr;
-	Fmatrix m_coop_pass_xform;
-	Fvector m_coop_pass_eye_shift = { 0.f, 0.f, 0.f };
-	u8 m_coop_pass_head_yaw = 0; // COOP: head angles of the front passenger, received from his machine (carfix21)
-	u8 m_coop_pass_head_pitch = 0;
-	u16 m_coop_pass_sent = 0xFFFF; // COOP: the angles this machine sent last (passenger = me)
-	u32 m_coop_pass_sent_t = 0;
-	u8 m_coop_enter_seat = 0; // set by Enter(): 0 = driver, 1 = front passenger
+	// COOP (carfix31): passenger seats. Seat id 0 = driver (m_owner, not stored here), 1 = front passenger (bone seat_right); 2 and 3 = rear seats (later).
+	struct SCoopSeat
+	{
+		CGameObject* obj = nullptr;
+		CActor* actor = nullptr;
+		Fmatrix xform;
+		Fvector eye_shift = { 0.f, 0.f, 0.f };
+		u8 head_yaw = 0; // COOP: head angles of this passenger, received from his machine (carfix21)
+		u8 head_pitch = 0;
+		u16 sent = 0xFFFF; // COOP: the angles this machine sent last (passenger = me)
+		u32 sent_t = 0;
+	};
+	enum { COOP_PASS_SEATS = 3 };
+	SCoopSeat m_coop_seats[COOP_PASS_SEATS]; // index = seat id - 1
+	const SCoopSeat* CoopSeatOf(const CActor* a) const;
+	SCoopSeat* CoopSeatOf(const CActor* a) { return const_cast<SCoopSeat*>(static_cast<const CCar*>(this)->CoopSeatOf(a)); }
+	const SCoopSeat* CoopSeatMe() const;
+	SCoopSeat* CoopSeatMe();
+	bool CoopAnyPassenger() const;
+	CActor* CoopFirstPassengerActor() const;
+	u8 CoopSeatCount() const { return 1; } // passenger seats of this model (step 1: only the front one)
+	u8 CoopFreePassengerSeat() const;
+	bool CoopRearSeatOffset(u8 seat, Fvector& off) const; // COOP (carfix33): rear seats: offset from the front passenger seat, keys coop_rear_left / coop_rear_right in the vehicle section
+	bool CoopRearSeatsEnabled() const;
+	u8 CoopRearSeatForDoor(u16 bone) const; // COOP (carfix33): seat id (2 left, 3 right) that a rear door leads to, 0 = not a rear seat door
+	u8 m_coop_enter_seat = 0; // set by Enter(): 0 = driver, 1.. = passenger seat id
 	bool CoopIsPassengerMe() const;
-	bool CoopAttachPassenger(CGameObject* actor);
-	void CoopDetachPassenger();
+	bool CoopAttachPassenger(CGameObject* actor, u8 seat);
+	void CoopDetachPassenger(u8 seat);
 	Fvector CoopDeadExitPosition(const CActor* actor) const; // COOP: carfix30 - where a player who died on a seat is put (outside, on his side)
 	u8 CoopTakeEnterSeat() { const u8 s = m_coop_enter_seat; m_coop_enter_seat = 0; return s; }
 	// COOP: "inside" = the player of THIS machine sits in the car (single player: somebody sits in it)

@@ -826,8 +826,8 @@ void CActor::net_Relcase(CObject* O)
 	}
 	if(HC&&HC==m_holder)
 	{
-		if (m_coop_seat == 1 && HC->cast_car()) // COOP: a passenger must not detach the driver
-			HC->cast_car()->CoopDetachPassenger();
+		if (m_coop_seat != 0 && HC->cast_car()) // COOP: a passenger must not detach the driver
+			HC->cast_car()->CoopDetachPassenger(m_coop_seat);
 		else
 			m_holder->detach_Actor();
 		m_holder=nullptr;

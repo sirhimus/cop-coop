@@ -552,11 +552,12 @@ bool CCarDoor::CanExit(const Fvector& pos, const Fvector& dir)
 		// exit. Once such a door is physically/logically open, its saved state is
 		// authoritative; camera direction must not make the actor permanently
 		// captive after load. Hood and trunk never become exit candidates.
-		if (non_enterable || pCar->GetTrunkBone() == bone_id)
+		if ((non_enterable && !coop_no_aim) || pCar->GetTrunkBone() == bone_id) // COOP (carfix37): a rear-seat passenger may leave through his rear (non_enterable) door
 			return false;
 		return state == opened || state == broken || !Joint;
 	}
 	if (state == closed && Joint)return false;
+	if (coop_no_aim) return true; // COOP (carfix35): the aim test is meant for the front doors
 	return TestPass(pos, dir);
 }
 

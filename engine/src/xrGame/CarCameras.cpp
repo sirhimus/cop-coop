@@ -229,7 +229,9 @@ void	CCar::cam_Update			(float dt, float fov)
 	if (!gunner) UpdateVehicleCameraDynamics(dt);
 	Fvector local_camera_position = *m_camera_current_position;
 	if (CoopIsPassengerMe() && active_camera && active_camera->tag == ectFirst)
-		local_camera_position.add(m_coop_pass_eye_shift); // COOP: the eye of the passenger sits at the other seat
+	{
+		local_camera_position.add(CoopSeatMe()->eye_shift);
+	} // COOP: the eye of the passenger sits at the other seat
 	if (m_vehicle_camera_dynamics && active_camera && active_camera->tag == ectFirst)
 		local_camera_position.add(m_camera_local_offset);
 	XFORM().transform_tiny			(P, local_camera_position);
@@ -247,7 +249,7 @@ void	CCar::cam_Update			(float dt, float fov)
 	case ectFirst:
 		// rotate head
 		{ // COOP: the passenger turns his own head
-			CActor* coop_va = CoopIsPassengerMe() ? m_coop_pass_actor : OwnerActor();
+			CActor* coop_va = CoopSeatMe() ? CoopSeatMe()->actor : OwnerActor();
 			if (coop_va) coop_va->Orientation().yaw = -active_camera->yaw;
 			if (coop_va) coop_va->Orientation().pitch = -active_camera->pitch;
 		}
