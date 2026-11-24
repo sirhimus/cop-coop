@@ -906,6 +906,7 @@ public:
 	bool CoopIsPassengerMe() const;
 	bool CoopAttachPassenger(CGameObject* actor);
 	void CoopDetachPassenger();
+	Fvector CoopDeadExitPosition(const CActor* actor) const; // COOP: carfix30 - where a player who died on a seat is put (outside, on his side)
 	u8 CoopTakeEnterSeat() { const u8 s = m_coop_enter_seat; m_coop_enter_seat = 0; return s; }
 	// COOP: "inside" = the player of THIS machine sits in the car (single player: somebody sits in it)
 	bool CoopInside() const;

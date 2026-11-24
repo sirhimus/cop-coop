@@ -398,6 +398,7 @@ public:
 	s8						m_coop_steer_dir = 0;
 	u8						m_coop_seat = 0; // COOP: seat in the vehicle (0 = driver or none, 1 = front passenger)
 	u8						CoopSeat() const { return m_coop_seat; }
+	void					coop_EjectDead		(); // COOP (carfix30): a player who dies in a vehicle leaves the seat
 	float					m_coop_steer_k = 0.f; // COOP: smoothed wheel angle for the hands of a remote driver
 	float					m_coop_steer_dead = 0.f; // COOP: dead zone (carfix24): the value the hands really follow
 	CBlend*					m_current_jump_blend;

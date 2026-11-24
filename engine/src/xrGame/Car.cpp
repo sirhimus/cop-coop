@@ -307,6 +307,24 @@ void CCar::CoopDetachPassenger()
 		processing_deactivate();
 }
 
+// COOP (carfix30): a player who dies on a seat is thrown out on his side of the car (outside the door line, no door state needed)
+Fvector CCar::CoopDeadExitPosition(const CActor* actor) const
+{
+	Fvector seat_pos = actor->Position();
+	float seat_x = 0.f;
+	if (actor == m_coop_pass_actor)
+		seat_x = m_coop_pass_xform.c.x;
+	else if (!m_sits_transforms.empty())
+		seat_x = m_sits_transforms[0].c.x;
+	const float side = seat_x < 0.f ? -1.f : 1.f;
+	Fvector out;
+	out.mul(XFORM().i, side * 1.1f);
+	out.y = 0.f;
+	seat_pos.add(out);
+	seat_pos.y += 0.05f;
+	return seat_pos;
+}
+
 // COOP: set while a forwarded door command runs: a machine that is not the owner drops it instead of bouncing it back
 static bool s_coop_door_nofwd = false;
 

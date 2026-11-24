@@ -1007,6 +1007,7 @@ void CActor::Die	(CObject* who)
 #ifdef DEBUG
 	Msg("--- Actor [%s] dies !", this->Name());
 #endif // #ifdef DEBUG
+	coop_EjectDead();	// COOP (carfix30): leave the seat BEFORE the death physics, otherwise no ragdoll is made and the car stays occupied by a corpse
 	inherited::Die		(who);
 
 	// COOP: a player killed by a script (e.g. surge_manager: db.actor:kill(db.actor)) never went through the

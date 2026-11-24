@@ -42,6 +42,9 @@ void CActor::attach_Vehicle(CHolderCustom* vehicle)
 		return;
 	}
 
+	if (!IsGameTypeSingle() && !g_Alive()) // COOP (carfix30): a dead player is never seated again (stale car packet)
+		return;
+
 	CCar* car = vehicle->cast_car();
 	if (car == nullptr)
 	{
@@ -102,6 +105,32 @@ void CActor::attach_Vehicle(CHolderCustom* vehicle)
 		CGameObject::u_EventSend(coop_ev_sit);
 	}
 	this->callback(GameObject::eAttachVehicle)(car->lua_game_object());
+}
+
+// COOP (carfix30): a player who dies on a seat (driver or front passenger) is put outside on his side and unseated on EVERY machine
+// (CActor::Die runs everywhere). Seated, the character does not exist (DestroyCharacter in attach_Vehicle), so only the transform is moved;
+// CEntityAlive::Die -> in_Die then makes the ragdoll (it is skipped while Holder() is set). The loot stays on the body.
+void CActor::coop_EjectDead()
+{
+	if (IsGameTypeSingle() || m_holder == nullptr)
+		return;
+	CCar* car = m_holder->cast_car();
+	if (car == nullptr)
+		return;
+
+	const Fvector out_pos = car->CoopDeadExitPosition(this);
+	if (m_coop_seat == 1)
+		car->CoopDetachPassenger();
+	else
+		m_holder->detach_Actor(); // also resets the keys, the engine drive and hides the car panel of the local driver
+
+	XFORM().c.set(out_pos);
+	m_holder = nullptr;
+	m_holderID = u16(-1);
+	m_coop_seat = 0;
+	SetCallbacks();
+	SetWeaponHideState(INV_STATE_BLOCK_ALL, false);
+	this->callback(GameObject::eDetachVehicle)(car->lua_game_object());
 }
 
 void CActor::detach_Vehicle()
