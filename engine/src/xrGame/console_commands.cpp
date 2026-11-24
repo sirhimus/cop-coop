@@ -2453,6 +2453,11 @@ public:
 	}
 };
 
+// COOP: g_spawn_inv is compiled out of Release (MASTER_GOLD); the same command is registered under another name
+class CCC_CoopSpawnInv : public CCC_GSpawnToInventory {
+public:
+        CCC_CoopSpawnInv(LPCSTR N) : CCC_GSpawnToInventory(N) {}
+};
 void CCC_RegisterCommands()
 {
 	// options
