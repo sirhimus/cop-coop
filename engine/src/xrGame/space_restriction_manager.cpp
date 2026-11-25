@@ -96,6 +96,11 @@ shared_str	CSpaceRestrictionManager::base_out_restrictions		(ALife::_OBJECT_ID i
 CSpaceRestrictionManager::CRestrictionPtr CSpaceRestrictionManager::restriction	(ALife::_OBJECT_ID id)
 {
 	CLIENT_RESTRICTIONS::iterator	I = m_clients->find(id);
+	if (m_clients->end() == I) { // COOP: no restriction record for this id (host crash 2026-11-25); callers treat null as no restriction
+		static int s_coop_restr_missing = 0; // COOP-DIAG TEMP
+		if (s_coop_restr_missing++ < 8) Msg("! [coop] restriction(): no record for id=%u", (u32)id); // COOP-DIAG TEMP
+		return CRestrictionPtr(); // COOP:
+	}
 	VERIFY							(m_clients->end() != I);
 	return							((*I).second.m_restriction);
 }
@@ -141,6 +146,7 @@ void CSpaceRestrictionManager::restrict							(ALife::_OBJECT_ID id, shared_str 
 void CSpaceRestrictionManager::unrestrict						(ALife::_OBJECT_ID id)
 {
 	CLIENT_RESTRICTIONS::iterator				I = m_clients->find(id);
+	if (I == m_clients->end()) return; // COOP: erase(end()) is undefined in Release
 	VERIFY										(I != m_clients->end());
 	m_clients->erase							(I);
 	collect_garbage								();
@@ -187,6 +193,7 @@ CSpaceRestrictionManager::CRestrictionPtr	CSpaceRestrictionManager::restriction(
 u32	CSpaceRestrictionManager::accessible_nearest			(ALife::_OBJECT_ID id, const Fvector &position, Fvector &result)
 {
 	CRestrictionPtr				client_restriction = restriction(id);
+	if (!client_restriction) return u32(-1); // COOP: no record -> invalid vertex instead of null dereference
 	VERIFY						(client_restriction);
 	return						(client_restriction->accessible_nearest(position,result));
 }
