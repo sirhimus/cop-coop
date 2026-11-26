@@ -156,6 +156,9 @@ extern BOOL		dbg_imotion_collide_debug;
 extern float	dbg_imotion_draw_velocity_scale;
 #endif
 int g_AI_inactive_time = 0;
+// COOP: coop_ghost_online 1 = the solo hero ("Neizvestny", id 0) goes online as in the solo game (EMERGENCY ROLLBACK only). 0 (default) = he stays OFFLINE in the A-Life registry: no body, no map mark.
+int g_coop_ghost_online = 0;
+int g_coop_ghost_latched = 0; // COOP: coop_ghost_online latched when the A-Life simulator is created (game_sv_mp.cpp); changing the variable later has no effect
 // COOP: A-Life online/offline switch in coop. coop_alife_switch 1 = objects go offline when far from every living player.
 int g_coop_alife_switch = 0;
 int g_coop_skip_level_zones = 0; // COOP: 1 = sls_default skips the ZS_* anomaly zones of level.spawn when A-Life is active (A-Life has its own copies)
@@ -2520,6 +2523,7 @@ void CCC_RegisterCommands()
 	CMD1(CCC_ClearLog, "clear_log");
 	CMD1(CCC_UI_Reload, "ui_reload");
 	CMD4(CCC_Integer, "coop_skip_level_zones", &g_coop_skip_level_zones, 0, 1); // COOP: set before creating the server
+	CMD4(CCC_Integer, "coop_ghost_online", &g_coop_ghost_online, 0, 1); // COOP: 1 = solo hero goes online (rollback), read once when the server is created
 	CMD4(CCC_Integer, "coop_alife_switch", &g_coop_alife_switch, 0, 1); // COOP: 1 = distance based A-Life online/offline in coop
 	CMD4(CCC_Float, "coop_alife_distance", &g_coop_alife_distance, 50.f, 1000.f); // COOP: online radius for coop_alife_switch
 

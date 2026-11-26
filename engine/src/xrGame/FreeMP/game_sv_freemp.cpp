@@ -1123,3 +1123,19 @@ bool coop_alife_keep_online(const CSE_ALifeDynamicObject* obj)
 {
 	return g_coop_alife_switch && !IsGameTypeSingle() && smart_cast<const CSE_ALifeCreatureActor*>(obj) != nullptr;
 }
+
+// COOP: the solo hero (section "actor") is the only CSE_ALifeCreatureActor in the A-Life registry (players are not registered there). In coop he must not go online:
+// as a CActor he would have a body at the south spawn, a third map mark and the solo binder. Offline he stays in the registry, so alife():actor() stays valid.
+// coop_ghost_online 1 (latched when the server is created, game_sv_mp.cpp) restores the old behaviour.
+extern int g_coop_ghost_latched;
+bool coop_alife_ghost_blocked(const CSE_ALifeDynamicObject* obj)
+{
+	if (IsGameTypeSingle() || g_coop_ghost_latched)
+		return false;
+	const CSE_ALifeCreatureActor* a = smart_cast<const CSE_ALifeCreatureActor*>(obj);
+	if (!a || 0 != xr_strcmp(*a->s_name, "actor"))
+		return false;
+	static bool s_logged = false;
+	if (!s_logged) { s_logged = true; Msg("[coop] solo hero (id %d) is kept offline (coop_ghost_online 0)", (int)a->ID); }
+	return true;
+}

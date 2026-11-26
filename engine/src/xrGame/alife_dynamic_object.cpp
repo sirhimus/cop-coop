@@ -10,6 +10,7 @@
 float coop_alife_distance(const Fvector& pos); // COOP: distance used by the A-Life online/offline switch (game_sv_freemp.cpp)
 class CSE_ALifeDynamicObject; // COOP: forward declaration
 bool coop_alife_keep_online(const CSE_ALifeDynamicObject* obj); // COOP: player actors never go offline (game_sv_freemp.cpp)
+bool coop_alife_ghost_blocked(const CSE_ALifeDynamicObject* obj); // COOP: the solo hero never goes online in coop (game_sv_freemp.cpp)
 #include "xrServer_Objects_ALife.h"
 #include "alife_simulator.h"
 #include "alife_schedule_registry.h"
@@ -151,6 +152,7 @@ void CSE_ALifeDynamicObject::try_switch_online		()
 				alife().scheduled().add		(this);
 	}
 
+	if (coop_alife_ghost_blocked(this)) { on_failed_switch_online(); return; } // COOP: the solo hero stays offline in coop (coop_ghost_online 0)
 	if (!can_switch_online()) {
 		on_failed_switch_online();
 		return;

@@ -537,6 +537,7 @@ void game_sv_mp::Create (shared_str &options)
 
 	if (FS.exist(file_name, "$level$", "alife", ".spawn"))
 	{
+		{ extern int g_coop_ghost_online, g_coop_ghost_latched; g_coop_ghost_latched = g_coop_ghost_online; } // COOP: latch coop_ghost_online BEFORE the simulator exists (its constructor may switch objects online)
 		m_alife_simulator = new CALifeSimulator(&server(), &options);
 	}
 	else
