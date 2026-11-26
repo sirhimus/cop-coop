@@ -173,6 +173,7 @@ void CGameTask::ChangeStateCallback()
     // COP_ENGINE_PATCH: COP-ENG-106 - GPS tasks have no scripted quest rewards/news hooks.
     if (m_ID.size() && 0 == strncmp(m_ID.c_str(), g_user_map_task_prefix, strlen(g_user_map_task_prefix)))
         return;
+	if (!Actor()) return; // COOP: no actor while the level is torn down (client fatal when the host quits)
 	Actor()->callback(GameObject::eTaskStateChange)(this, GetTaskState() );
 }
 
