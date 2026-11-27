@@ -168,7 +168,15 @@ void CMapManager::RemoveRelationLocation(CInventoryOwner* pInvOwner)
 
 CMapLocation* CMapManager::AddUserLocation(const shared_str& spot_type, const shared_str& level_name, Fvector position)
 {
-	u16 _id = Level().Server->PerformIDgen(0xffff);
+	u16 _id; // COOP: a pure client has no Server (nullptr -> fatal on adding a PDA mark): its local marks take ids from a local high range
+	if (Level().Server)
+		_id = Level().Server->PerformIDgen(0xffff);
+	else
+	{
+		static u16 coop_local_mark_id = 0xFFFE;
+		_id = coop_local_mark_id;
+		coop_local_mark_id = (coop_local_mark_id > 0xF000) ? u16(coop_local_mark_id - 1) : u16(0xFFFE);
+	}
 
 	CMapLocation* l = new CMapLocation(spot_type.c_str(), _id, true);
 	l->InitUserSpot(level_name, position);

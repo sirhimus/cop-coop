@@ -40,6 +40,27 @@ local function coop_guard_del_obj()
     end
 end
 
+-- COOP: PDA tabs of the new-mechanics addon. The engine calls lz_new_mechanics_pda.set_active_subdialog (a Lua functor) when a PDA tab is opened. On a coop client the
+-- script can raise an error (the orders tab needs the A-Life); the nonfatal handler swallows it, the functor returns no value and the engine reads a null pointer (fatal).
+-- A script error becomes "no page" (nil), which the engine handles.
+local pdatab_done, pdatab_err = false, 0
+local function coop_guard_pda_tabs()
+    if pdatab_done then return end
+    local ok, err = pcall(function()
+        local orig = lz_new_mechanics_pda.set_active_subdialog
+        if type(orig) ~= "function" then error("no set_active_subdialog") end
+        lz_new_mechanics_pda.set_active_subdialog = function(section)
+            local ok2, res = pcall(orig, section)
+            if ok2 then return res end
+            pdatab_err = pdatab_err + 1
+            if pdatab_err <= 3 then coop_log("[coop] PDA tab " .. tostring(section) .. " failed (no page shown): " .. tostring(res)) end
+            return nil
+        end
+        pdatab_done = true
+    end)
+    if not ok then coop_log("[coop] PDA tab guard not installed: " .. tostring(err)) end
+end
+
 -- COOP: surge fix. xr_sound.stop_sound_looped indexes looped_sound[id][name]; a respawned actor has a new id without that entry (fatal at the end of a surge).
 local snd_done, snd_err = false, 0
 local function coop_guard_sound()
@@ -375,6 +396,7 @@ function init(obj)
     coop_guard_del_obj()
     coop_guard_sound() -- COOP: surge fix
     coop_guard_watch() -- COOP: watch after reconnect
+    coop_guard_pda_tabs() -- COOP: PDA tab errors must not crash the client
     obj:bind_object(coop_actor_binder(obj))
 end
 
