@@ -7,6 +7,7 @@
 #include "alife_graph_registry.h"
 #include "alife_time_manager.h"
 #include "ai_space.h" // COOP
+#include "../../xrScripts/script_engine.h" // COOP: world tick calls a Lua function
 #include "../../xrEngine/IGame_Persistent.h" // COOP: weather effect heartbeat
 
 #include "restriction_space.h"
@@ -819,6 +820,19 @@ void game_sv_freemp::OnEvent(NET_Packet& P, u16 type, u32 time, ClientID sender)
 void game_sv_freemp::Update()
 {
 	inherited::Update();
+	// COOP: world tick. The solo hero used to drive the world managers (weather, stash manager, surge...) from the first second of the server. He stays offline
+	// now (coop_ghost_online 0), so the host's server loop calls coop_actor.coop_world_tick about 10 times a second, with or without a player actor.
+	{
+		extern int g_coop_ghost_latched;
+		static u32 s_coop_world_next = 0;
+		if (!g_coop_ghost_latched && Phase() == GAME_PHASE_INPROGRESS && ai().get_alife() && Device.dwTimeGlobal >= s_coop_world_next)
+		{
+			s_coop_world_next = Device.dwTimeGlobal + 100;
+			luabind::functor<void> coop_world_tick;
+			if (ai().script_engine().functor("coop_actor.coop_world_tick", coop_world_tick))
+				coop_world_tick();
+		}
+	}
 
 	if (Phase() != GAME_PHASE_INPROGRESS)
 	{

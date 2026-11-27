@@ -896,6 +896,7 @@ void remove_complex_effector(int id)
 #include "PostprocessAnimator.h"
 void add_pp_effector(LPCSTR fn, int id, bool cyclic)
 {
+	if (!Actor()) return; // COOP: no actor yet (host before spawn): the world tick starts the weather manager without a player
 	CPostprocessAnimator* pp		= new CPostprocessAnimator(id, cyclic);
 	pp->Load						(fn);
 	Actor()->Cameras().AddPPEffector	(pp);
@@ -903,6 +904,7 @@ void add_pp_effector(LPCSTR fn, int id, bool cyclic)
 
 void remove_pp_effector(int id)
 {
+	if (!Actor()) return; // COOP: no actor yet (host before spawn): the world tick starts the weather manager without a player
 	CPostprocessAnimator*	pp	= smart_cast<CPostprocessAnimator*>(Actor()->Cameras().GetPPEffector((EEffectorPPType)id));
 
 	if(pp) pp->Stop(1.0f);
