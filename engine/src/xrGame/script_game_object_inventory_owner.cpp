@@ -12,6 +12,8 @@
 #include "GameTask.h"
 #include "Actor.h"
 #include "Level.h"
+#include "xrServer.h" // COOP
+#include "FreeMP/game_sv_freemp.h" // COOP
 #include "../xrEngine/date_time.h"
 #include "UIGameSP.h"
 #include "restricted_object.h"
@@ -528,6 +530,19 @@ void CScriptGameObject::TransferMoney(int money, CScriptGameObject* pForWho)
 
 void CScriptGameObject::GiveMoney(int money)
 {
+	// COOP: give_money for a player actor on the host: the real balance is game_PlayerState::money_for_round (the client UI overwrites the actor's money with it),
+	// so a local set_money() is lost. Go through the server path used by the trade. NPCs and solo are unchanged.
+	if (!IsGameTypeSingle() && OnServer() && Level().Server && smart_cast<CActor*>(&object()))
+	{
+		if (game_sv_freemp* coop_srv = smart_cast<game_sv_freemp*>(Level().Server->game))
+		{
+			if (game_PlayerState* coop_ps = coop_srv->get_eid(object().ID()))
+			{
+				coop_srv->AddMoneyToPlayer(coop_ps, money);
+				return;
+			}
+		}
+	}
 	CInventoryOwner* pOurOwner = object().cast_inventory_owner();
 	VERIFY(pOurOwner);
 

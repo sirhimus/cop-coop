@@ -38,10 +38,27 @@ CALifeSimulator *alife				()
 	return			(const_cast<CALifeSimulator*>(ai().get_alife()));
 }
 
+// COOP: items carried by players are created by Process_spawn and are not in the A-Life object registry in the coop (game_sv_mp has no OnCreate).
+// For scripts (alife():object) return the server entity of such an inventory item (coop only, only items that someone carries). The item is really online
+// (the clients hold it), so m_bOnline is set: alife():release() then sends GE_DESTROY (its registry branch is for offline registered objects).
+static CSE_ALifeDynamicObject* coop_carried_item(ALife::_OBJECT_ID id)
+{
+	if (IsGameTypeSingle() || !g_pGameLevel || !Level().Server)
+		return nullptr;
+	CSE_Abstract* e = Level().Server->ID_to_entity(id);
+	if (!e || e->ID_Parent == 0xffff || !e->cast_inventory_item())
+		return nullptr;
+	CSE_ALifeDynamicObject* d = smart_cast<CSE_ALifeDynamicObject*>(e);
+	if (d)
+		d->m_bOnline = true;
+	return d;
+}
 CSE_ALifeDynamicObject *alife_object		(const CALifeSimulator *self_, ALife::_OBJECT_ID object_id)
 {
 	VERIFY			(self_);
-	return			(self_->objects().object(object_id,true));
+	CSE_ALifeDynamicObject* coop_obj = self_->objects().object(object_id, true);
+	if (!coop_obj) coop_obj = coop_carried_item(object_id); // COOP: items carried by players are not in the registry
+	return			(coop_obj);
 }
 
 const CALifeObjectRegistry::OBJECT_REGISTRY& alife_objects(const CALifeSimulator* self)
@@ -72,7 +89,10 @@ CSE_ALifeDynamicObject *alife_object		(const CALifeSimulator *self_, LPCSTR name
 CSE_ALifeDynamicObject *alife_object		(const CALifeSimulator *self_, ALife::_OBJECT_ID id, bool no_assert)
 {
 	VERIFY			(self_);
-	return			(self_->objects().object(id,no_assert));
+	CSE_ALifeDynamicObject* coop_obj = self_->objects().object(id, true);
+	if (!coop_obj) coop_obj = coop_carried_item(id); // COOP: items carried by players are not in the registry
+	if (coop_obj) return (coop_obj);
+	return			(self_->objects().object(id,no_assert)); // original behaviour when nothing is found (assert if no_assert is false)
 }
 
 CSE_ALifeDynamicObject *alife_story_object	(const CALifeSimulator *self_, ALife::_STORY_ID id)
@@ -391,6 +411,14 @@ void set_objects_per_update(CALifeSimulator* self, u32 count)
 void AlifeGiveInfo(const CALifeSimulator *alife, const ALife::_OBJECT_ID &id, LPCSTR info_id)
 {
 	KNOWN_INFO_VECTOR *known_info = alife->registry().get<CInfoPortionRegistry>().object(id, true);
+	// COOP: the A-Life info registry entry of an entity is created only when it spawns online (CALifeRegistryWrapper::objects). The solo hero (id 0) stays
+	// offline in the coop (coop_ghost_online 0), so alife():give_info(0, ...) did nothing and has_alife_info() stayed false. Create the entry on demand (coop only).
+	if (!known_info && !IsGameTypeSingle() && alife->objects().object(id, true))
+	{
+		KNOWN_INFO_VECTOR new_info;
+		alife->registry().get<CInfoPortionRegistry>().add(id, new_info, true);
+		known_info = alife->registry().get<CInfoPortionRegistry>().object(id, true);
+	}
 	if (!known_info)
 		return;
 

@@ -499,6 +499,20 @@ local function coop_solo_managers_tick()
     solo_step("pf_hawaiian_trade", function() pf_hawaiian_trade.update() end)
 end
 
+-- COOP-TEMP-GUIDE (TEMPORARY, worklist G4): lets the orders system (lz_orders) be developed before the guide dialog exists.
+-- lz_orders creates its dropboxes only when pf_guide_dialog_done exists (in solo the guide's first dialog gives it).
+-- ONLY if the switch file userdata\logs\coop_dev_guide_info.txt exists, entity 0 (has_alife_info reads it) gets that info once per run. No file = nothing happens.
+local dev_guide_done = false
+local function coop_dev_guide_switch()
+    if dev_guide_done or alife() == nil then return end
+    dev_guide_done = true
+    local f = io.open(getFS():update_path("$logs$", "coop_dev_guide_info.txt"), "r")
+    if not f then return end
+    f:close()
+    if not has_alife_info("pf_guide_dialog_done") then alife():give_info(0, "pf_guide_dialog_done") end
+    coop_log("[coop] DEV: pf_guide_dialog_done forced (switch file coop_dev_guide_info.txt)")
+end
+
 -- COOP: the solo hero (id 0) no longer goes online (engine: coop_alife_ghost_blocked), so his binder does not run any more. What it did:
 --  (a) the solo managers loop: coop_solo_managers_tick (runs here whenever the hero is NOT online);
 --  (b) in net_spawn: xr_s.on_game_load(), death_manager.init_drop_settings() (called from nowhere else), and in the first update the info portions
@@ -506,6 +520,7 @@ end
 local host_init_done = false
 local function coop_host_tick()
     pcall(pf_dynamic_stashes.update)
+    pcall(coop_dev_guide_switch) -- COOP-TEMP-GUIDE: dev switch (off unless the switch file exists)
     local hero_online = true -- if the check fails we assume the hero is online (his own loop runs, ours must not)
     pcall(function() hero_online = (level.object_by_id(0) ~= nil) end)
     if not hero_online and not host_init_done and db.actor ~= nil then

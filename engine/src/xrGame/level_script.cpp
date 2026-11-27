@@ -339,8 +339,19 @@ static void coop_mirror_wfx(u8 action, LPCSTR weather_name, float time)
 	}
 }
 
+// COOP: Environment().Current[] is null between CEnvironment::Invalidate() (forced weather, a client time rewind) and the next frame. The host world tick
+// (surge_manager:start -> set_weather_fx) can run in that gap -> null read in CEnvironment::SetWeatherFX (host fatal). Select the envs now; if the weather
+// is still not ready, the caller skips the effect.
+static bool coop_wfx_env_ready()
+{
+	CEnvironment& e = g_pGamePersistent->Environment();
+	if (e.bWFX) return true; // SetWeatherFX returns false by itself
+	if (!e.Current[0] || !e.Current[1]) e.SelectEnvs(e.GetGameTime());
+	return e.Current[0] && e.Current[1] && e.CurrentWeather;
+}
 bool set_weather_fx	(LPCSTR weather_name)
 {
+	if (!coop_wfx_env_ready()) { Msg("! [coop] weather effect skipped: environment not ready"); return false; } // COOP: see coop_wfx_env_ready
 		const bool coop_ok = g_pGamePersistent->Environment().SetWeatherFX(weather_name);
 		if (coop_ok) coop_mirror_wfx(0, weather_name, 0.f); // COOP
 		return		(coop_ok);
@@ -348,6 +359,7 @@ bool set_weather_fx	(LPCSTR weather_name)
 
 bool start_weather_fx_from_time	(LPCSTR weather_name, float time)
 {
+	if (!coop_wfx_env_ready()) { Msg("! [coop] weather effect skipped: environment not ready"); return false; } // COOP: see coop_wfx_env_ready
 	const bool coop_ok = g_pGamePersistent->Environment().StartWeatherFXFromTime(weather_name, time);
 	if (coop_ok) coop_mirror_wfx(1, weather_name, time); // COOP
 	return		(coop_ok);
