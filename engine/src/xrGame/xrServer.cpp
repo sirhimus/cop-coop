@@ -442,7 +442,7 @@ void xrServer::SendUpdatePacketsToAll()
 					// 200 - 300 : 10 per second
 					// 300 and more : 1 per sec
 
-					bool NeedUpdate = distance <= distance_200;
+					bool NeedUpdate = true; /* COOP: players are always sent at full rate (stock: 10/s beyond 200 m, 1/s beyond 300 m = host mark lagged on the client PDA) */
 					NeedUpdate = NeedUpdate || (need_to_update_10 && distance <= distance_300);
 					NeedUpdate = NeedUpdate || need_to_update_1;
 
