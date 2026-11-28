@@ -3401,6 +3401,767 @@ end
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 3e: cooldown of a client by the absolute game clock): hunk 1/1 (end block)' $n $o $n
 
+# Edit 28: ~pf-travel/pf_travel.script: the beacon journey WINDOW in a coop session runs without the pause of the game (step W1a): the original machine on the HOST, the group protected (level.coop_set_harmless, needs the engine of label harmless1), only the missing game minutes added at the finish. ADDITIVE: one block at the end of the file, after the block of edit 23.
+$o = @'
+    return state.coop_solo_begin(id)
+end
+lz_nm_beacons.travel_to_beacon=begin
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    return state.coop_solo_begin(id)
+end
+lz_nm_beacons.travel_to_beacon=begin
+
+-- COOP: the beacon journey WINDOW in a coop session (step W1a, edit 28). A coop game cannot be paused (a pause of the host stops its whole network), so the window runs WITHOUT the pause: the original
+-- machine of this file runs on the HOST (the host hero is the reference actor: route, events, relations, scenes). While the window is open every player of the group is protected on the host
+-- (level.coop_set_harmless). The game clock keeps running during the window, so at the finish only the MISSING game minutes are added (arrival = start + the quoted time, or the real elapsed time
+-- when that is longer). Started by lz_nm_beacons (coop_trip_launch) for a journey that the HOST starts; the other players are moved by lz_nm_beacons.coop_window_finished. A journey of a client,
+-- a journey by vehicle and a host that cannot run the machine still use the old group journey of lz_nm_beacons. Outside coop nothing changes.
+function impl.coop_harmless(ids, on)
+    if not level.coop_set_harmless then return end
+    for _, id in ipairs(ids or {}) do pcall(level.coop_set_harmless, id, on and true or false) end
+end
+function impl.coop_release(trip)
+    if trip and trip.coop and not trip.coop.released then
+        trip.coop.released=true
+        impl.coop_harmless(trip.coop.group,false)
+    end
+end
+function impl.coop_quote_for_finish(trip,reason)
+    local c=trip.coop
+    local ratio=reason=="complete" and 1 or trip.progress
+    if not c or not c.t0 or not ratio or ratio<=0 then return end
+    local elapsed=game.get_game_time():diffSec(c.t0)/60
+    local copy={}
+    for k,v in pairs(trip.quote) do copy[k]=v end
+    copy.minutes=math.max(0,trip.quote.minutes*ratio-elapsed)/ratio
+    trip.quote=copy
+end
+function coop_window_begin(id,group_ids,init_id)
+    if alife()==nil or state.trip or not db.actor or not db.actor:alive() or not is_enabled() then return false end
+    if state.coop_release then local r=state.coop_release;state.coop_release=nil;impl.coop_release(r.trip) end
+    if pf_travel_scenes.busy() or game.has_active_tutorial() then return false end
+    local vehicle,vehicle_error=pf_travel_vehicle.context(db.actor)
+    if vehicle or vehicle_error then return false end
+    if db.actor.bleeding>0 or db.actor.radiation>.10 then return false end
+    local selected
+    for _,beacon in ipairs(lz_nm_beacons.get_beacons()) do if beacon.id==tonumber(id) then selected=beacon;break end end
+    local object=selected and alife():object(selected.id)
+    if not object or not selected.same_level then return false end
+    if not getFS():exist("$game_scripts$","pf_squad_route.script") then return false end
+    local quote=pf_travel_route.quote(db.actor,object,lz_nm_beacons.get_travel_cost)
+    if quote.distance<1 then return false end
+    local delay=pf_travel_events.emission_delay()
+    if delay==0 and not pf_travel_filter.ignores({kind="emission"}) then impl.message("emission_active");return false end
+    local route
+    local ok,reason=pcall(function()
+        assert(pf_travel_route.landing(object),"no safe landing at beacon")
+        route=pf_travel_route.build(db.actor,object,pf_squad_route)
+    end)
+    if not ok then printf("[pf_travel] coop window route: %s",tostring(reason));return false end
+    get_hud():HidePdaMenu()
+    state.trip={phase="launching",id=selected.id,name=lz_nm_beacons.beacon_name_for_utf8(selected.name),
+        actor_id=db.actor:id(),route=route,quote=quote,progress=0,successful_bypasses=0,
+        real_seconds=impl.real_seconds(route,nil),open_at=time_global_async()+700,
+        coop={init=init_id,group=group_ids,t0=game.get_game_time()}}
+    impl.coop_harmless(group_ids,true)
+    local faded,why=pcall(function()
+        if ixray_fadefx and ixray_fadefx.travel_effect then ixray_fadefx.travel_effect()
+        else level.add_complex_effector("fade_in_out",105183) end
+    end)
+    state.trip.fade_owned=faded
+    if not faded then printf("[pf_travel] launch fade: %s",tostring(why)) end
+    return true
+end
+-- the window of a group journey: the same as impl.open, but without the tutorial that pauses the game
+state.coop_orig_open=impl.open
+function impl.open(trip)
+    if not trip.coop then return state.coop_orig_open(trip) end
+    if not db.actor or not db.actor:alive() then reset();return end
+    local weight,maximum=pf_travel_route.capacity(db.actor)
+    if weight>=maximum then reset();impl.message("overloaded");return end
+    assert(not game.has_active_tutorial(),"another native sequence is active")
+    trip.phase="scanning"
+    trip.window=pf_travel_ui.open({points=trip.route.points,segment_lengths=trip.route.segment_lengths,
+        level_name=level.name(),destination_name=trip.name,progress=0,game_minutes=0,wear_percent=0,
+        view_width_m=impl.settings().map_view_width_m,
+        vehicle=false,ignored_events=pf_travel_filter.snapshot(),weight=weight,capacity=maximum},impl.safe_action,impl.safe_tick)
+    impl.start_route(trip)
+end
+state.coop_orig_finish=impl.finish
+function impl.finish(reason)
+    local trip=state.trip
+    if not trip or not trip.coop or trip.finished then return state.coop_orig_finish(reason) end
+    trip.coop.finishing=true
+    state.result=nil
+    pcall(impl.coop_quote_for_finish,trip,reason)
+    state.coop_orig_finish(reason)
+    local result=state.result
+    if result then
+        state.coop_release={at=time_global_async()+3500,trip=trip}
+        local ok,err=pcall(function() lz_nm_beacons.coop_window_finished(trip.coop,result) end)
+        if not ok then printf("[pf_travel] coop window finish: %s",tostring(err)) end
+    else
+        impl.coop_release(trip)
+    end
+end
+state.coop_orig_cleanup=impl.cleanup
+function impl.cleanup()
+    local trip=state.trip
+    local result=state.coop_orig_cleanup()
+    if trip and trip.coop and not trip.coop.finishing then impl.coop_release(trip) end
+    return result
+end
+state.coop_orig_update=impl.update
+function impl.update()
+    state.coop_orig_update()
+    local r=state.coop_release
+    if r and time_global_async()>=r.at then state.coop_release=nil;impl.coop_release(r.trip) end
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesTravel 'pf_travel.script (journey window without pause, step W1a): hunk 1/1 (end of the file)' $n $o $n
+
+# Edit 29: SHARED RADIO BEACONS, step 4 (the same active lz_nm_beacons.script; it applies after edit 27): the journey of the HOST opens the window of ~pf-travel (edit 28), the other players are moved at its end. ADDITIVE: one block after the block of edit 27.
+$o = @'
+	return impl.coop_step7_cd2_left()
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+	return impl.coop_step7_cd2_left()
+end
+
+-- COOP: the journey WINDOW, step W1a (edit 29; the machine itself is in ~pf-travel/pf_travel.script, edit 28). A journey that the HOST starts runs in the original window of ~pf-travel without the
+-- pause of the game; the group is protected while it is open. FACT behind it: a pause of the host stops its whole network, so a pause is impossible in a coop game. When the window cannot be opened
+-- (a client started the journey, a vehicle, no route) the old group journey above runs as before. At the end of the window the host is already moved by ~pf-travel; the other players get
+-- a landing near the same place, the time of the road is already added, the cooldown goes to the clients. English texts for now.
+impl.coop_step8_trip_launch = impl.coop_trip_launch
+function impl.coop_trip_launch(trip, now)
+	local opened = false
+	if alife() ~= nil and db.actor and trip.init == db.actor:id() then
+		local ok, result = pcall(function()
+			local module = rawget(_G, "pf_travel")
+			if not module or not module.coop_window_begin then return false end
+			local ids = {}
+			for id in pairs(trip.group) do table.insert(ids, id) end
+			table.sort(ids)
+			return module.coop_window_begin(trip.beacon, ids, trip.init)
+		end)
+		if ok and result == true then
+			opened = true
+		elseif not ok then
+			impl.coop_beacon_log("[coop-beacons] journey window failed to start: " .. tostring(result))
+		end
+	end
+	if opened then
+		impl.coop_trip = nil
+		impl.coop_beacon_log(string.format("[coop-beacons] journey %d: the window is open (host)", trip.no or 0))
+		return
+	end
+	return impl.coop_step8_trip_launch(trip, now)
+end
+
+-- a journey is already under way in the window: no second one
+impl.coop_step8_travel_start = impl.coop_travel_start
+function impl.coop_travel_start(init_id, beacon_id)
+	local module = rawget(_G, "pf_travel")
+	if module and module.is_active and module.is_active() then
+		impl.coop_say(init_id, "Co-op: a journey is already under way.")
+		return false
+	end
+	return impl.coop_step8_travel_start(init_id, beacon_id)
+end
+
+-- HOST: safe places for `count` players near an arbitrary point (a stop of the road); none of them closer than 1.2 m to host_point (where the host stands)
+function impl.coop_find_landings_near(point, count, host_point)
+	local fake = { position = point, m_level_vertex_id = level.vertex_id(point), id = 65535 }
+	local list = impl.coop_find_landings(fake, count + 1)
+	local result = {}
+	for _, p in ipairs(list) do
+		local dx, dz = p.x - host_point.x, p.z - host_point.z
+		if #result < count and (dx * dx + dz * dz >= 1.44 or math.abs(p.y - host_point.y) >= 1.5) then
+			table.insert(result, p)
+		end
+	end
+	return result
+end
+
+-- HOST: the window of a journey ended (called by ~pf-travel after the host was moved and the time added); coop = the group of that journey, result = the result of ~pf-travel
+function coop_window_finished(coop, result)
+	if alife() ~= nil and coop and result and result.x then
+		local host_id = db.actor:id()
+		local others = {}
+		for _, id in ipairs(coop.group or {}) do
+			if id ~= host_id then
+				local obj
+				pcall(function() obj = coop_actor.players()[id] end)
+				if obj and obj:alive() then table.insert(others, id) end
+			end
+		end
+		table.sort(others)
+		local point = vector():set(result.x, result.y, result.z)
+		local missing = 0
+		if #others > 0 then
+			local ok, list = pcall(impl.coop_find_landings_near, point, #others, point)
+			if not ok then
+				impl.coop_beacon_log("[coop-beacons] window landings failed: " .. tostring(list))
+				list = {}
+			end
+			local records = {}
+			for i, id in ipairs(others) do
+				local p = list[i]
+				if not p then
+					p = point
+					missing = missing + 1
+				end
+				table.insert(records, string.format("%d,%.3f,%.3f,%.3f", id, p.x, p.y, p.z))
+			end
+			impl.coop_trip_no = (impl.coop_trip_no or 0) + 1
+			pcall(function() coop_net.send("bcntg", string.format("%d\29%.5f\29%s", impl.coop_trip_no, result.wear or 0, table.concat(records, "\30"))) end)
+		end
+		if (result.minutes or 0) > 0 then
+			if surge_manager and surge_manager.get_surge_manager then
+				surge_manager.get_surge_manager().time_forwarded = true
+			end
+			if psi_storm_manager and psi_storm_manager.get_psi_storm_manager then
+				psi_storm_manager.get_psi_storm_manager().time_forwarded = true
+			end
+		end
+		pcall(function()
+			local module = rawget(_G, "pf_travel_cooldown")
+			if not module or not module.remaining then return end
+			local value, kind = module.remaining()
+			if value and value > 0 then
+				coop_net.send("bcncd", string.format("%.1f\29%s\29%.1f", value, tostring(kind or "travel"), impl.coop_epoch_seconds()))
+			end
+		end)
+		impl.coop_beacon_log(string.format("[coop-beacons] window journey ended: %s, %d other player(s) moved (%d without own landing), %d game min added", tostring(result.reason), #others, missing, result.minutes or 0))
+	end
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 4: journey window of the host): hunk 1/1 (end block)' $n $o $n
+
+# Edit 30: ~pf-travel/pf_travel.script: the beacon id of a window journey is remembered (step W1a fix). ADDITIVE: one block after the block of edit 28.
+$o = @'
+    if r and time_global_async()>=r.at then state.coop_release=nil;impl.coop_release(r.trip) end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    if r and time_global_async()>=r.at then state.coop_release=nil;impl.coop_release(r.trip) end
+end
+
+-- COOP: (edit 30) the beacon of the journey is remembered, so that the other players land around it (lz_nm_beacons.coop_window_finished)
+state.coop_step2_begin=coop_window_begin
+function coop_window_begin(id,group_ids,init_id)
+    local ok=state.coop_step2_begin(id,group_ids,init_id)
+    if ok and state.trip and state.trip.coop then state.trip.coop.beacon=tonumber(id) end
+    return ok
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesTravel 'pf_travel.script (journey window, fix: remember the beacon): hunk 1/1 (end of the file)' $n $o $n
+
+# Edit 31: SHARED RADIO BEACONS, step 4b (the same active lz_nm_beacons.script; it applies after edit 29): landings of the other players around the BEACON after a window journey. ADDITIVE: one block after the block of edit 29.
+$o = @'
+		impl.coop_beacon_log(string.format("[coop-beacons] window journey ended: %s, %d other player(s) moved (%d without own landing), %d game min added", tostring(result.reason), #others, missing, result.minutes or 0))
+	end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+		impl.coop_beacon_log(string.format("[coop-beacons] window journey ended: %s, %d other player(s) moved (%d without own landing), %d game min added", tostring(result.reason), #others, missing, result.minutes or 0))
+	end
+end
+
+-- COOP: (edit 31) landings of the other players after a window journey. FACT (test of 2026-11-28, host log): every journey said "1 without own landing", the client always got the place of the host.
+-- Likely cause (a hypothesis from the code): the check "no physics object stands here" ignores only the id given to the search; the search ran around a made-up centre (id 65535), so the beacon itself,
+-- a physics object near the landing of the host, rejected every place. For a journey that reached the beacon the search now runs around the BEACON (its own id is ignored, as in the old group journey).
+-- A stop on the road keeps the made-up centre (an unchanged search; when nothing is found the client still gets the place of the host and the log says so).
+function impl.coop_find_landings_near(point, count, host_point)
+	local center = impl.coop_window_object or { position = point, m_level_vertex_id = level.vertex_id(point), id = 65535 }
+	local list = impl.coop_find_landings(center, count + 1)
+	local result = {}
+	for _, p in ipairs(list) do
+		local dx, dz = p.x - host_point.x, p.z - host_point.z
+		if #result < count and (dx * dx + dz * dz >= 1.44 or math.abs(p.y - host_point.y) >= 1.5) then
+			table.insert(result, p)
+		end
+	end
+	return result
+end
+
+impl.coop_step9_window_finished = coop_window_finished
+function coop_window_finished(coop, result)
+	impl.coop_window_object = nil
+	pcall(function()
+		if coop and coop.beacon and result and result.reason == "complete" then
+			impl.coop_window_object = alife():object(coop.beacon, true)
+		end
+	end)
+	local ok, err = pcall(impl.coop_step9_window_finished, coop, result)
+	impl.coop_window_object = nil
+	if not ok then impl.coop_beacon_log("[coop-beacons] window finish failed: " .. tostring(err)) end
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 4b: landings around the beacon): hunk 1/1 (end block)' $n $o $n
+
+# Edit 32: ~pf-travel/pf_travel.script: the journey window on EVERY machine of the group (step W1b): the host sends the route, the progress and the event (bcnwo, bcnwr, bcnwp, bcnwe, bcnwc), every player opens the same window, the starter chooses (client -> host: bcnwa). Needs the tags in coop_net.script (comes with the pack). ADDITIVE: one block after the block of edit 30.
+$o = @'
+    if ok and state.trip and state.trip.coop then state.trip.coop.beacon=tonumber(id) end
+    return ok
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    if ok and state.trip and state.trip.coop then state.trip.coop.beacon=tonumber(id) end
+    return ok
+end
+
+-- COOP: the journey window on EVERY machine of the group (step W1b, edit 32). The HOST runs the machine and tells the others what the window shows (the route once, then the progress and
+-- the event); every player of the group opens the same window (pf_travel_ui) and watches. Only the player who STARTED the journey chooses (stop / pass / fight / bypass): a client sends the choice
+-- to the host (bcnwa), the host runs it as if its own button was pressed. The window of a player holds him in place (it is a dialog) and the host protects the whole group while it is open.
+-- Messages (host -> clients): bcnwo (open: the header), bcnwr (the route, 25 points a message), bcnwp (progress), bcnwe (event), bcnwc (close). Client -> host: bcnwa.
+-- Not asked of a vehicle journey yet (a journey by vehicle never gets here).
+function impl.coop_send(tag,text) pcall(function() coop_net.send(tag,text) end) end
+
+-- HOST: a journey number for the messages
+state.coop_step3_begin=coop_window_begin
+function coop_window_begin(id,group_ids,init_id)
+    local ok=state.coop_step3_begin(id,group_ids,init_id)
+    if ok and state.trip and state.trip.coop then
+        state.coop_wno=(state.coop_wno or 0)+1
+        state.trip.coop.no=state.coop_wno
+    end
+    return ok
+end
+
+-- HOST: every frame of a window journey: the route (once), the progress, the event; a journey whose starter left ends where it stands
+function impl.coop_sync_host()
+    local trip=state.trip
+    local c=trip and trip.coop
+    if not c or c.finishing or not c.no or not trip.window or not trip.route then return end
+    local now=time_global_async()
+    if not c.route_sent then
+        c.route_sent=true
+        local r=trip.route
+        impl.coop_send("bcnwo",string.format("%d\29%d\29%d\29%.2f\29%.5f\29%.0f\29%d\29%s",c.no,trip.id,c.init,trip.quote.minutes,
+            trip.quote.wear,impl.settings().map_view_width_m,#r.points,table.concat(c.group,",")))
+        local i=1
+        while i<=#r.points do
+            local parts={}
+            for k=i,math.min(#r.points,i+24) do
+                local p=r.points[k]
+                local length=k>1 and r.segment_lengths[k-1] or 0
+                parts[#parts+1]=string.format("%.1f,%.1f,%.1f,%.2f;",p.x,p.y,p.z,length)
+            end
+            impl.coop_send("bcnwr",string.format("%d\29%s",c.no,table.concat(parts)))
+            i=i+25
+        end
+        c.next_progress=0
+        c.next_beat=0
+    end
+    local event=trip.event
+    local event_changed=c.sent_event~=event
+    local progress=trip.progress or 0
+    if event_changed or c.sent_progress~=progress and now>=(c.next_progress or 0) or now>=(c.next_beat or 0) then
+        c.next_progress=now+250
+        c.next_beat=now+1000
+        c.sent_progress=progress
+        impl.coop_send("bcnwp",string.format("%d\29%.4f",c.no,progress))
+    end
+    if event_changed then
+        c.sent_event=event
+        if event then
+            impl.coop_send("bcnwe",string.format("%d\29%s\29%s\29%.1f\29%.4f",c.no,tostring(event.kind),tostring(event.enemy_type or ""),
+                event.chance or -1,event.object_progress or -1))
+        else
+            impl.coop_send("bcnwe",string.format("%d\29-",c.no))
+        end
+    end
+    if c.init~=db.actor:id() and not c.starter_gone then
+        local gone=true
+        pcall(function() local o=coop_actor.players()[c.init];gone=not (o and o:alive()) end)
+        if gone then c.starter_gone=true;trip.finish_reason=trip.finish_reason or "stop" end
+    end
+end
+-- HOST: the window of a journey that a CLIENT started only shows; the choice comes from the client (coop_on_window_action)
+state.coop_step3_safe_action=impl.safe_action
+function impl.safe_action(action,window)
+    local trip=state.trip
+    if trip and trip.coop and trip.coop.init~=db.actor:id() then
+        pcall(lz_nm_core.message,"Co-op: the player who started the journey chooses.")
+        return
+    end
+    return state.coop_step3_safe_action(action,window)
+end
+function coop_on_window_action(actor_id,payload)
+    if alife()==nil then return end
+    local no,action=string.match(payload or "","^(%d+)\29([%a_]+)$")
+    local trip=state.trip
+    if not trip or not trip.coop or not trip.window or tonumber(no)~=trip.coop.no or tonumber(actor_id)~=trip.coop.init then return end
+    if action~="stop" and action~="fight" and action~="pass" and action~="bypass" then return end
+    state.coop_step3_safe_action(action,trip.window)
+end
+-- HOST: the end of the window (finish, cancel, death): the clients close theirs first, then they are moved
+state.coop_step3_cleanup=impl.cleanup
+function impl.cleanup()
+    local trip=state.trip
+    if trip and trip.coop and trip.coop.route_sent and not trip.coop.close_sent then
+        trip.coop.close_sent=true
+        impl.coop_send("bcnwc",tostring(trip.coop.no))
+    end
+    return state.coop_step3_cleanup()
+end
+
+-- CLIENT: the window of the group journey
+function impl.coop_cw_close()
+    state.coop_cw=nil
+    local ui=rawget(_G,"pf_travel_ui")
+    if ui and ui.close then pcall(ui.close) end
+    pcall(level.remove_pp_effector,105183)
+end
+function coop_on_window_open(payload)
+    if alife()~=nil or not db.actor then return end
+    local no,beacon,init,minutes,wear,view,npoints,ids=string.match(payload or "",
+        "^(%d+)\29(%d+)\29(%d+)\29([%d%.]+)\29([%d%.]+)\29([%d%.]+)\29(%d+)\29([%d,]*)$")
+    if not no then return end
+    impl.coop_cw_close()
+    local mine=false
+    for token in string.gmatch(ids,"%d+") do if tonumber(token)==db.actor:id() then mine=true end end
+    if not mine or not db.actor:alive() then return end
+    local now=time_global_async()
+    state.coop_cw={no=tonumber(no),beacon=tonumber(beacon),init=tonumber(init),minutes=tonumber(minutes),wear=tonumber(wear),
+        view=tonumber(view),npoints=tonumber(npoints),points={},lengths={},last=now,open_at=now+700,progress=0}
+    pcall(function() get_hud():HidePdaMenu() end)
+    pcall(function()
+        if ixray_fadefx and ixray_fadefx.travel_effect then ixray_fadefx.travel_effect()
+        else level.add_complex_effector("fade_in_out",105183) end
+    end)
+end
+function coop_on_window_route(payload)
+    local cw=state.coop_cw
+    if alife()~=nil or not cw then return end
+    local no,body=string.match(payload or "","^(%d+)\29(.*)$")
+    if tonumber(no)~=cw.no then return end
+    cw.last=time_global_async()
+    for x,y,z,length in string.gmatch(body,"(%-?[%d%.]+),(%-?[%d%.]+),(%-?[%d%.]+),([%d%.]+);") do
+        cw.points[#cw.points+1]={x=tonumber(x),y=tonumber(y),z=tonumber(z)}
+        if #cw.points>1 then cw.lengths[#cw.points-1]=tonumber(length) end
+    end
+end
+function coop_on_window_progress(payload)
+    local cw=state.coop_cw
+    if alife()~=nil or not cw then return end
+    local no,progress=string.match(payload or "","^(%d+)\29([%d%.]+)$")
+    if tonumber(no)~=cw.no then return end
+    cw.last=time_global_async()
+    cw.progress=tonumber(progress)
+    cw.dirty_progress=true
+end
+function coop_on_window_event(payload)
+    local cw=state.coop_cw
+    if alife()~=nil or not cw then return end
+    local no,kind,enemy_type,chance,object_progress=string.match(payload or "","^(%d+)\29([%w_]+)\29([%w_]*)\29(%-?[%d%.]+)\29(%-?[%d%.]+)$")
+    if not no then no=string.match(payload or "","^(%d+)\29%-$") end
+    if tonumber(no)~=cw.no then return end
+    cw.last=time_global_async()
+    if kind then
+        local text_kind=(kind=="enemy" and enemy_type=="mutant") and "mutant" or kind
+        local c,o=tonumber(chance),tonumber(object_progress)
+        cw.event={kind=kind,enemy_type=enemy_type~="" and enemy_type or nil,title_id="pf_travel_"..text_kind.."_title",
+            description_id="pf_travel_"..text_kind.."_description",chance=c and c>=0 and c or nil,progress=o and o>=0 and o or nil}
+    else cw.event=false end
+    cw.dirty_event=true
+end
+function coop_on_window_close(payload)
+    if alife()~=nil then return end
+    impl.coop_cw_close()
+end
+function impl.coop_cw_action(action,window)
+    local cw=state.coop_cw
+    if not cw or not db.actor then return end
+    if action=="stop" or action=="fight" or action=="pass" or action=="bypass" then
+        if cw.init==db.actor:id() then
+            pcall(function() coop_net.send_host("bcnwa",string.format("%d\29%s",cw.no,action)) end)
+        else
+            pcall(lz_nm_core.message,"Co-op: the player who started the journey chooses.")
+        end
+    end
+end
+function impl.coop_client_tick()
+    local cw=state.coop_cw
+    if not cw then return end
+    local now=time_global_async()
+    if not db.actor or not db.actor:alive() or now-cw.last>20000 then impl.coop_cw_close();return end
+    if not cw.window and #cw.points>=cw.npoints and now>=cw.open_at then
+        local weight,maximum=0,1
+        pcall(function() weight,maximum=pf_travel_route.capacity(db.actor) end)
+        local name=""
+        pcall(function() name=lz_nm_beacons.beacon_name_for_utf8(lz_nm_beacons.get_beacon_name(cw.beacon)) end)
+        local ignored={}
+        pcall(function() ignored=pf_travel_filter.snapshot() end)
+        cw.weight,cw.maximum=weight,maximum
+        local ok,result=pcall(function()
+            return pf_travel_ui.open({points=cw.points,segment_lengths=cw.lengths,level_name=level.name(),destination_name=name,progress=0,
+                game_minutes=0,wear_percent=0,view_width_m=cw.view,vehicle=false,ignored_events=ignored,weight=weight,capacity=maximum},impl.coop_cw_action)
+        end)
+        if not ok then
+            printf("[pf_travel] coop client window: %s",tostring(result))
+            impl.coop_cw_close()
+            return
+        end
+        cw.window=result
+        cw.dirty_progress=true
+    end
+    if cw.window then
+        if cw.dirty_progress then
+            cw.dirty_progress=false
+            local p=cw.progress or 0
+            local wear=0
+            pcall(function() wear=pf_travel_route.adjusted_wear(db.actor,cw.wear)*100*p end)
+            cw.window:set_progress(p,cw.minutes*p,wear,cw.weight or 0,cw.maximum or 1)
+        end
+        if cw.dirty_event then
+            cw.dirty_event=false
+            cw.window:set_event(cw.event or nil)
+        end
+    end
+end
+state.coop_step3_update=impl.update
+function impl.update()
+    state.coop_step3_update()
+    local ok,err
+    if alife()~=nil then ok,err=pcall(impl.coop_sync_host) else ok,err=pcall(impl.coop_client_tick) end
+    if not ok and not state.coop_sync_err then state.coop_sync_err=true;printf("[pf_travel] coop window sync: %s",tostring(err)) end
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesTravel 'pf_travel.script (journey window on every machine, step W1b): hunk 1/1 (end of the file)' $n $o $n
+
+# Edit 33: SHARED RADIO BEACONS, step 4c (the same active lz_nm_beacons.script; it applies after edit 31): a journey started by a CLIENT also opens the window. ADDITIVE: one block after the block of edit 31.
+$o = @'
+	if not ok then impl.coop_beacon_log("[coop-beacons] window finish failed: " .. tostring(err)) end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+	if not ok then impl.coop_beacon_log("[coop-beacons] window finish failed: " .. tostring(err)) end
+end
+
+-- COOP: the journey WINDOW for a journey that a CLIENT started (step W1b, edit 33; the window itself is in ~pf-travel/pf_travel.script, edit 32). The host opens the window and shows it to the group;
+-- the starter chooses from his own machine. A journey of the host is handled by the block of edit 29 above.
+impl.coop_step10_trip_launch = impl.coop_trip_launch
+function impl.coop_trip_launch(trip, now)
+	if alife() ~= nil and db.actor and trip.init ~= db.actor:id() then
+		local opened = false
+		local ok, result = pcall(function()
+			local module = rawget(_G, "pf_travel")
+			if not module or not module.coop_window_begin then return false end
+			local ids = {}
+			for id in pairs(trip.group) do table.insert(ids, id) end
+			table.sort(ids)
+			return module.coop_window_begin(trip.beacon, ids, trip.init)
+		end)
+		if ok and result == true then
+			opened = true
+		elseif not ok then
+			impl.coop_beacon_log("[coop-beacons] journey window (client) failed to start: " .. tostring(result))
+		end
+		if opened then
+			impl.coop_trip = nil
+			impl.coop_beacon_log(string.format("[coop-beacons] journey %d: the window is open (started by player %s)", trip.no or 0, tostring(trip.init)))
+			return
+		end
+	end
+	return impl.coop_step10_trip_launch(trip, now)
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 4c: journey window for a client starter): hunk 1/1 (end block)' $n $o $n
+
+# Edit 34: ~pf-travel/pf_travel.script: the journey window, fixes after the first test of step W1b: a smooth point on the route of a client (the host sends the speed of the point, the client moves it every frame), a message box with OK over the window for a player who does not choose. The new functions replace those of edit 32 (the later definition wins). ADDITIVE: one block after the block of edit 32.
+$o = @'
+    if not ok and not state.coop_sync_err then state.coop_sync_err=true;printf("[pf_travel] coop window sync: %s",tostring(err)) end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    if not ok and not state.coop_sync_err then state.coop_sync_err=true;printf("[pf_travel] coop window sync: %s",tostring(err)) end
+end
+
+-- COOP: the journey window, fixes after the first test of step W1b (edit 34). (1) The point on the route of a CLIENT jumped: the host sent the progress 4 times a second and the window animates
+-- in 33 ms steps. Now the host also sends the speed of the point (0 when it stands: an event, the settings, the scan), the client moves the point every frame by that speed and pulls it softly to the
+-- value of the host. (2) A player who is not the starter of the journey got only a news tip (it does not show over the window). Now a message box with the OK button is shown over the window.
+-- The new functions replace the ones of edit 32 (the later definition wins); a client and the host must have the same version (they come together in the pack).
+function impl.coop_notice(window)
+    local text="\208\157\208\176\032\208\188\208\176\209\128\209\136\209\128\209\131\209\130\208\181\032\209\128\208\181\209\136\208\176\208\181\209\130\032\209\130\208\190\208\187\209\140\208\186\208\190\032\209\130\208\190\209\130\044\032\208\186\209\130\208\190\032\208\189\208\176\209\135\208\176\208\187\032\208\191\208\181\209\128\208\181\209\133\208\190\208\180\058\032\208\190\209\129\209\130\208\176\208\189\208\190\208\178\208\184\209\130\209\140\209\129\209\143\032\208\184\208\187\208\184\032\208\191\209\128\208\190\208\181\209\133\208\176\209\130\209\140\032\208\188\208\184\208\188\208\190\046"
+    local ok=pcall(function()
+        local shown=state.coop_notice
+        if shown and shown.window==window and shown.open then return end
+        if not shown or shown.window~=window then
+            local box=CUIMessageBoxEx()
+            window:Register(box,"coop_notice")
+            window:AddCallback("coop_notice",ui_events.MESSAGE_BOX_OK_CLICKED,function() if state.coop_notice then state.coop_notice.open=false end end,window)
+            shown={window=window,box=box,open=false}
+            state.coop_notice=shown
+        end
+        shown.box:InitMessageBox("message_box_ok")
+        shown.box:SetText(text)
+        shown.box:ShowDialog(true)
+        shown.open=true
+    end)
+    if not ok then pcall(lz_nm_core.message,"Co-op: only the player who started the journey chooses.") end
+end
+function impl.coop_notice_hide()
+    local shown=state.coop_notice
+    state.coop_notice=nil
+    if shown and shown.open then pcall(function() shown.box:HideDialog() end) end
+end
+function impl.coop_sync_host()
+    local trip=state.trip
+    local c=trip and trip.coop
+    if not c or c.finishing or not c.no or not trip.window or not trip.route then return end
+    local now=time_global_async()
+    if not c.route_sent then
+        c.route_sent=true
+        local r=trip.route
+        impl.coop_send("bcnwo",string.format("%d\29%d\29%d\29%.2f\29%.5f\29%.0f\29%d\29%s",c.no,trip.id,c.init,trip.quote.minutes,
+            trip.quote.wear,impl.settings().map_view_width_m,#r.points,table.concat(c.group,",")))
+        local i=1
+        while i<=#r.points do
+            local parts={}
+            for k=i,math.min(#r.points,i+24) do
+                local p=r.points[k]
+                local length=k>1 and r.segment_lengths[k-1] or 0
+                parts[#parts+1]=string.format("%.1f,%.1f,%.1f,%.2f;",p.x,p.y,p.z,length)
+            end
+            impl.coop_send("bcnwr",string.format("%d\29%s",c.no,table.concat(parts)))
+            i=i+25
+        end
+        c.next_progress=0
+        c.next_beat=0
+    end
+    local event=trip.event
+    local event_changed=c.sent_event~=event
+    local progress=trip.progress or 0
+    local moving=trip.phase=="travelling" and not trip.event and not trip.finish_reason and not trip.window.settings_open
+        and (not trip.window.is_ready or trip.window:is_ready())
+    local speed=moving and 1/math.max(.1,trip.real_seconds or 1) or 0
+    if event_changed or c.sent_speed~=speed or c.sent_progress~=progress and now>=(c.next_progress or 0) or now>=(c.next_beat or 0) then
+        c.next_progress=now+250
+        c.next_beat=now+1000
+        c.sent_progress=progress
+        c.sent_speed=speed
+        impl.coop_send("bcnwp",string.format("%d\29%.4f\29%.5f",c.no,progress,speed))
+    end
+    if event_changed then
+        c.sent_event=event
+        if event then
+            impl.coop_send("bcnwe",string.format("%d\29%s\29%s\29%.1f\29%.4f",c.no,tostring(event.kind),tostring(event.enemy_type or ""),
+                event.chance or -1,event.object_progress or -1))
+        else
+            impl.coop_send("bcnwe",string.format("%d\29-",c.no))
+        end
+    end
+    if c.init~=db.actor:id() and not c.starter_gone then
+        local gone=true
+        pcall(function() local o=coop_actor.players()[c.init];gone=not (o and o:alive()) end)
+        if gone then c.starter_gone=true;trip.finish_reason=trip.finish_reason or "stop" end
+    end
+end
+function coop_on_window_progress(payload)
+    local cw=state.coop_cw
+    if alife()~=nil or not cw then return end
+    local no,progress,speed=string.match(payload or "","^(%d+)\29([%d%.]+)\29?([%d%.]*)$")
+    if tonumber(no)~=cw.no then return end
+    cw.last=time_global_async()
+    cw.hp=tonumber(progress)
+    cw.hspeed=tonumber(speed) or 0
+    cw.htime=cw.last
+end
+function impl.coop_cw_close()
+    state.coop_cw=nil
+    impl.coop_notice_hide()
+    local ui=rawget(_G,"pf_travel_ui")
+    if ui and ui.close then pcall(ui.close) end
+    pcall(level.remove_pp_effector,105183)
+end
+function impl.coop_cw_action(action,window)
+    local cw=state.coop_cw
+    if not cw or not db.actor then return end
+    if action=="stop" or action=="fight" or action=="pass" or action=="bypass" then
+        if cw.init==db.actor:id() then
+            pcall(function() coop_net.send_host("bcnwa",string.format("%d\29%s",cw.no,action)) end)
+        else
+            impl.coop_notice(window)
+        end
+    end
+end
+function impl.safe_action(action,window)
+    local trip=state.trip
+    if trip and trip.coop and trip.coop.init~=db.actor:id() then
+        if action=="stop" or action=="fight" or action=="pass" or action=="bypass" then impl.coop_notice(window) end
+        return
+    end
+    return state.coop_step3_safe_action(action,window)
+end
+state.coop_step4_cleanup=impl.cleanup
+function impl.cleanup()
+    impl.coop_notice_hide()
+    return state.coop_step4_cleanup()
+end
+function impl.coop_client_tick()
+    local cw=state.coop_cw
+    if not cw then return end
+    local now=time_global_async()
+    if not db.actor or not db.actor:alive() or now-cw.last>20000 then impl.coop_cw_close();return end
+    if not cw.window and #cw.points>=cw.npoints and now>=cw.open_at then
+        local weight,maximum=0,1
+        pcall(function() weight,maximum=pf_travel_route.capacity(db.actor) end)
+        local name=""
+        pcall(function() name=lz_nm_beacons.beacon_name_for_utf8(lz_nm_beacons.get_beacon_name(cw.beacon)) end)
+        local ignored={}
+        pcall(function() ignored=pf_travel_filter.snapshot() end)
+        cw.weight,cw.maximum=weight,maximum
+        local ok,result=pcall(function()
+            return pf_travel_ui.open({points=cw.points,segment_lengths=cw.lengths,level_name=level.name(),destination_name=name,progress=0,
+                game_minutes=0,wear_percent=0,view_width_m=cw.view,vehicle=false,ignored_events=ignored,weight=weight,capacity=maximum},impl.coop_cw_action)
+        end)
+        if not ok then
+            printf("[pf_travel] coop client window: %s",tostring(result))
+            impl.coop_cw_close()
+            return
+        end
+        cw.window=result
+        cw.frame_at=now
+    end
+    if cw.window then
+        if cw.dirty_event then
+            cw.dirty_event=false
+            cw.window:set_event(cw.event or nil)
+        end
+        local dt=math.max(0,now-(cw.frame_at or now))/1000
+        cw.frame_at=now
+        local hp=cw.hp or 0
+        local target=hp
+        if (cw.hspeed or 0)>0 and not cw.event then target=math.min(1,hp+cw.hspeed*math.max(0,now-(cw.htime or now))/1000) end
+        local cp=cw.cp or target
+        if cw.event or math.abs(target-cp)>.05 then cp=target else cp=cp+(target-cp)*math.min(1,dt*6) end
+        cw.cp=cp
+        local wear=0
+        pcall(function() wear=pf_travel_route.adjusted_wear(db.actor,cw.wear)*100*cp end)
+        cw.window:set_progress(cp,cw.minutes*cp,wear,cw.weight or 0,cw.maximum or 1)
+    end
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesTravel 'pf_travel.script (journey window fixes: smooth point, notice box): hunk 1/1 (end of the file)' $n $o $n
+
 Write-Host ''
 if ($problems -gt 0) {
     Write-Host "NOTHING CHANGED: $problems problem(s) above. Wrong mod version or files already edited by hand?"

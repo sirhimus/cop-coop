@@ -140,6 +140,13 @@ register_client("bcnrdy", function(actor_id, payload) lz_nm_beacons.coop_on_trip
 register("bcncd", function(payload) lz_nm_beacons.coop_on_cooldown(payload) end)
 -- shared radio beacons, step 3c: a client tells the host the new condition of its equipment after a journey
 register_client("bcnwear", function(actor_id, payload) lz_nm_beacons.coop_on_wear(actor_id, payload) end)
+-- COOP: the journey window on every machine (step W1b): the host sends the route, the progress and the event, a client sends the choice of the starter of the journey
+register("bcnwo", function(payload) pf_travel.coop_on_window_open(payload) end)
+register("bcnwr", function(payload) pf_travel.coop_on_window_route(payload) end)
+register("bcnwp", function(payload) pf_travel.coop_on_window_progress(payload) end)
+register("bcnwe", function(payload) pf_travel.coop_on_window_event(payload) end)
+register("bcnwc", function(payload) pf_travel.coop_on_window_close(payload) end)
+register_client("bcnwa", function(actor_id, payload) pf_travel.coop_on_window_action(actor_id, payload) end)
 
 -- ---- news tips (e.g. "stash discovered") shown on every client ----
 register("tip", function(payload)
