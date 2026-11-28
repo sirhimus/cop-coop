@@ -20,6 +20,9 @@
 #        are per player (key = player nick); the host runs the actions of a client; a client shows the board the host sends (coop_net handlers: ordreq, ordacc, ordsnap*, ordmsg)
 #   14   lz_orders.script: a client delivers an order at a dropbox by the use key (coop_net handler ordput); the host takes the items from the inventory of that client
 #        and pays that client after the delay; no host autosave for a delivery of a client; a log line in coop_lua.log
+#   15   lz_orders.script: the native task of an accepted order on a client (the host describes it, the client makes it) and the tip of a dropbox on a client
+#        (coop_net handler ordtasks; coop_actor.script calls lz_orders.coop_client_update)
+#   (13-15 patch one file in a chain; a file already at edit 14 or later is recognised, see Plan-LiteralChain)
 #
 # Usage (PowerShell):
 #   powershell -ExecutionPolicy Bypass -File apply_coop_patch.ps1 -GameDir "C:\Games\Chronicles of Pripyat" -DryRun
@@ -707,8 +710,25 @@ local function pf_actor_distance_sqr(zone)
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $files12 'se_zones.script (zones by the distance to the nearest player): hunk 1/1 (orig. line 100)' $n $o $n
 
+# COOP: edits 13 and 14 are CHAINED: edit 14 inserts lines inside the text that edit 13 added (registry, find_next_state_check, equipped_ids,
+# collect_eligible_items, end block), so on a file that is already at edit 14 or later the markers of edit 13 no longer match and the edit would be
+# planned a second time (STOP / a doubled block). The file state is checked once below: when the end block of edit 14 is there, edits 13 and 14 are skipped.
+# Edit 15 only adds text, its markers stay valid, so it needs no such check.
+function Plan-LiteralChain([string[]]$files, [string]$label, [string]$marker, [string]$old, [string]$new) {
+    if ($script:ordersAt14) { return }
+    Plan-LiteralMulti $files $label $marker $old $new
+}
+
 # Edit 13: personal orders (lz_orders). Only the ACTIVE copy of the script is patched (the later addon name wins; the client error lz_orders:1350 lands in it).
 $files13 = @((Join-Path $GameDir 'ixr_addons\zzzzzzzzz_lz-nlc-art-cooking-dev\scripts\lz_orders.script'))
+$script:ordersAt14 = $false
+$ordersFile = $files13[0]
+if (Test-Path -LiteralPath $ordersFile) {
+    if ((Get-CurrentText $ordersFile).Contains('function coop_on_deliver(actor_id, payload)')) {
+        $script:ordersAt14 = $true
+        Write-Host '[ALREADY] lz_orders.script (personal orders + delivery + payment of a client): edits 13 and 14 are in place'
+    }
+}
 $o = @'
 	points_spawned_for_session = false
 }
@@ -766,7 +786,7 @@ function impl.coop_host_lists()
 end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 1/24 (registry block (after the impl table))' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 1/24 (registry block (after the impl table))' $n $o $n
 $o = @'
 	schedule, next_refresh, slots, active, pending = {}, {}, {}, {}, {}
 '@
@@ -776,7 +796,7 @@ $n = @'
 	coop_players, coop_host_key = {}, nil -- COOP: the registry is rebuilt at the end of initialize_state
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 2/24 (initialize_state: reset the registry)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 2/24 (initialize_state: reset the registry)' $n $o $n
 $o = @'
 	state_loaded = true
 	save_state()
@@ -790,7 +810,7 @@ $n = @'
 end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 3/24 (initialize_state: register the host lists)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 3/24 (initialize_state: register the host lists)' $n $o $n
 $o = @'
 	local active_parts = {}
 	for _, order in ipairs(active) do
@@ -802,7 +822,7 @@ $n = @'
 	for _, order in ipairs(host_active) do
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 4/24 (save_state: host active list)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 4/24 (save_state: host active list)' $n $o $n
 $o = @'
 	local pending_parts = {}
 	for _, order in ipairs(pending) do
@@ -813,7 +833,7 @@ $n = @'
 	for _, order in ipairs(host_pending) do
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 5/24 (save_state: host pending list)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 5/24 (save_state: host pending list)' $n $o $n
 $o = @'
 	for index = 1, SLOT_COUNT do mark(slots[index]) end
 	for _, order in ipairs(active) do mark(order.template_id) end
@@ -826,7 +846,7 @@ $n = @'
 	return used
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 6/24 (used_templates: orders of every player)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 6/24 (used_templates: orders of every player)' $n $o $n
 $o = @'
 	for _, order in ipairs(active) do mark(order.template_id) end
 	for _, order in ipairs(pending) do mark(order.template_id) end
@@ -838,7 +858,7 @@ $n = @'
 	impl.coop_for_each("pending", function(order) mark(order.template_id) end)
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 7/24 (used_clients: orders of every player)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 7/24 (used_clients: orders of every player)' $n $o $n
 $o = @'
 	for _, order in ipairs(active) do
 		if order.deadline_at and (not result or order.deadline_at < result) then result = order.deadline_at end
@@ -862,7 +882,7 @@ $n = @'
 	end)
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 8/24 (find_next_state_check: every player)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 8/24 (find_next_state_check: every player)' $n $o $n
 $o = @'
 local function message(id_or_text)
 	if db.actor and news_manager and news_manager.send_tip then
@@ -877,7 +897,7 @@ local function message(id_or_text)
 	if db.actor and news_manager and news_manager.send_tip then
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 9/24 (message: to the player the host acts for)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 9/24 (message: to the player the host acts for)' $n $o $n
 $o = @'
 function impl.give_native_task(order)
 	if not db.actor then return end
@@ -889,7 +909,7 @@ function impl.give_native_task(order)
 	if coop_remote_key then return end -- COOP: the task of a client is made on the client machine
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 10/24 (give_native_task: not for a client)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 10/24 (give_native_task: not for a client)' $n $o $n
 $o = @'
 function impl.finish_native_task(order, state)
 	if not db.actor then return end
@@ -901,7 +921,7 @@ function impl.finish_native_task(order, state)
 	if coop_remote_key then return end -- COOP: the task of a client is made on the client machine
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 11/24 (finish_native_task: not for a client)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 11/24 (finish_native_task: not for a client)' $n $o $n
 $o = @'
 local function refresh_point_markers()
 	for point_id, _ in pairs(drop_points) do
@@ -913,7 +933,7 @@ local function refresh_point_markers()
 	for point_id, _ in pairs(drop_points) do
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 12/24 (refresh_point_markers: not for a client)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 12/24 (refresh_point_markers: not for a client)' $n $o $n
 $o = @'
 	if #points == 0 or not db.actor then return nil end
 	local actor_position = db.actor:position()
@@ -924,7 +944,7 @@ $n = @'
 	local actor_position = (coop_remote_actor or db.actor):position() -- COOP: the nearest dropbox to the player who accepts
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 13/24 (choose_drop_point: nearest to the player who accepts)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 13/24 (choose_drop_point: nearest to the player who accepts)' $n $o $n
 $o = @'
 	local result = {}
 	if not db.actor then return result end
@@ -940,7 +960,7 @@ $n = @'
 		local item = owner:item_in_slot(slot)
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 14/24 (equipped_ids: inventory of the player)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 14/24 (equipped_ids: inventory of the player)' $n $o $n
 $o = @'
 	local result = {}
 	if not db.actor then return result end
@@ -958,7 +978,7 @@ $n = @'
 		if not item or equipped[item:id()] or owner:is_on_belt(item) then return end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 15/24 (collect_eligible_items: inventory of the player (1/2))' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 15/24 (collect_eligible_items: inventory of the player (1/2))' $n $o $n
 $o = @'
 	db.actor:iterate_inventory(collect, db.actor)
 '@
@@ -967,7 +987,7 @@ $n = @'
 	owner:iterate_inventory(collect, owner)
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 16/24 (collect_eligible_items: inventory of the player (2/2))' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 16/24 (collect_eligible_items: inventory of the player (2/2))' $n $o $n
 $o = @'
 function accept_order(slot_index)
 	initialize_state()
@@ -979,7 +999,7 @@ function accept_order(slot_index)
 	initialize_state()
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 17/24 (accept_order: a client asks the host)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 17/24 (accept_order: a client asks the host)' $n $o $n
 $o = @'
 		utf8_text(order_title(entry)), utf8_text(point_name(order.point_id))
 	))
@@ -995,7 +1015,7 @@ $n = @'
 	return true
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 18/24 (accept_order: the board changed for every player)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 18/24 (accept_order: the board changed for every player)' $n $o $n
 $o = @'
 		if impl.fail_expired(now) then changed = true end
 		if impl.pay_due_orders(now) then changed = true end
@@ -1007,7 +1027,7 @@ $n = @'
 		if impl.pay_due_orders(now) then changed = true end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 19/24 (update: orders of the clients expire)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 19/24 (update: orders of the clients expire)' $n $o $n
 $o = @'
 	if changed or refresh_due then refresh_ui() end
 end
@@ -1019,7 +1039,7 @@ $n = @'
 end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 20/24 (update: push the new board to the clients)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 20/24 (update: push the new board to the clients)' $n $o $n
 $o = @'
 function get_board_state()
 	initialize_state()
@@ -1031,7 +1051,7 @@ function get_board_state()
 	initialize_state()
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 21/24 (get_board_state: client)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 21/24 (get_board_state: client)' $n $o $n
 $o = @'
 function get_available_orders()
 	initialize_state()
@@ -1043,7 +1063,7 @@ function get_available_orders()
 	initialize_state()
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 22/24 (get_available_orders: client)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 22/24 (get_available_orders: client)' $n $o $n
 $o = @'
 function get_accepted_orders()
 	initialize_state()
@@ -1055,7 +1075,7 @@ function get_accepted_orders()
 	initialize_state()
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 23/24 (get_accepted_orders: client)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 23/24 (get_accepted_orders: client)' $n $o $n
 $o = @'
 class "lz_nm_order_dropbox_binder" (object_binder)
 '@
@@ -1288,7 +1308,7 @@ end
 class "lz_nm_order_dropbox_binder" (object_binder)
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files13 'lz_orders.script (personal orders): hunk 24/24 (end block: coop_run_as, snapshots, handlers)' $n $o $n
+Plan-LiteralChain $files13 'lz_orders.script (personal orders): hunk 24/24 (end block: coop_run_as, snapshots, handlers)' $n $o $n
 
 # Edit 14: delivery at a dropbox and the payment for a client (the same active copy of lz_orders as edit 13; it applies after it, in memory, on a fresh install too).
 $files14 = $files13
@@ -1317,7 +1337,7 @@ function impl.coop_owner()
 end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files14 'lz_orders.script (delivery + payment of a client): hunk 1/12 (registry: coop_remote_box, coop_log, coop_owner)' $n $o $n
+Plan-LiteralChain $files14 'lz_orders.script (delivery + payment of a client): hunk 1/12 (registry: coop_remote_box, coop_log, coop_owner)' $n $o $n
 $o = @'
 	printf("[coop-orders] host player key = %s", tostring(coop_host_key))
 '@
@@ -1327,7 +1347,7 @@ $n = @'
 	impl.coop_log("[coop-orders] host player key = " .. tostring(coop_host_key))
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files14 'lz_orders.script (delivery + payment of a client): hunk 2/12 (host key line to coop_lua.log)' $n $o $n
+Plan-LiteralChain $files14 'lz_orders.script (delivery + payment of a client): hunk 2/12 (host key line to coop_lua.log)' $n $o $n
 $o = @'
 local function equipped_ids()
 	local result = {}
@@ -1340,7 +1360,7 @@ local function equipped_ids()
 	local owner = impl.coop_owner() -- COOP: the inventory of the player the host acts for (never the host inventory for a client)
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files14 'lz_orders.script (delivery + payment of a client): hunk 3/12 (equipped_ids owner)' $n $o $n
+Plan-LiteralChain $files14 'lz_orders.script (delivery + payment of a client): hunk 3/12 (equipped_ids owner)' $n $o $n
 $o = @'
 local function collect_eligible_items()
 	local result = {}
@@ -1353,7 +1373,7 @@ local function collect_eligible_items()
 	local owner = impl.coop_owner() -- COOP: the inventory of the player the host acts for (never the host inventory for a client)
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files14 'lz_orders.script (delivery + payment of a client): hunk 4/12 (collect_eligible_items owner)' $n $o $n
+Plan-LiteralChain $files14 'lz_orders.script (delivery + payment of a client): hunk 4/12 (collect_eligible_items owner)' $n $o $n
 $o = @'
 		if now >= order.payment_at then
 			local entry = template_for(order.template_id)
@@ -1376,7 +1396,7 @@ $n = @'
 				if not coop_remote_key and game_stats and game_stats.money_quest_update then game_stats.money_quest_update(reward) end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files14 'lz_orders.script (delivery + payment of a client): hunk 5/12 (pay_due_orders: pay the player who delivered)' $n $o $n
+Plan-LiteralChain $files14 'lz_orders.script (delivery + payment of a client): hunk 5/12 (pay_due_orders: pay the player who delivered)' $n $o $n
 $o = @'
 		if order.payment_at and (not result or order.payment_at < result) then result = order.payment_at end
 '@
@@ -1386,7 +1406,7 @@ $n = @'
 		if pay_at and (not result or pay_at < result) then result = pay_at end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files14 'lz_orders.script (delivery + payment of a client): hunk 6/12 (find_next_state_check: payment_retry_at)' $n $o $n
+Plan-LiteralChain $files14 'lz_orders.script (delivery + payment of a client): hunk 6/12 (find_next_state_check: payment_retry_at)' $n $o $n
 $o = @'
 	xr_effects.scenario_autosave(db.actor, nil, {"st_save_lz_order_completed"})
 '@
@@ -1397,7 +1417,7 @@ $n = @'
 	end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files14 'lz_orders.script (delivery + payment of a client): hunk 7/12 (deliver_order: no host autosave for a client)' $n $o $n
+Plan-LiteralChain $files14 'lz_orders.script (delivery + payment of a client): hunk 7/12 (deliver_order: no host autosave for a client)' $n $o $n
 $o = @'
 local function dropbox_at_crosshair()
 	if not db.actor or level.get_target_dist() > USE_DISTANCE then return nil end
@@ -1427,7 +1447,7 @@ local function dropbox_at_crosshair()
 	if not db.actor or level.get_target_dist() > USE_DISTANCE then return nil end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files14 'lz_orders.script (delivery + payment of a client): hunk 8/12 (dropbox_at_crosshair: remote branch)' $n $o $n
+Plan-LiteralChain $files14 'lz_orders.script (delivery + payment of a client): hunk 8/12 (dropbox_at_crosshair: remote branch)' $n $o $n
 $o = @'
 function try_deliver_at_dropbox()
 	initialize_state()
@@ -1441,7 +1461,7 @@ function try_deliver_at_dropbox()
 	local box = dropbox_at_crosshair()
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files14 'lz_orders.script (delivery + payment of a client): hunk 9/12 (try_deliver_at_dropbox: client branch)' $n $o $n
+Plan-LiteralChain $files14 'lz_orders.script (delivery + payment of a client): hunk 9/12 (try_deliver_at_dropbox: client branch)' $n $o $n
 $o = @'
 		local lists = coop_players[key]
 		local obj = lists and lists.actor_id and level.object_by_id(lists.actor_id) or nil
@@ -1453,7 +1473,7 @@ $n = @'
 		impl.coop_send_snapshot(key, obj)
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files14 'lz_orders.script (delivery + payment of a client): hunk 10/12 (coop_push_all: coop_actor_of)' $n $o $n
+Plan-LiteralChain $files14 'lz_orders.script (delivery + payment of a client): hunk 10/12 (coop_push_all: coop_actor_of)' $n $o $n
 $o = @'
 		local lists = coop_players[key]
 		local obj = lists and lists.actor_id and level.object_by_id(lists.actor_id) or nil
@@ -1470,7 +1490,7 @@ $n = @'
 		end)
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files14 'lz_orders.script (delivery + payment of a client): hunk 11/12 (coop_maintain_remote: payment)' $n $o $n
+Plan-LiteralChain $files14 'lz_orders.script (delivery + payment of a client): hunk 11/12 (coop_maintain_remote: payment)' $n $o $n
 $o = @'
 class "lz_nm_order_dropbox_binder" (object_binder)
 '@
@@ -1549,7 +1569,178 @@ end
 class "lz_nm_order_dropbox_binder" (object_binder)
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files14 'lz_orders.script (delivery + payment of a client): hunk 12/12 (end block: coop_actor_of, client delivery, coop_on_deliver)' $n $o $n
+Plan-LiteralChain $files14 'lz_orders.script (delivery + payment of a client): hunk 12/12 (end block: coop_actor_of, client delivery, coop_on_deliver)' $n $o $n
+
+# Edit 15: the tasks and the dropbox tip of a client (the same active copy of lz_orders; it applies after edit 14).
+$files15 = $files13
+$o = @'
+local COOP_NUMBER_FIELDS = { slot = true, sort_time = true }
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local COOP_TASK_FIELDS = { "id", "title", "descr", "point" } -- COOP: the native task of an order; the client makes the task itself (the task manager is per machine)
+local COOP_TASKS_MAX_BYTES = 6800
+local COOP_NUMBER_FIELDS = { slot = true, sort_time = true }
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files15 'lz_orders.script (tasks + tip of a client): hunk 1/5 (task record fields)' $n $o $n
+$o = @'
+		out.accepted = get_accepted_orders()
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+		out.accepted = get_accepted_orders()
+		out.tasks = impl.coop_task_records()
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files15 'lz_orders.script (tasks + tip of a client): hunk 2/5 (snapshot: collect the tasks)' $n $o $n
+$o = @'
+		coop_net.send("ordsnapb", part_b)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+		coop_net.send("ordsnapb", part_b)
+		if out.tasks then coop_net.send("ordtasks", impl.coop_tasks_payload(head, out.tasks)) end -- COOP: after the parts above: the client already knows which orders are delivered
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files15 'lz_orders.script (tasks + tip of a client): hunk 3/5 (snapshot: send the tasks)' $n $o $n
+$o = @'
+local coop_cli = { state = nil, avail = {}, accepted = {}, asked_at = nil, refreshing = false }
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local coop_cli = { state = nil, avail = {}, accepted = {}, asked_at = nil, refreshing = false, task_records = nil, tasks = {}, task_sync_at = nil, tick_at = nil }
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files15 'lz_orders.script (tasks + tip of a client): hunk 4/5 (client state: tasks)' $n $o $n
+$o = @'
+-- HOST: the living actor object of the player by its key; nil when the player is dead or away. The id changes at every respawn, the name does not.
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+-- HOST: the native tasks of the player (read in the context of that player, see coop_run_as). The text is made on the host.
+function impl.coop_task_records()
+	local list = {}
+	for _, order in ipairs(active) do
+		local entry = template_for(order.template_id)
+		if entry then
+			table.insert(list, { id = order.id, title = order_title(entry), descr = task_description(order), point = order.point_id })
+		end
+	end
+	return list
+end
+
+-- HOST: the message of the tasks (the player key + the records). Too long for the channel: the titles only.
+function impl.coop_tasks_payload(head, list)
+	local payload = head .. coop_enc_records(list, COOP_TASK_FIELDS)
+	if #payload > COOP_TASKS_MAX_BYTES then
+		for _, row in ipairs(list) do row.descr = "" end
+		payload = head .. coop_enc_records(list, COOP_TASK_FIELDS)
+	end
+	return payload
+end
+
+-- CLIENT: which point of the orders a game object stands on (by its place), nil if none
+function impl.coop_point_of_object(object)
+	local at = object:position()
+	for point_id, point in pairs(drop_points) do
+		if point.position then
+			local dx = at.x - point.position[1]
+			local dy = at.y - point.position[2]
+			local dz = at.z - point.position[3]
+			if dx * dx + dy * dy + dz * dz <= 4 then return point_id end
+		end
+	end
+	return nil
+end
+
+-- CLIENT: make, keep and close the native tasks of this player as the host described them (same task data as the solo give_native_task, without the map location:
+-- the marker of a dropbox needs the box object, which a client has only near it)
+function impl.coop_client_sync_tasks()
+	local records = coop_cli.task_records
+	if not records or not db.actor then return end
+	local want = {}
+	for _, rec in ipairs(records) do
+		want[rec.id] = true
+		if not db.actor:get_task(rec.id, true) then
+			local game_task = CGameTask()
+			game_task:set_id(rec.id)
+			game_task:set_type(task.additional)
+			game_task:set_title(rec.title)
+			game_task:set_description(rec.descr)
+			game_task:set_priority(1)
+			game_task:set_icon_name("ui_pda2_mtask_overlay")
+			db.actor:give_task(game_task, 0, false, 0)
+		end
+		coop_cli.tasks[rec.id] = true
+	end
+	-- an order that is no more active: delivered (it waits for the payment in the accepted list) = completed, otherwise it expired = failed
+	local delivered = {}
+	for _, row in ipairs(coop_cli.accepted or {}) do
+		if row.pending then delivered[row.id] = true end
+	end
+	for id, _ in pairs(coop_cli.tasks) do
+		if not want[id] then
+			if db.actor:get_task(id, true) then
+				db.actor:set_task_state(delivered[id] and task.completed or task.fail, id)
+			end
+			coop_cli.tasks[id] = nil
+		end
+	end
+end
+
+-- CLIENT: the tip of the dropbox in the crosshair: "use" if this player has an order for this point, else "no orders" (the host sets this tip on its own box objects)
+function impl.coop_client_tip()
+	if level.get_target_dist() > 6.0 then return end
+	local object = level.get_target_obj()
+	if not object or object:section() ~= "lz_nm_order_dropbox" then return end
+	local point_id = impl.coop_point_of_object(object)
+	if not point_id then return end
+	local has_order = false
+	for _, rec in ipairs(coop_cli.task_records or {}) do
+		if rec.point == point_id then has_order = true break end
+	end
+	object:set_tip_text(translate(has_order and "lz_order_dropbox_use" or "lz_order_dropbox_empty"))
+end
+
+-- CLIENT: called from coop_net when the host sent the tasks of this player
+function coop_on_tasks(payload)
+	if alife() ~= nil or not db.actor then return end
+	local key, body = string.match(payload or "", "^([^\29]*)\29(.*)$")
+	if not key or key ~= impl.coop_key_of(db.actor) then return end
+	coop_cli.task_records = coop_dec_records(body, COOP_TASK_FIELDS)
+	local ok, err = pcall(impl.coop_client_sync_tasks)
+	if not ok then impl.coop_log("[coop-orders] client tasks failed: " .. tostring(err)) end
+end
+
+-- CLIENT: called every update of the local actor (coop_actor.script); throttled here
+local COOP_CLIENT_TICK_MS = 250
+local COOP_TASK_SYNC_MS = 2000
+function coop_client_update()
+	if alife() ~= nil or not db.actor then return end
+	local now = time_global()
+	if coop_cli.tick_at and now - coop_cli.tick_at < COOP_CLIENT_TICK_MS then return end
+	coop_cli.tick_at = now
+	if not coop_cli.task_records then impl.coop_client_ask() end -- the first answer fills the tasks even if the PDA is never opened
+	if not coop_cli.task_sync_at or now - coop_cli.task_sync_at >= COOP_TASK_SYNC_MS then
+		coop_cli.task_sync_at = now
+		local ok, err = pcall(impl.coop_client_sync_tasks)
+		if not ok and not coop_cli.sync_err then
+			coop_cli.sync_err = true
+			impl.coop_log("[coop-orders] client task sync failed: " .. tostring(err))
+		end
+	end
+	local ok, err = pcall(impl.coop_client_tip)
+	if not ok and not coop_cli.tip_err then
+		coop_cli.tip_err = true
+		impl.coop_log("[coop-orders] client dropbox tip failed: " .. tostring(err))
+	end
+end
+
+-- HOST: the living actor object of the player by its key; nil when the player is dead or away. The id changes at every respawn, the name does not.
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files15 'lz_orders.script (tasks + tip of a client): hunk 5/5 (end block: tasks and tip of a client)' $n $o $n
 
 Write-Host ''
 if ($problems -gt 0) {

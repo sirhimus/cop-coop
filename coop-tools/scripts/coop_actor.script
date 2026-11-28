@@ -598,6 +598,13 @@ function coop_actor_binder:update(delta)
     if not world_tick_seen then coop_weather_tick() end -- COOP: M40 (the engine world tick does it when active)
     coop_client_surge_tick() -- COOP: surge effects on the client (3a)
     coop_surge_damage_tick(self.object:id()) -- COOP: surge damage for remote players (3b-1)
+    if alife() == nil then -- COOP: orders on a client: the native tasks from the host and the tip of a dropbox (lz_orders.coop_client_update has its own throttle)
+        local ook, oerr = pcall(function() if lz_orders and lz_orders.coop_client_update then lz_orders.coop_client_update() end end)
+        if not ook and not self.orders_err_logged then
+            self.orders_err_logged = true
+            coop_log("[coop] orders client update error: " .. tostring(oerr))
+        end
+    end
     -- COOP: re-apply the watch visibility to the HUD of this session (needs the new actor to exist; retry until it is accepted)
     if self.watch_pending then
         if watch_last == nil or not watch_orig then

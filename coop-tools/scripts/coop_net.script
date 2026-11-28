@@ -111,6 +111,8 @@ end)
 register("ordsnapa", function(payload) lz_orders.coop_on_snapshot("a", payload) end)
 register("ordsnapb", function(payload) lz_orders.coop_on_snapshot("b", payload) end)
 register("ordmsg", function(payload) lz_orders.coop_on_message(payload) end)
+-- host -> clients: the native tasks of one player (the client makes them itself); the player key is inside the payload
+register("ordtasks", function(payload) lz_orders.coop_on_tasks(payload) end)
 -- client -> host: the orders tab was opened / a slot was taken (the host finds the player by the actor id)
 register_client("ordreq", function(actor_id, payload) lz_orders.coop_on_request(actor_id) end)
 register_client("ordacc", function(actor_id, payload) lz_orders.coop_on_accept(actor_id, payload) end)
