@@ -429,6 +429,16 @@ static void coop_send_host(LPCSTR msg)
 	CGameObject::u_EventSend(P);
 }
 
+// COOP: host only. Stops an actor (any player, the host too) from losing health (hits, bleeding, radiation, ...) while the journey window of the group beacon journey is open.
+// CEntityCondition::CanBeHarmed() is OnServer() && flag, so only the host's copy of the actor counts. A respawn makes a fresh actor, its flag starts as 'can be harmed'.
+static void coop_set_harmless(int id, bool on)
+{
+	if (IsGameTypeSingle() || !OnServer() || id < 0 || id > 65535)
+		return;
+	if (CActor* coop_a = smart_cast<CActor*>(Level().Objects.net_Find(static_cast<u16>(id))))
+		coop_a->conditions().SetCanBeHarmedState(!on);
+}
+
 // COOP: host. Called when a client's message arrives (game_sv_freemp.cpp)
 void coop_deliver_client_lua_message(u16 actor_id, LPCSTR msg)
 {
@@ -1713,6 +1723,7 @@ void CLevel::script_register(lua_State *L)
 		def("coop_cover_state",					coop_cover_state),
 		def("coop_broadcast",					coop_broadcast), // COOP
 		def("coop_send_host",					coop_send_host), // COOP
+		def("coop_set_harmless",					coop_set_harmless), // COOP
 
 		def("environment",						environment),
 		
