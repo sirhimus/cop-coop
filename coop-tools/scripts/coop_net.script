@@ -118,6 +118,12 @@ register_client("ordreq", function(actor_id, payload) lz_orders.coop_on_request(
 register_client("ordacc", function(actor_id, payload) lz_orders.coop_on_accept(actor_id, payload) end)
 -- client -> host: the use key at a dropbox (payload = the object id of the box the client looks at); the host delivers the order of that player
 register_client("ordput", function(actor_id, payload) lz_orders.coop_on_deliver(actor_id, payload) end)
+-- ---- shared radio beacons (lz_nm_beacons): the list comes from the host; a client asks for the list and asks the host to rename or destroy a beacon ----
+register("bcnlist", function(payload) lz_nm_beacons.coop_on_list(payload) end)
+register("bcnmsg", function(payload) lz_nm_beacons.coop_on_message(payload) end)
+register_client("bcnreq", function(actor_id, payload) lz_nm_beacons.coop_on_list_request(actor_id) end)
+register_client("bcnren", function(actor_id, payload) lz_nm_beacons.coop_on_rename(actor_id, payload) end)
+register_client("bcndel", function(actor_id, payload) lz_nm_beacons.coop_on_destroy(actor_id, payload) end)
 
 -- ---- news tips (e.g. "stash discovered") shown on every client ----
 register("tip", function(payload)

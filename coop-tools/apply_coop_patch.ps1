@@ -25,6 +25,10 @@
 #   16   lz_orders.script: the map mark of a dropbox on a client by the coordinates of the point (the engine functions level.map_add_user_spot, map_remove_user_spot,
 #        map_has_user_spot in xrGame.dll; with an older DLL there are no marks and nothing breaks). Additive: one block at the end of the file.
 #   17   lz_orders.script: that mark is made per order and BOUND TO THE TASK (as on the host); replaces the block of edit 16. Needs GameTask.cpp of the engine (patch_taskmark1).
+#   18   lz_nm_beacons.script (the active copy in zzzzzzzzzzzzzzzzzzzzzzzzzzz_pf-vehicle-gps): SHARED RADIO BEACONS, step 1: the list of the host is the list of all players (a client sees it in the
+#        Direction Finder tab and on the map, renames and destroys a beacon through the host; coop_net handlers bcnlist, bcnmsg, bcnreq, bcnren, bcndel; coop_actor.script calls lz_nm_beacons.coop_client_update).
+#        Additive: one block at the end of the file.
+#   19   ~pf-travel/pf_travel.script: a client gets a message instead of a script error when it asks for a beacon journey (the group journey is a later step)
 #   (13-15 patch one file in a chain; a file already at edit 14 or later is recognised, see Plan-LiteralChain)
 #
 # Usage (PowerShell):
@@ -1927,6 +1931,330 @@ end
 '@
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $files17 'lz_orders.script (map mark bound to the task): hunk 1/1 (end block: the mark of an order bound to its task (replaces the block of edit 16))' $n $o $n
+
+# Edit 18: SHARED RADIO BEACONS, step 1 (lz_nm_beacons.script, the active copy in zzzzzzzzzzzzzzzzzzzzzzzzzzz_pf-vehicle-gps). The list of the host is the list of all players: the host sends it
+# (coop_net tag bcnlist), a client shows it in the Direction Finder tab, puts the map marks by the coordinates and asks the host to rename or destroy a beacon.
+# ADDITIVE: one block at the very end of the file, nothing of the text of the mod is changed (the functions are wrapped).
+$filesBeacons = @((Join-Path $GameDir 'ixr_addons\zzzzzzzzzzzzzzzzzzzzzzzzzzz_pf-vehicle-gps\scripts\lz_nm_beacons.script'))
+$o = @'
+		core.message(knife_hits >= 2 and "lz_nm_beacon_deactivated" or
+			"lz_nm_beacon_destroyed")
+	end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+		core.message(knife_hits >= 2 and "lz_nm_beacon_deactivated" or
+			"lz_nm_beacon_destroyed")
+	end
+end
+
+-- COOP: shared radio beacons, step 1 (the list, the map marks, rename and destroy by a client). The beacon list is the list of the HOST hero (it is in the save of the
+-- host); in a coop session it is the list of ALL players. The host sends it to the clients (coop_net tag bcnlist); a client shows it in the Direction Finder tab,
+-- puts the map marks by the COORDINATES (the engine functions level.map_add_user_spot / map_remove_user_spot / map_has_user_spot: a client has no A-Life, so a mark
+-- bound to a far object would never be actual there) and asks the host to rename or destroy a beacon (bcnren, bcndel). Additive: the functions above are wrapped, nothing
+-- of the text above is changed; no new file-level locals (the state lives in impl). Without coop_net everything works as before.
+function impl.coop_beacon_log(text)
+	pcall(function()
+		local f = io.open(getFS():update_path("$logs$", "coop_lua.log"), "a")
+		if f then f:write(tostring(text) .. "\n") f:close() end
+	end)
+end
+
+function impl.coop_beacon_tip(text)
+	if db.actor and news_manager and news_manager.send_tip then
+		news_manager.send_tip(db.actor, text, nil, nil, nil, nil)
+	end
+end
+
+-- HOST: the list as one text: id, name, x, y, z of every beacon that exists (fields \29, records \30; the names have no control characters)
+function impl.coop_list_payload()
+	if not db.actor then return nil end
+	local out = {}
+	for _, id in ipairs(impl.ensure_beacon_ids_discovered()) do
+		local object = alife():object(id, true)
+		if object then
+			local p = object.position
+			table.insert(out, string.format("%d\29%s\29%.2f\29%.2f\29%.2f", id, get_beacon_name(id), p.x, p.y, p.z))
+		end
+	end
+	return table.concat(out, "\30")
+end
+
+-- HOST: called every update with the other marker work (see update_marker below). The list goes to the clients when it changed, when a client asked
+-- and every 15 seconds (a client that came later has nothing otherwise).
+function impl.coop_host_tick(now)
+	local host = impl.coop_host
+	if not host then
+		host = { sent_at = 0, next_at = 0 }
+		impl.coop_host = host
+	end
+	if now < host.next_at then return end
+	host.next_at = now + 1000
+	local payload = impl.coop_list_payload()
+	if payload == nil then return end
+	if host.force or payload ~= host.last or now - host.sent_at >= 15000 then
+		host.force = nil
+		host.last = payload
+		host.sent_at = now
+		coop_net.send("bcnlist", payload)
+	end
+end
+
+function impl.coop_host_resend()
+	local host = impl.coop_host
+	if host then
+		host.force = true
+		host.next_at = 0
+	end
+end
+
+impl.coop_base_update_marker = update_marker
+function update_marker(now)
+	if alife() == nil then return end
+	impl.coop_base_update_marker(now)
+	local ok, err = pcall(impl.coop_host_tick, now)
+	if not ok and not impl.coop_host_err then
+		impl.coop_host_err = true
+		impl.coop_beacon_log("[coop-beacons] host tick failed: " .. tostring(err))
+	end
+end
+
+-- HOST: coop_net handlers (a client asks for the list / renames / destroys a beacon)
+function coop_on_list_request(actor_id)
+	if alife() == nil or not db.actor then return end
+	impl.coop_host_resend()
+end
+
+function coop_on_rename(actor_id, payload)
+	if alife() == nil or not db.actor then return end
+	local id_s, name = string.match(payload or "", "^(%d+)\29(.*)$")
+	local id = tonumber(id_s)
+	if not id or not impl.has_beacon_id(id) or not alife():object(id, true) then return end
+	set_beacon_name(id, name)
+	impl.coop_host_resend()
+end
+
+function coop_on_destroy(actor_id, payload)
+	if alife() == nil or not db.actor then return end
+	local id = tonumber(payload)
+	if not id or not impl.has_beacon_id(id) then return end
+	destroy_beacon_confirmed(id)
+	impl.coop_host_resend()
+end
+
+-- A beacon was destroyed on the host (by the host or by a client): every client gets the same message
+impl.coop_base_destroy = destroy_beacon_confirmed
+function destroy_beacon_confirmed(id)
+	if alife() == nil then
+		-- CLIENT: the host destroys it (rename and destroy run where the A-Life is)
+		pcall(function() coop_net.send_host("bcndel", tostring(tonumber(id) or "")) end)
+		return true
+	end
+	local done = impl.coop_base_destroy(id)
+	if done then
+		pcall(function() coop_net.send("bcnmsg", "lz_nm_beacon_destroy_complete") end)
+		impl.coop_host_resend()
+	end
+	return done
+end
+
+-- CLIENT: the state of this machine
+function impl.coop_cli()
+	local cli = impl.coop_client
+	if not cli then
+		cli = { list = {}, marks = {}, raw = nil, loaded = false }
+		impl.coop_client = cli
+	end
+	return cli
+end
+
+-- CLIENT: called from coop_net with the list of the host
+function coop_on_list(payload)
+	if alife() ~= nil or not db.actor then return end
+	payload = payload or ""
+	local cli = impl.coop_cli()
+	cli.loaded = true
+	if cli.raw == payload then return end
+	cli.raw = payload
+	local list = {}
+	for rec in string.gmatch(payload .. "\30", "([^\30]*)\30") do
+		local id_s, name, x, y, z = string.match(rec, "^(%d+)\29([^\29]*)\29(%-?[%d%.]+)\29(%-?[%d%.]+)\29(%-?[%d%.]+)$")
+		if id_s then
+			table.insert(list, { id = tonumber(id_s), name = name, x = tonumber(x), y = tonumber(y), z = tonumber(z) })
+		end
+	end
+	cli.list = list
+	cli.sync_at = nil -- the marks are made by the next tick
+	if lz_new_mechanics_pda and lz_new_mechanics_pda.refresh_beacon_ui then pcall(lz_new_mechanics_pda.refresh_beacon_ui) end
+end
+
+-- CLIENT: a text of the host (the id of a string of the game; it is translated here, in the language of this player)
+function coop_on_message(payload)
+	if alife() ~= nil or not db.actor then return end
+	if payload and payload ~= "" then core.message(payload) end
+end
+
+-- CLIENT: the beacons as the tab wants them (the distance and the cost from the position of this player)
+function impl.coop_client_beacons()
+	local result = {}
+	if not db.actor then return result end
+	local position = db.actor:position()
+	for _, b in ipairs(impl.coop_cli().list) do
+		local dx, dy, dz = b.x - position.x, b.y - position.y, b.z - position.z
+		local distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+		local hours, damage = impl.travel_cost(distance)
+		local ok, adjusted = pcall(impl.belt_adjusted_travel_damage, damage)
+		if not ok then adjusted = damage end
+		table.insert(result, {
+			id = b.id,
+			name = b.name,
+			distance = math.floor(distance + 0.5),
+			hours = hours,
+			damage = math.floor(adjusted * 10000 + 0.5) / 100,
+			same_level = true
+		})
+	end
+	return result
+end
+
+impl.coop_base_get_beacons = get_beacons
+function get_beacons()
+	if alife() ~= nil then return impl.coop_base_get_beacons() end
+	return impl.coop_client_beacons()
+end
+
+impl.coop_base_get_name = get_beacon_name
+function get_beacon_name(id)
+	if alife() ~= nil then return impl.coop_base_get_name(id) end
+	id = tonumber(id)
+	for _, b in ipairs(impl.coop_cli().list) do
+		if b.id == id then return b.name end
+	end
+	return game.translate_string("lz_nm_beacon_name")
+end
+
+impl.coop_base_set_name = set_beacon_name
+function set_beacon_name(id, name)
+	if alife() ~= nil then return impl.coop_base_set_name(id, name) end
+	id = tonumber(id)
+	name = impl.normalize_beacon_name(name)
+	if not id or not name then return false end
+	pcall(function() coop_net.send_host("bcnren", tostring(id) .. "\29" .. name) end)
+	-- the tab shows the new name at once; the host confirms it with the next list
+	for _, b in ipairs(impl.coop_cli().list) do
+		if b.id == id then b.name = name end
+	end
+	return true
+end
+
+impl.coop_base_show_on_map = show_beacon_on_map
+function show_beacon_on_map(id)
+	if alife() ~= nil then return impl.coop_base_show_on_map(id) end
+	local mark = impl.coop_cli().marks[tonumber(id)]
+	if not mark then return false end
+	local pda_menu = ActorMenu and ActorMenu.get_pda_menu and ActorMenu.get_pda_menu() or nil
+	if not pda_menu or not pda_menu.FocusMapSpot then return false end
+	return pda_menu:FocusMapSpot(mark.id, BEACON_SPOT)
+end
+
+-- CLIENT: placing a beacon from the inventory of a client is the next step; until then a clear message instead of a script error
+impl.coop_base_place_beacon = place_beacon
+function place_beacon(item)
+	if alife() ~= nil then return impl.coop_base_place_beacon(item) end
+	impl.coop_beacon_tip("Co-op: a client cannot place a radio beacon yet.")
+	return false
+end
+
+-- CLIENT: one map mark per beacon, by the coordinates, with the same hint as on the host (name, distance, time, wear). A new hint = a new mark (as on the host).
+function impl.coop_client_sync_marks()
+	local cli = impl.coop_cli()
+	if not db.actor then return end
+	if not level.map_add_user_spot or not level.map_remove_user_spot or not level.map_has_user_spot then return end
+	local position = db.actor:position()
+	local here = level.name()
+	local want = {}
+	for _, b in ipairs(cli.list) do
+		want[b.id] = true
+		local dx, dy, dz = b.x - position.x, b.y - position.y, b.z - position.z
+		local distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+		local hours, damage = impl.travel_cost(distance)
+		local ok, adjusted = pcall(impl.belt_adjusted_travel_damage, damage)
+		if not ok then adjusted = damage end
+		local hint = string.format(
+			game.translate_string("lz_nm_beacon_map_hint"),
+			beacon_name_for_utf8(b.name), math.floor(distance + 0.5),
+			format_beacon_travel_time(hours), math.floor(adjusted * 10000 + 0.5) / 100
+		)
+		local mark = cli.marks[b.id]
+		if mark and not level.map_has_user_spot(BEACON_SPOT, mark.id) then
+			cli.marks[b.id] = nil
+			mark = nil
+		end
+		if mark and mark.hint ~= hint then
+			level.map_remove_user_spot(BEACON_SPOT, mark.id)
+			cli.marks[b.id] = nil
+			mark = nil
+		end
+		if not mark then
+			local spot_id = level.map_add_user_spot(BEACON_SPOT, here, b.x, b.y, b.z, hint)
+			if spot_id and spot_id ~= 65535 then cli.marks[b.id] = { id = spot_id, hint = hint } end
+		end
+	end
+	for beacon_id, mark in pairs(cli.marks) do
+		if not want[beacon_id] then
+			level.map_remove_user_spot(BEACON_SPOT, mark.id)
+			cli.marks[beacon_id] = nil
+		end
+	end
+end
+
+-- CLIENT: called from coop_actor.script every frame of the local actor
+function coop_client_update()
+	if alife() ~= nil or not db.actor then return end
+	local cli = impl.coop_cli()
+	local now = time_global()
+	-- the beacon marks follow the Locations filter of the map as on the host (the function has its own 100 ms throttle)
+	if impl.sync_beacon_location_filter then pcall(impl.sync_beacon_location_filter, now) end
+	if cli.tick_at and now - cli.tick_at < 500 then return end
+	cli.tick_at = now
+	if not cli.loaded and (not cli.asked_at or now - cli.asked_at >= 3000) then
+		cli.asked_at = now
+		pcall(function() coop_net.send_host("bcnreq", "") end)
+	end
+	if not cli.sync_at or now - cli.sync_at >= 2000 then
+		cli.sync_at = now
+		local ok, err = pcall(impl.coop_client_sync_marks)
+		if not ok and not cli.sync_err then
+			cli.sync_err = true
+			impl.coop_beacon_log("[coop-beacons] client marks failed: " .. tostring(err))
+		end
+	end
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 1): hunk 1/1 (end block: list, marks, rename, destroy)' $n $o $n
+
+# Edit 19: ~pf-travel/pf_travel.script: the journey of a beacon on a client (no A-Life) gives a clear message instead of a script error (the group journey is a later step).
+$filesTravel = @((Join-Path $GameDir 'ixr_addons\~pf-travel\scripts\pf_travel.script'))
+$o = @'
+function begin(id)
+    if state.trip or not db.actor or not db.actor:alive() or impl.overloaded() then return false end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function begin(id)
+    -- COOP: a client has no A-Life: the beacon journey of a group is built on the host (a later step). Until then a clear message instead of a script error.
+    if alife() == nil then
+        if db.actor and news_manager and news_manager.send_tip then
+            news_manager.send_tip(db.actor, "Co-op: the beacon journey is not ready yet.", nil, nil, nil, nil)
+        end
+        return false
+    end
+    if state.trip or not db.actor or not db.actor:alive() or impl.overloaded() then return false end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesTravel 'pf_travel.script (beacon journey on a client): hunk 1/1 (begin: guard)' $n $o $n
 
 Write-Host ''
 if ($problems -gt 0) {

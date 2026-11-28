@@ -605,6 +605,13 @@ function coop_actor_binder:update(delta)
             coop_log("[coop] orders client update error: " .. tostring(oerr))
         end
     end
+    if alife() == nil then -- COOP: shared radio beacons on a client: the list of the host, the map marks (lz_nm_beacons.coop_client_update has its own throttle)
+        local bok, berr = pcall(function() if lz_nm_beacons and lz_nm_beacons.coop_client_update then lz_nm_beacons.coop_client_update() end end)
+        if not bok and not self.beacons_err_logged then
+            self.beacons_err_logged = true
+            coop_log("[coop] beacons client update error: " .. tostring(berr))
+        end
+    end
     -- COOP: re-apply the watch visibility to the HUD of this session (needs the new actor to exist; retry until it is accepted)
     if self.watch_pending then
         if watch_last == nil or not watch_orig then
