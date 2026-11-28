@@ -110,7 +110,13 @@ void CGameTask::CreateMapLocation( bool on_load )
             }
         }
         else
-            m_linked_map_location = Level().MapManager().AddMapLocation(m_map_location, m_map_object_id);
+            { // COOP: a task binds an existing user-defined mark (a client has no object for the mark of a far dropbox; lz_orders makes the mark by coordinates)
+			CMapLocation* coop_mark = Level().MapManager().GetMapLocation(m_map_location, m_map_object_id);
+			if (coop_mark && coop_mark->IsUserDefined() && !coop_mark->m_owner_task_id.size())
+				m_linked_map_location = coop_mark;
+			else
+				m_linked_map_location = Level().MapManager().AddMapLocation(m_map_location, m_map_object_id);
+		}
         m_linked_map_location->m_owner_task_id = m_ID;
 	}
 

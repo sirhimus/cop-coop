@@ -22,6 +22,9 @@
 #        and pays that client after the delay; no host autosave for a delivery of a client; a log line in coop_lua.log
 #   15   lz_orders.script: the native task of an accepted order on a client (the host describes it, the client makes it) and the tip of a dropbox on a client
 #        (coop_net handler ordtasks; coop_actor.script calls lz_orders.coop_client_update)
+#   16   lz_orders.script: the map mark of a dropbox on a client by the coordinates of the point (the engine functions level.map_add_user_spot, map_remove_user_spot,
+#        map_has_user_spot in xrGame.dll; with an older DLL there are no marks and nothing breaks). Additive: one block at the end of the file.
+#   17   lz_orders.script: that mark is made per order and BOUND TO THE TASK (as on the host); replaces the block of edit 16. Needs GameTask.cpp of the engine (patch_taskmark1).
 #   (13-15 patch one file in a chain; a file already at edit 14 or later is recognised, see Plan-LiteralChain)
 #
 # Usage (PowerShell):
@@ -719,6 +722,12 @@ function Plan-LiteralChain([string[]]$files, [string]$label, [string]$marker, [s
     Plan-LiteralMulti $files $label $marker $old $new
 }
 
+# COOP: edit 17 REPLACES the block that edit 16 added, so on a file that already has edit 17 the hunk of edit 16 must be skipped (its marker is gone and it would insert the block again).
+function Plan-LiteralChain17([string[]]$files, [string]$label, [string]$marker, [string]$old, [string]$new) {
+    if ($script:ordersAt17) { return }
+    Plan-LiteralMulti $files $label $marker $old $new
+}
+
 # Edit 13: personal orders (lz_orders). Only the ACTIVE copy of the script is patched (the later addon name wins; the client error lz_orders:1350 lands in it).
 $files13 = @((Join-Path $GameDir 'ixr_addons\zzzzzzzzz_lz-nlc-art-cooking-dev\scripts\lz_orders.script'))
 $script:ordersAt14 = $false
@@ -728,6 +737,10 @@ if (Test-Path -LiteralPath $ordersFile) {
         $script:ordersAt14 = $true
         Write-Host '[ALREADY] lz_orders.script (personal orders + delivery + payment of a client): edits 13 and 14 are in place'
     }
+}
+$script:ordersAt17 = $false
+if (Test-Path -LiteralPath $ordersFile) {
+    if ((Get-CurrentText $ordersFile).Contains('-- COOP: personal orders, step 5b. CLIENT: the map mark of an order is bound to its task')) { $script:ordersAt17 = $true }
 }
 $o = @'
 	points_spawned_for_session = false
@@ -1741,6 +1754,179 @@ end
 '@
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $files15 'lz_orders.script (tasks + tip of a client): hunk 5/5 (end block: tasks and tip of a client)' $n $o $n
+
+# Edit 16: the map mark of a dropbox on a client (by the coordinates of the point; needs the engine functions level.map_add_user_spot/map_remove_user_spot/map_has_user_spot).
+# ADDITIVE: one hunk at the very end of lz_orders.script, nothing of the text of edits 13-15 is changed (their markers stay valid).
+$files16 = $files13
+$o = @'
+function bind_dropbox(object)
+	object:bind_object(lz_nm_order_dropbox_binder(object))
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function bind_dropbox(object)
+	object:bind_object(lz_nm_order_dropbox_binder(object))
+end
+
+-- COOP: personal orders, step 5b. CLIENT: the map mark of a dropbox that has orders of this player. The host marks the box OBJECT (refresh_point_markers);
+-- a client has no A-Life and a mark bound to an object is actual there only while the object is online, so a far dropbox would get no mark. The client puts
+-- the mark by the COORDINATES of the point (the engine functions level.map_add_user_spot / map_remove_user_spot / map_has_user_spot; with an xrGame.dll
+-- that has no such functions there are no marks and everything else works as before).
+function impl.coop_client_sync_marks()
+	local marks = coop_cli.marks
+	if not marks then
+		marks = {}
+		coop_cli.marks = marks
+	end
+	if not db.actor then return end
+	if not level.map_add_user_spot or not level.map_remove_user_spot or not level.map_has_user_spot then return end
+	local counts = {}
+	for _, rec in ipairs(coop_cli.task_records or {}) do
+		if rec.point and rec.point ~= "" then counts[rec.point] = (counts[rec.point] or 0) + 1 end
+	end
+	local here = level.name()
+	for point_id, count in pairs(counts) do
+		local mark = marks[point_id]
+		if mark and (mark.count ~= count or not level.map_has_user_spot(ORDER_SPOT, mark.id)) then
+			level.map_remove_user_spot(ORDER_SPOT, mark.id)
+			marks[point_id] = nil
+			mark = nil
+		end
+		local point = drop_points[point_id]
+		if not mark and point and point.position and point.level == here then
+			local hint = string.format(translate("lz_order_map_hint"), count, point_name(point_id))
+			local spot_id = level.map_add_user_spot(ORDER_SPOT, here, point.position[1], point.position[2], point.position[3], hint)
+			if spot_id and spot_id ~= 65535 then marks[point_id] = { id = spot_id, count = count } end
+		end
+	end
+	for point_id, mark in pairs(marks) do
+		if not counts[point_id] then
+			level.map_remove_user_spot(ORDER_SPOT, mark.id)
+			marks[point_id] = nil
+		end
+	end
+end
+
+-- CLIENT: the marks follow the tasks (the same moments: a new answer of the host and the periodic check)
+impl.coop_client_sync_tasks_base = impl.coop_client_sync_tasks
+function impl.coop_client_sync_tasks()
+	impl.coop_client_sync_tasks_base()
+	impl.coop_client_sync_marks()
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralChain17 $files16 'lz_orders.script (map mark of a client): hunk 1/1 (end block: the map mark of a dropbox on a client (at the end of the file))' $n $o $n
+
+# Edit 17: the map mark of an order on a client is bound to its TASK (the way the host has it in solo). It REPLACES the block of edit 16 (old = that whole block);
+# needs the engine change in GameTask.cpp (a task binds an existing user-defined mark) on top of the functions of edit 16.
+$files17 = $files13
+$o = @'
+function bind_dropbox(object)
+	object:bind_object(lz_nm_order_dropbox_binder(object))
+end
+
+-- COOP: personal orders, step 5b. CLIENT: the map mark of a dropbox that has orders of this player. The host marks the box OBJECT (refresh_point_markers);
+-- a client has no A-Life and a mark bound to an object is actual there only while the object is online, so a far dropbox would get no mark. The client puts
+-- the mark by the COORDINATES of the point (the engine functions level.map_add_user_spot / map_remove_user_spot / map_has_user_spot; with an xrGame.dll
+-- that has no such functions there are no marks and everything else works as before).
+function impl.coop_client_sync_marks()
+	local marks = coop_cli.marks
+	if not marks then
+		marks = {}
+		coop_cli.marks = marks
+	end
+	if not db.actor then return end
+	if not level.map_add_user_spot or not level.map_remove_user_spot or not level.map_has_user_spot then return end
+	local counts = {}
+	for _, rec in ipairs(coop_cli.task_records or {}) do
+		if rec.point and rec.point ~= "" then counts[rec.point] = (counts[rec.point] or 0) + 1 end
+	end
+	local here = level.name()
+	for point_id, count in pairs(counts) do
+		local mark = marks[point_id]
+		if mark and (mark.count ~= count or not level.map_has_user_spot(ORDER_SPOT, mark.id)) then
+			level.map_remove_user_spot(ORDER_SPOT, mark.id)
+			marks[point_id] = nil
+			mark = nil
+		end
+		local point = drop_points[point_id]
+		if not mark and point and point.position and point.level == here then
+			local hint = string.format(translate("lz_order_map_hint"), count, point_name(point_id))
+			local spot_id = level.map_add_user_spot(ORDER_SPOT, here, point.position[1], point.position[2], point.position[3], hint)
+			if spot_id and spot_id ~= 65535 then marks[point_id] = { id = spot_id, count = count } end
+		end
+	end
+	for point_id, mark in pairs(marks) do
+		if not counts[point_id] then
+			level.map_remove_user_spot(ORDER_SPOT, mark.id)
+			marks[point_id] = nil
+		end
+	end
+end
+
+-- CLIENT: the marks follow the tasks (the same moments: a new answer of the host and the periodic check)
+impl.coop_client_sync_tasks_base = impl.coop_client_sync_tasks
+function impl.coop_client_sync_tasks()
+	impl.coop_client_sync_tasks_base()
+	impl.coop_client_sync_marks()
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function bind_dropbox(object)
+	object:bind_object(lz_nm_order_dropbox_binder(object))
+end
+
+-- COOP: personal orders, step 5b. CLIENT: the map mark of an order is bound to its task (the way it is on the host in solo: the mark opens the text of the task).
+-- The host marks the box OBJECT; a client has no A-Life and a mark bound to an object is actual there only while the object is online, so a far dropbox
+-- would get no mark. The client makes a mark by the COORDINATES of the point (the engine functions level.map_add_user_spot / map_remove_user_spot /
+-- map_has_user_spot) and binds its task to it (CGameTask:change_map_location; the engine binds a task to an existing user-defined mark of the same
+-- type and id). With an xrGame.dll that has no such functions there are no marks and everything else works as before.
+function impl.coop_client_sync_marks()
+	local marks = coop_cli.marks
+	if not marks then
+		marks = {}
+		coop_cli.marks = marks
+	end
+	if not db.actor then return end
+	if not level.map_add_user_spot or not level.map_remove_user_spot or not level.map_has_user_spot then return end
+	local here = level.name()
+	local want = {}
+	for _, rec in ipairs(coop_cli.task_records or {}) do
+		want[rec.id] = true
+		local mark = marks[rec.id]
+		if mark and not level.map_has_user_spot(ORDER_SPOT, mark.id) then
+			marks[rec.id] = nil
+			mark = nil
+		end
+		local point = drop_points[rec.point]
+		local game_task = db.actor:get_task(rec.id, true)
+		if not mark and game_task and point and point.position and point.level == here then
+			local spot_id = level.map_add_user_spot(ORDER_SPOT, here, point.position[1], point.position[2], point.position[3], "")
+			if spot_id and spot_id ~= 65535 then
+				marks[rec.id] = { id = spot_id }
+				game_task:change_map_location(ORDER_SPOT, spot_id)
+			end
+		end
+	end
+	for order_id, mark in pairs(marks) do
+		if not want[order_id] then
+			level.map_remove_user_spot(ORDER_SPOT, mark.id)
+			marks[order_id] = nil
+		end
+	end
+end
+
+-- CLIENT: the marks follow the tasks (the same moments: a new answer of the host and the periodic check)
+impl.coop_client_sync_tasks_base = impl.coop_client_sync_tasks
+function impl.coop_client_sync_tasks()
+	impl.coop_client_sync_tasks_base()
+	impl.coop_client_sync_marks()
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files17 'lz_orders.script (map mark bound to the task): hunk 1/1 (end block: the mark of an order bound to its task (replaces the block of edit 16))' $n $o $n
 
 Write-Host ''
 if ($problems -gt 0) {

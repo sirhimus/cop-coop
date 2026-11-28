@@ -601,6 +601,30 @@ u16 map_has_object_spot(u16 id, LPCSTR spot_type)
 	return Level().MapManager().HasMapLocation(spot_type, id);
 }
 
+// COOP: a map mark by coordinates (no object needed). A pure client has no A-Life, a mark bound to an object is actual there only while the object
+// is online, so lz_orders puts the mark of a far dropbox by its coordinates. The id comes from AddUserLocation (a local high range on a client).
+u16 coop_map_add_user_spot(LPCSTR spot_type, LPCSTR level_name, float x, float y, float z, LPCSTR text)
+{
+	Fvector position;
+	position.set(x, y, z);
+	CMapLocation* ml = Level().MapManager().AddUserLocation(spot_type, level_name, position);
+	if (!ml)
+		return u16(-1);
+	if (text && xr_strlen(text))
+		ml->SetHint(text);
+	return ml->ObjectID();
+}
+
+void coop_map_remove_user_spot(LPCSTR spot_type, u16 id)
+{
+	Level().MapManager().RemoveMapLocation(spot_type, id);
+}
+
+bool coop_map_has_user_spot(LPCSTR spot_type, u16 id)
+{
+	return Level().MapManager().HasMapLocation(spot_type, id);
+}
+
 CMapManager* get_map_manager()
 {
 	return &Level().MapManager();
@@ -1713,6 +1737,9 @@ void CLevel::script_register(lua_State *L)
 //-		def("map_add_object_spot_complex",		map_add_object_spot_complex),
 		def("map_remove_object_spot",			map_remove_object_spot),
 		def("map_has_object_spot",				map_has_object_spot),
+		def("map_add_user_spot",				coop_map_add_user_spot),   // COOP: a map mark by coordinates (a client has no A-Life)
+		def("map_remove_user_spot",			coop_map_remove_user_spot),
+		def("map_has_user_spot",				coop_map_has_user_spot),
 		def("map_change_spot_hint",				map_change_spot_hint),
 		def("map_manager",						get_map_manager),
 
