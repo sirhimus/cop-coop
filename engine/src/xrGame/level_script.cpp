@@ -504,6 +504,19 @@ u32 get_time_minutes()
 
 void change_game_time(u32 days, u32 hours, u32 mins)
 {
+	// COOP: time jump. In a coop session Level().Server->game is not game_sv_Single, so the solo code below did nothing and
+	// level.change_game_time (the beacon journey) did not move the clock. The coop world clock is the A-Life clock (game_sv_freemp::GetGameTime),
+	// the server exports it to the clients with every update. Only the host has A-Life; a client has no Level().Server and must not touch it.
+	if (!IsGameTypeSingle())
+	{
+		if (OnServer() && Level().Server && ai().get_alife() && ai().alife().initialized())
+		{
+			u32 coop_value = days*86400+hours*3600+mins*60;
+			g_pGamePersistent->Environment().ChangeGameTime(static_cast<float>(coop_value));
+			ai().get_alife()->time_manager().change_game_time(coop_value*1000);
+		}
+		return;
+	}
 	game_sv_Single	*tpGame = smart_cast<game_sv_Single *>(Level().Server->game);
 	if(tpGame && ai().get_alife())
 	{

@@ -2256,6 +2256,1151 @@ function begin(id)
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $filesTravel 'pf_travel.script (beacon journey on a client): hunk 1/1 (begin: guard)' $n $o $n
 
+# Edit 20: SHARED RADIO BEACONS, step 2 (the same active lz_nm_beacons.script; it applies after edit 18): a client PLACES a beacon (the host creates it at the position of the client, the
+# item of the client is taken when the name is confirmed), a client DESTROYS a beacon by the hold of the use key (the hold runs on the client) and by shooting (the hits are counted on the host,
+# everybody gets the message). ADDITIVE: one block after the block of edit 18, the functions are wrapped. The handlers are registered by patch_beaconnet2.ps1 (coop_net.script).
+$o = @'
+			impl.coop_beacon_log("[coop-beacons] client marks failed: " .. tostring(err))
+		end
+	end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+			impl.coop_beacon_log("[coop-beacons] client marks failed: " .. tostring(err))
+		end
+	end
+end
+
+-- COOP: shared radio beacons, step 2 (a client PLACES a beacon, a client DESTROYS a beacon by the hold of the use key or by shooting). Additive, like step 1: the functions of
+-- the mod and of step 1 are wrapped, nothing of the text above is changed; the state lives in impl.
+-- PLACING: the item of the client is a game object on its machine and a server object on the host. The client sends "bcnput" (item id + its look direction); the HOST creates
+-- the beacon at the position of the client (the host knows it), writes it to the list of the host hero (the shared list), tells the client to open the name dialog (bcnname).
+-- The item of the client is taken only when the client confirms the name (bcnok), or after 60 s; a cancel (bcncancel) removes the beacon and the item stays (the host never has
+-- to create an item inside the inventory of a client). A text for ONE player goes to all clients with the actor id in front (bcnto); every client reads only its own.
+-- DESTROYING: the hold of the use key runs on the client (the tip with the percents is local), the confirmed destroy goes to the host (step 1: bcndel). The hits of the binder
+-- are counted on the host only (a client ignores its own hit callback: it has no A-Life); the host tells everybody when a beacon is destroyed by shooting.
+function impl.coop_placed_map()
+	local map = impl.coop_placed
+	if not map then
+		map = {}
+		impl.coop_placed = map
+		impl.coop_place_at = {}
+	end
+	return map
+end
+
+-- HOST: a text of the game for ONE player (payload: the actor id of the player, the id of a string of the game)
+function impl.coop_tell_player(actor_id, text_id)
+	pcall(function() coop_net.send("bcnto", tostring(actor_id) .. "\29" .. tostring(text_id)) end)
+end
+
+function impl.coop_valid_vertex(v)
+	v = tonumber(v)
+	return v ~= nil and v >= 0 and v < 4294967295
+end
+
+-- HOST: the level vertex and the game vertex for an object put next to the actor object of a client (the host never trusts one source: the A-Life object of the
+-- client, then the host hero as the last resort; the game vertex of another level is never used)
+function impl.coop_vertices(actor_obj, position)
+	local lv, gv = nil, nil
+	pcall(function()
+		if level.vertex_id then
+			local v = level.vertex_id(position)
+			if impl.coop_valid_vertex(v) then lv = v end
+		end
+	end)
+	local server = alife():object(actor_obj:id(), true)
+	if server then
+		if not lv and impl.coop_valid_vertex(server.m_level_vertex_id) then lv = server.m_level_vertex_id end
+		if impl.coop_valid_vertex(server.m_game_vertex_id) then gv = server.m_game_vertex_id end
+	end
+	if not lv then lv = db.actor:level_vertex_id() end
+	if not gv then gv = db.actor:game_vertex_id() end
+	pcall(function()
+		local mine = game_graph():vertex(gv):level_id()
+		local host_level = game_graph():vertex(db.actor:game_vertex_id()):level_id()
+		if mine ~= host_level then gv = db.actor:game_vertex_id() end
+	end)
+	return lv, gv
+end
+
+-- HOST: a client uses the "place a radio point" item (payload: item id, the look direction x and z of the client)
+function coop_on_place(actor_id, payload)
+	if alife() == nil or not db.actor then return end
+	actor_id = tonumber(actor_id)
+	local item_s, dx_s, dz_s = string.match(payload or "", "^(%d+)\29(%-?[%d%.]+)\29(%-?[%d%.]+)$")
+	local item_id = tonumber(item_s)
+	local actor_obj = actor_id and level.object_by_id(actor_id) or nil
+	if not item_id or not actor_obj or not actor_obj:alive() then return end
+	local placed = impl.coop_placed_map()
+	local now = time_global()
+	local last = impl.coop_place_at[actor_id]
+	if last and now - last < 2500 then return end
+	impl.coop_place_at[actor_id] = now
+	for _, rec in pairs(placed) do
+		if rec.item_id == item_id then return end -- this item is already placed, the name dialog is open
+	end
+	local item = alife():object(item_id, true)
+	if not item or tonumber(item.parent_id) ~= actor_id or item:section_name() ~= "lz_nm_radio_beacon" then
+		impl.coop_tell_player(actor_id, "lz_nm_action_requires_inventory")
+		return
+	end
+	local dx, dz = tonumber(dx_s) or 1, tonumber(dz_s) or 0
+	local length = math.sqrt(dx * dx + dz * dz)
+	if length > 0.001 then dx, dz = dx / length, dz / length else dx, dz = 1, 0 end
+	local actor_position = actor_obj:position()
+	local position = vector():set(actor_position.x + dx * 1.5, actor_position.y, actor_position.z + dz * 1.5)
+	-- the same ground probe as in the solo placement, the client actor is ignored
+	local ground_ray = ray_pick()
+	ground_ray:set_flags(3)
+	ground_ray:set_range(6)
+	ground_ray:set_ignore_object(actor_obj)
+	ground_ray:set_position(vector():set(position.x, actor_position.y + 2, position.z))
+	ground_ray:set_direction(vector():set(0, -1, 0))
+	if ground_ray:query() then
+		position.y = actor_position.y + 2 - ground_ray:get_distance() - 0.02
+	else
+		position.y = actor_position.y - 0.02
+	end
+	local lv, gv = impl.coop_vertices(actor_obj, position)
+	local object = alife():create("lz_nm_radio_beacon_world", position, lv, gv)
+	if not object then
+		impl.coop_tell_player(actor_id, "lz_nm_beacon_place_failed")
+		return
+	end
+	object.angle = vector():set(0, math.atan2(dx, dz), 0)
+	local ids = impl.load_beacon_ids()
+	table.insert(ids, object.id)
+	impl.save_beacon_ids(ids)
+	xr_logic.pstor_store(db.actor, BEACON_NAME_PREFIX .. tostring(object.id), impl.generated_beacon_name())
+	placed[object.id] = { actor = actor_id, item_id = item_id, at = now }
+	impl.refresh_beacon_marker(true)
+	impl.coop_host_resend()
+	impl.coop_beacon_log(string.format("[coop-beacons] client place: actor=%s item=%s beacon=%s lv=%s gv=%s", tostring(actor_id), tostring(item_id), tostring(object.id), tostring(lv), tostring(gv)))
+	pcall(function() coop_net.send("bcnname", tostring(actor_id) .. "\29" .. tostring(object.id)) end)
+end
+
+-- HOST: the placing of a client is final: the item of the client is taken (once)
+function impl.coop_finish_place(id)
+	local placed = impl.coop_placed_map()
+	local rec = placed[id]
+	if not rec then return false end
+	placed[id] = nil
+	local item = alife():object(rec.item_id, true)
+	if item and tonumber(item.parent_id) == rec.actor and item:section_name() == "lz_nm_radio_beacon" then
+		alife():release(item, true)
+	end
+	return true
+end
+
+function coop_on_confirm(actor_id, payload)
+	if alife() == nil or not db.actor then return end
+	local id = tonumber(payload)
+	local rec = id and impl.coop_placed_map()[id] or nil
+	if not rec or rec.actor ~= tonumber(actor_id) then return end
+	impl.coop_finish_place(id)
+end
+
+-- HOST: the client cancelled the name dialog: the beacon goes away, the item of the client was never taken
+function coop_on_cancel(actor_id, payload)
+	if alife() == nil or not db.actor then return end
+	actor_id = tonumber(actor_id)
+	local id = tonumber(payload)
+	local placed = impl.coop_placed_map()
+	local rec = id and placed[id] or nil
+	if not rec or rec.actor ~= actor_id then return end
+	placed[id] = nil
+	local object = alife():object(id, true)
+	impl.clear_beacon(id)
+	if object and object:section_name() == "lz_nm_radio_beacon_world" then alife():release(object, true) end
+	impl.refresh_beacon_marker(true)
+	impl.coop_tell_player(actor_id, "lz_nm_beacon_place_cancelled")
+	impl.coop_host_resend()
+end
+
+-- HOST: a placing nobody confirmed for 60 s (the client left, the dialog did not open) is final, as in solo
+function impl.coop_place_tick(now)
+	for id, rec in pairs(impl.coop_placed_map()) do
+		if now - rec.at > 60000 then impl.coop_finish_place(id) end
+	end
+end
+
+impl.coop_step1_update_marker = update_marker
+function update_marker(now)
+	impl.coop_step1_update_marker(now)
+	if alife() ~= nil and impl.coop_placed and next(impl.coop_placed) ~= nil then pcall(impl.coop_place_tick, now) end
+end
+
+-- HOST: a beacon destroyed by hits (shooting, knife, explosion) is destroyed for everybody: the same message to all, the new list to all
+impl.coop_base_handle_hit = handle_binder_hit
+function handle_binder_hit(binder, object, amount, who)
+	if alife() == nil then return end -- CLIENT: the hits are counted on the host (a client has no A-Life)
+	local id = object and object:id() or nil
+	local had = id ~= nil and impl.has_beacon_id(id)
+	impl.coop_base_handle_hit(binder, object, amount, who)
+	if had and not impl.has_beacon_id(id) then
+		local knife_hits = math.floor((binder.hits or 0) / 16)
+		pcall(function()
+			coop_net.send("bcnmsg", knife_hits >= 2 and "lz_nm_beacon_deactivated" or "lz_nm_beacon_destroyed")
+		end)
+		impl.coop_placed_map()[id] = nil
+		impl.coop_host_resend()
+	end
+end
+
+-- CLIENT: a text for this player only
+function coop_on_message_to(payload)
+	if alife() ~= nil or not db.actor then return end
+	local who, text = string.match(payload or "", "^(%d+)\29(.+)$")
+	if who and text and tonumber(who) == db.actor:id() then core.message(text) end
+end
+
+-- CLIENT: the host created the beacon of this player: the name dialog opens when the list with this beacon came (or after 4 s)
+function coop_on_name_request(payload)
+	if alife() ~= nil or not db.actor then return end
+	local who, id = string.match(payload or "", "^(%d+)\29(%d+)$")
+	if who and tonumber(who) == db.actor:id() then
+		local cli = impl.coop_cli()
+		cli.name_id = tonumber(id)
+		cli.name_since = time_global()
+	end
+end
+
+-- CLIENT: the use of the item: the host places the beacon (step 1 had a message here)
+impl.coop_step1_place_beacon = place_beacon
+function place_beacon(item)
+	if alife() ~= nil then return impl.coop_step1_place_beacon(item) end
+	if not item or not db.actor then return false end
+	local cli = impl.coop_cli()
+	local now = time_global()
+	if cli.put_at and now - cli.put_at < 2500 then return false end
+	cli.put_at = now
+	local direction = db.actor:direction()
+	pcall(function()
+		coop_net.send_host("bcnput", tostring(item:id()) .. "\29" .. string.format("%.4f\29%.4f", direction.x, direction.z))
+	end)
+	return false
+end
+
+-- CLIENT: the name dialog of a placed beacon: Save = the name goes to the host (step 1) and the placing is confirmed, Cancel = the host removes the beacon
+impl.coop_base_confirm_install = confirm_beacon_install
+function confirm_beacon_install(id)
+	if alife() ~= nil then return impl.coop_base_confirm_install(id) end
+	id = tonumber(id)
+	if not id then return false end
+	pcall(function() coop_net.send_host("bcnok", tostring(id)) end)
+	core.message("lz_nm_beacon_placed")
+	return true
+end
+
+impl.coop_base_cancel_install = cancel_beacon_install
+function cancel_beacon_install(id)
+	if alife() ~= nil then return impl.coop_base_cancel_install(id) end
+	id = tonumber(id)
+	if not id then return false end
+	pcall(function() coop_net.send_host("bcncancel", tostring(id)) end)
+	return true
+end
+
+-- CLIENT: what the facade does every frame on the host (the hold of the use key, the dialogs); the facade does not run its update chain on a client
+function impl.coop_client_dispatch_ui()
+	local requests = take_ui_requests()
+	if not requests then return end
+	local pda = lz_new_mechanics_pda
+	if requests.refresh and pda and pda.refresh_beacon_ui then pda.refresh_beacon_ui() end
+	if requests.destroy_confirmation_id and pda and pda.show_beacon_destroy_confirmation then
+		pda.show_beacon_destroy_confirmation(requests.destroy_confirmation_id)
+	end
+	if requests.name_dialog_id then
+		local opened = false
+		if pda and pda.show_beacon_name_dialog then
+			get_hud():HideActorMenu()
+			opened = pda.show_beacon_name_dialog(requests.name_dialog_id, true)
+		end
+		if not opened then confirm_beacon_install(requests.name_dialog_id) end
+	end
+end
+
+function impl.coop_client_frame(now)
+	impl.update_beacon_hold(now)
+	local cli = impl.coop_cli()
+	if cli.name_id then
+		local ready = false
+		for _, b in ipairs(cli.list) do
+			if b.id == cli.name_id then ready = true end
+		end
+		if ready or now - (cli.name_since or now) > 4000 then
+			state.ui_name_dialog_id = cli.name_id
+			cli.name_id = nil
+		end
+	end
+	impl.coop_client_dispatch_ui()
+end
+
+impl.coop_step1_client_update = coop_client_update
+function coop_client_update()
+	impl.coop_step1_client_update()
+	if alife() ~= nil or not db.actor then return end
+	local ok, err = pcall(impl.coop_client_frame, time_global())
+	if not ok and not impl.coop_frame_err then
+		impl.coop_frame_err = true
+		impl.coop_beacon_log("[coop-beacons] client frame failed: " .. tostring(err))
+	end
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 2): hunk 1/1 (end block: placing by a client, hold-use and shooting)' $n $o $n
+
+# Edit 21: SHARED RADIO BEACONS, step 2b (the same active lz_nm_beacons.script; it applies after edit 20): the text "the radio point is placed" of a client comes from the host.
+# ADDITIVE: one block after the block of edit 20, the functions are wrapped.
+$o = @'
+		impl.coop_beacon_log("[coop-beacons] client frame failed: " .. tostring(err))
+	end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+		impl.coop_beacon_log("[coop-beacons] client frame failed: " .. tostring(err))
+	end
+end
+
+-- COOP: shared radio beacons, step 2b. The text "the radio point is placed" for a client comes from the HOST (bcnto, the path that already works for the other texts); the client does not make
+-- it itself (it was not shown there). Additive: wrappers of the functions of step 2.
+impl.coop_step2_on_confirm = coop_on_confirm
+function coop_on_confirm(actor_id, payload)
+	local id = tonumber(payload)
+	local rec = id and impl.coop_placed_map()[id] or nil
+	local mine = rec ~= nil and rec.actor == tonumber(actor_id)
+	impl.coop_step2_on_confirm(actor_id, payload)
+	if mine and alife() ~= nil then impl.coop_tell_player(actor_id, "lz_nm_beacon_placed") end
+end
+
+impl.coop_step2_confirm_install = confirm_beacon_install
+function confirm_beacon_install(id)
+	if alife() ~= nil then return impl.coop_step2_confirm_install(id) end
+	id = tonumber(id)
+	if not id then return false end
+	pcall(function() coop_net.send_host("bcnok", tostring(id)) end)
+	return true
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 2b): hunk 1/1 (end block: the text "placed" from the host)' $n $o $n
+
+# Edit 22: SHARED RADIO BEACONS, step 3 (the same active lz_nm_beacons.script; it applies after edit 21): the GROUP beacon journey in a coop session (the legacy mode; the host decides, every machine checks itself, every player moves itself). ADDITIVE: one block after the block of edit 21.
+$o = @'
+impl.coop_step2_confirm_install = confirm_beacon_install
+function confirm_beacon_install(id)
+	if alife() ~= nil then return impl.coop_step2_confirm_install(id) end
+	id = tonumber(id)
+	if not id then return false end
+	pcall(function() coop_net.send_host("bcnok", tostring(id)) end)
+	return true
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+impl.coop_step2_confirm_install = confirm_beacon_install
+function confirm_beacon_install(id)
+	if alife() ~= nil then return impl.coop_step2_confirm_install(id) end
+	id = tonumber(id)
+	if not id then return false end
+	pcall(function() coop_net.send_host("bcnok", tostring(id)) end)
+	return true
+end
+
+-- COOP: shared radio beacons, step 3 (the GROUP beacon journey, the legacy mode: fade, 2 s, teleport, game time, wear). The journey window of ~pf-travel needs the pause of the game, which a coop
+-- session does not have (CGamePersistent::CanBePaused), so in coop every journey is this one. Additive: nothing of the text above is changed; the state lives in impl.
+-- ANY player may start it (the host or a client: bcntrip). The HOST decides: the beacon exists, the shared cooldown (the hero pstor of the host, as in solo) is over, ALL living players stand
+-- within a radius of the player who starts it. Then every machine checks ITSELF (bleeding, radiation, overload, vehicle: bcntp -> bcnrdy), and when everybody is ready the host finds one safe landing
+-- per player around the beacon and sends them (bcntg). Every player fades, 2 s later teleports itself (a client moves its own actor: there is no engine way to move a remote player), wears its own
+-- equipment and gets the message "travel complete" (which starts the cooldown message, ~pf-travel hooks it). The host changes the game time and the weather once. Not yet: a journey by vehicle,
+-- the events of the road. The texts "Co-op: ..." are English for now.
+impl.COOP_GROUP_RADIUS = 5
+impl.COOP_PREPARE_MS = 4000
+
+-- a session of coop = the registry of the players exists (coop_actor.script is loaded by the binder of the mp actor)
+function coop_active()
+	local module = rawget(_G, "coop_actor")
+	if not module or not module.players then return false end
+	local ok, players = pcall(module.players)
+	return ok and type(players) == "table" and next(players) ~= nil
+end
+
+-- HOST: a text of the game (or an English text) for everybody / for one player
+function impl.coop_say_all(text)
+	core.message(text)
+	pcall(function() coop_net.send("bcnmsg", text) end)
+end
+
+function impl.coop_say(actor_id, text)
+	if db.actor and tonumber(actor_id) == db.actor:id() then
+		core.message(text)
+	else
+		impl.coop_tell_player(actor_id, text)
+	end
+end
+
+-- the cooldown note, the same news as ~pf-travel makes (the text is made on the machine that shows it: its own language)
+function impl.coop_cooldown_note(text)
+	pcall(function()
+		xr_sound.set_sound_play(db.actor:id(), "pda_tips")
+		db.actor:give_game_news(game.translate_string("st_tip"), text, "pf_actor_thought_icon", 0, 7000, 0)
+	end)
+end
+
+-- CLIENT: a formatted text (payload: the id of a string with one %d, the number)
+function coop_on_message_n(payload)
+	if alife() ~= nil or not db.actor then return end
+	local id, n = string.match(payload or "", "^([^\29]+)\29(%d+)$")
+	if id then impl.coop_cooldown_note(string.format(game.translate_string(id), tonumber(n))) end
+end
+
+-- HOST: the shared cooldown; true = the journey is not allowed now (everybody gets the note)
+function impl.coop_say_cooldown()
+	local module = rawget(_G, "pf_travel_cooldown")
+	if not module or not module.remaining then return false end
+	local value, kind = module.remaining()
+	if not value or value <= 0 then return false end
+	local id = kind == "encounter" and "pf_travel_cooldown_dialog" or "pf_travel_cooldown_blocked"
+	local minutes = math.ceil(value / 60)
+	impl.coop_cooldown_note(string.format(game.translate_string(id), minutes))
+	pcall(function() coop_net.send("bcnmsgn", id .. "\29" .. tostring(minutes)) end)
+	return true
+end
+
+-- every living player the host knows (id, game object), ordered by id; the host hero is always in the list
+function impl.coop_players_alive()
+	local list, seen = {}, {}
+	local module = rawget(_G, "coop_actor")
+	local ok, map = pcall(function() return module.players() end)
+	if ok and type(map) == "table" then
+		for id, obj in pairs(map) do
+			local alive = false
+			pcall(function() alive = obj:alive() end)
+			if alive then
+				table.insert(list, { id = tonumber(id), obj = obj })
+				seen[tonumber(id)] = true
+			end
+		end
+	end
+	if db.actor and db.actor:alive() and not seen[db.actor:id()] then
+		table.insert(list, { id = db.actor:id(), obj = db.actor })
+	end
+	table.sort(list, function(a, b) return a.id < b.id end)
+	return list
+end
+
+-- EVERY machine: may this player go now? (the same conditions as in solo; a vehicle is not supported yet)
+function impl.coop_travel_check()
+	local actor = db.actor
+	if not actor or not actor:alive() then return false, "Co-op: you cannot travel now." end
+	if actor.IsInCar and actor:IsInCar() then
+		return false, "Co-op: leave the vehicle first (a journey by vehicle is not ready yet)."
+	end
+	if actor.bleeding > 0 then return false, "lz_nm_beacon_bleeding" end
+	if actor.radiation > 0.10 then return false, "lz_nm_beacon_radiation" end
+	local ok, weight, maximum = pcall(function() return pf_travel_route.capacity(actor) end)
+	if ok and weight and maximum and weight >= maximum then return false, "pf_travel_overloaded" end
+	return true, ""
+end
+
+function impl.coop_fade()
+	pcall(function() get_hud():HidePdaMenu() end)
+	pcall(function()
+		if ixray_fadefx and ixray_fadefx.travel_effect then
+			ixray_fadefx.travel_effect()
+		else
+			level.add_complex_effector("fade_in_out", 105183)
+		end
+	end)
+end
+
+-- the entry of ~pf-travel (begin): the host starts at once, a client asks the host
+function coop_travel_request(id)
+	id = tonumber(id)
+	if not id or not db.actor then return false end
+	if alife() == nil then
+		pcall(function() coop_net.send_host("bcntrip", tostring(id)) end)
+		return true
+	end
+	return impl.coop_travel_start(db.actor:id(), id)
+end
+
+function coop_on_travel_request(actor_id, payload)
+	if alife() == nil or not db.actor then return end
+	impl.coop_travel_start(tonumber(actor_id), tonumber(payload))
+end
+
+-- HOST: the checks that need no answer of the others, then the question to everybody
+function impl.coop_travel_start(init_id, beacon_id)
+	local now = time_global()
+	local running = impl.coop_trip
+	if running then
+		if now - running.at < 15000 then
+			impl.coop_say(init_id, "Co-op: a journey is already being prepared.")
+			return false
+		end
+		impl.coop_trip = nil
+	end
+	local object = beacon_id and alife():object(beacon_id, true) or nil
+	if not object or object:section_name() ~= "lz_nm_radio_beacon_world" or not impl.has_beacon_id(beacon_id) then
+		impl.coop_say(init_id, "lz_nm_beacon_destroyed")
+		return false
+	end
+	if impl.coop_say_cooldown() then return false end
+	local players = impl.coop_players_alive()
+	local init
+	for _, p in ipairs(players) do
+		if p.id == init_id then init = p end
+	end
+	if not init then return false end
+	local ip = init.obj:position()
+	for _, p in ipairs(players) do
+		local pp = p.obj:position()
+		local dx, dy, dz = pp.x - ip.x, pp.y - ip.y, pp.z - ip.z
+		if math.sqrt(dx * dx + dy * dy + dz * dz) > impl.COOP_GROUP_RADIUS then
+			impl.coop_say_all(string.format("Co-op: the whole group must stand within %d m of the player who starts the journey (too far: %s).", impl.COOP_GROUP_RADIUS, tostring(p.obj:name())))
+			return false
+		end
+	end
+	local bp = object.position
+	local dx, dy, dz = bp.x - ip.x, bp.y - ip.y, bp.z - ip.z
+	local distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+	if distance < 1 then
+		impl.coop_say(init_id, "lz_nm_beacon_too_close")
+		return false
+	end
+	impl.coop_trip_no = (impl.coop_trip_no or 0) + 1
+	local trip = { no = impl.coop_trip_no, beacon = beacon_id, init = init_id, group = {}, replies = {}, at = now,
+		deadline = now + impl.COOP_PREPARE_MS, phase = "prepare", distance = distance }
+	local ids = {}
+	for _, p in ipairs(players) do
+		trip.group[p.id] = p
+		table.insert(ids, tostring(p.id))
+	end
+	impl.coop_trip = trip
+	pcall(function() coop_net.send("bcntp", string.format("%d\29%d\29%s", trip.no, beacon_id, table.concat(ids, ","))) end)
+	if trip.group[db.actor:id()] then
+		local ok, reason = impl.coop_travel_check()
+		trip.replies[db.actor:id()] = { ok = ok, reason = reason }
+	end
+	return true
+end
+
+-- CLIENT: the host asks everybody in the group whether it can go
+function coop_on_trip_prepare(payload)
+	if alife() ~= nil or not db.actor then return end
+	local no_s, beacon_s, ids = string.match(payload or "", "^(%d+)\29(%d+)\29([%d,]*)$")
+	if not no_s then return end
+	local mine = false
+	for token in string.gmatch(ids, "%d+") do
+		if tonumber(token) == db.actor:id() then mine = true end
+	end
+	if not mine then return end
+	local ok, reason = impl.coop_travel_check()
+	pcall(function() coop_net.send_host("bcnrdy", no_s .. "\29" .. (ok and "1" or "0") .. "\29" .. tostring(reason or "")) end)
+end
+
+-- HOST: the answer of a client
+function coop_on_trip_ready(actor_id, payload)
+	if alife() == nil or not db.actor then return end
+	local no_s, ok_s, reason = string.match(payload or "", "^(%d+)\29([01])\29(.*)$")
+	local trip = impl.coop_trip
+	actor_id = tonumber(actor_id)
+	if not trip or trip.phase ~= "prepare" or tonumber(no_s) ~= trip.no or not trip.group[actor_id] then return end
+	trip.replies[actor_id] = { ok = ok_s == "1", reason = reason }
+end
+
+-- HOST: the landings: one safe place per player around the beacon, at least 1.2 m from each other (the search of the solo journey, but it does not stop at the first one)
+function impl.coop_find_landings(object, count)
+	local probe = ray_pick()
+	probe:set_flags(rq_target.rqtStatic)
+	local beacon_position = object.position
+	local result = {}
+	local function take(point)
+		for _, q in ipairs(result) do
+			local dx, dz = q.x - point.x, q.z - point.z
+			if dx * dx + dz * dz < 1.44 and math.abs(q.y - point.y) < 1.5 then return end
+		end
+		table.insert(result, point)
+	end
+	local anchor
+	local id = object.m_level_vertex_id
+	if id and level.valid_vertex_id(id) and level.is_accessible_vertex_id(id) then
+		local point = level.vertex_position(id)
+		local dx, dz = point.x - beacon_position.x, point.z - beacon_position.z
+		local distance_sqr = dx * dx + dz * dz
+		if distance_sqr >= BEACON_LANDING.min_radius_sqr and distance_sqr <= BEACON_LANDING.max_radius_sqr and
+			math.abs(point.y - beacon_position.y) <= BEACON_LANDING.max_height_difference then
+			anchor = point
+			local destination = impl.beacon_landing_candidate(probe, point, beacon_position, object.id, anchor)
+			if destination then take(destination) end
+		end
+	end
+	for _, radius in ipairs(BEACON_LANDING.radii) do
+		for _, direction in ipairs(BEACON_LANDING.directions) do
+			if #result >= count then return result end
+			local point = vector():set(beacon_position.x + direction[1] * radius, beacon_position.y, beacon_position.z + direction[2] * radius)
+			local destination = impl.beacon_landing_candidate(probe, point, beacon_position, object.id, anchor)
+			if destination then take(destination) end
+		end
+	end
+	return result
+end
+
+-- HOST: everybody answered "ready": the journey goes
+function impl.coop_trip_launch(trip, now)
+	local object = alife():object(trip.beacon, true)
+	if not object then
+		impl.coop_say_all("lz_nm_beacon_destroyed")
+		impl.coop_trip = nil
+		return
+	end
+	local count = 0
+	for _ in pairs(trip.group) do count = count + 1 end
+	local ok, landings = pcall(impl.coop_find_landings, object, count)
+	if not ok or not landings or #landings < count then
+		impl.coop_beacon_log(string.format("[coop-beacons] journey: no landings for %d players (%s)", count, tostring(ok and (landings and #landings) or landings)))
+		impl.coop_say_all("lz_nm_beacon_no_safe_landing")
+		impl.coop_trip = nil
+		return
+	end
+	local order = { trip.init }
+	local others = {}
+	for id in pairs(trip.group) do
+		if id ~= trip.init then table.insert(others, id) end
+	end
+	table.sort(others)
+	for _, id in ipairs(others) do table.insert(order, id) end
+	local hours, damage = impl.travel_cost(trip.distance)
+	trip.whole_hours = math.floor(hours)
+	trip.minutes = math.floor((hours - trip.whole_hours) * 60 + 0.5)
+	trip.damage = damage
+	trip.dest = {}
+	local records = {}
+	for i, id in ipairs(order) do
+		local p = landings[i]
+		trip.dest[id] = p
+		table.insert(records, string.format("%d,%.3f,%.3f,%.3f", id, p.x, p.y, p.z))
+	end
+	trip.phase = "go"
+	trip.due = now + BEACON_TRAVEL_DELAY_MS
+	impl.coop_beacon_log(string.format("[coop-beacons] journey %d: %d player(s) to beacon %s, %.0f m, %dh%dm", trip.no, count, tostring(trip.beacon), trip.distance, trip.whole_hours, trip.minutes))
+	pcall(function() coop_net.send("bcntg", string.format("%d\29%.5f\29%s", trip.no, damage, table.concat(records, "\30"))) end)
+	if trip.group[db.actor:id()] then impl.coop_fade() end
+end
+
+-- HOST: the time of the journey is over: the host moves itself and changes the time and the weather once
+function impl.coop_trip_finish(trip)
+	impl.coop_trip = nil
+	local mine = trip.dest[db.actor:id()]
+	if mine then pcall(impl.damage_travel_equipment, trip.damage) end
+	level.change_game_time(0, trip.whole_hours, trip.minutes)
+	if surge_manager and surge_manager.get_surge_manager then
+		surge_manager.get_surge_manager().time_forwarded = true
+	end
+	if psi_storm_manager and psi_storm_manager.get_psi_storm_manager then
+		psi_storm_manager.get_psi_storm_manager().time_forwarded = true
+	end
+	if level_weathers and level_weathers.get_weather_manager then
+		level_weathers.get_weather_manager():forced_weather_change()
+	end
+	if mine then
+		db.actor:set_actor_position(mine)
+		core.message("lz_nm_beacon_travel_complete")
+		core.refresh_actor_menu()
+	else
+		-- the host hero holds the shared cooldown: it starts even when the host itself did not travel (dead, away)
+		local cooldown = rawget(_G, "pf_travel_cooldown")
+		if cooldown and cooldown.start then pcall(cooldown.start) end
+	end
+end
+
+-- HOST: every frame (with the marker work): the answers, the cancel, the end of the journey
+function impl.coop_trip_tick(now)
+	local trip = impl.coop_trip
+	if not trip then return end
+	if trip.phase == "prepare" then
+		local missing, failed
+		for id, p in pairs(trip.group) do
+			local r = trip.replies[id]
+			if not r then
+				missing = missing or p
+			elseif not r.ok then
+				failed = failed or { id = id, reason = r.reason }
+			end
+		end
+		if failed then
+			impl.coop_say(failed.id, failed.reason)
+			impl.coop_say_all("Co-op: the journey was cancelled: a player cannot go now.")
+			impl.coop_trip = nil
+		elseif missing then
+			if now >= trip.deadline then
+				impl.coop_say_all("Co-op: the journey was cancelled: no answer from " .. tostring(missing.obj:name()) .. ".")
+				impl.coop_trip = nil
+			end
+		else
+			impl.coop_trip_launch(trip, now)
+		end
+	elseif trip.phase == "go" and now >= trip.due then
+		impl.coop_trip_finish(trip)
+	end
+end
+
+impl.coop_step3_update_marker = update_marker
+function update_marker(now)
+	impl.coop_step3_update_marker(now)
+	if alife() ~= nil and impl.coop_trip then
+		local ok, err = pcall(impl.coop_trip_tick, now)
+		if not ok then
+			impl.coop_trip = nil
+			impl.coop_beacon_log("[coop-beacons] journey tick failed: " .. tostring(err))
+		end
+	end
+end
+
+-- CLIENT: the host sent the landings: this player fades and is moved 2 s later
+function coop_on_trip_go(payload)
+	if alife() ~= nil or not db.actor then return end
+	local no_s, damage_s, records = string.match(payload or "", "^(%d+)\29([%d%.]+)\29(.*)$")
+	if not no_s then return end
+	for rec in string.gmatch(records .. "\30", "([^\30]*)\30") do
+		local id, x, y, z = string.match(rec, "^(%d+),(%-?[%d%.]+),(%-?[%d%.]+),(%-?[%d%.]+)$")
+		if id and tonumber(id) == db.actor:id() then
+			impl.coop_cli().go = { due = time_global() + BEACON_TRAVEL_DELAY_MS, x = tonumber(x), y = tonumber(y), z = tonumber(z), damage = tonumber(damage_s) }
+			impl.coop_fade()
+			return
+		end
+	end
+end
+
+-- CLIENT: the moment of the move
+function impl.coop_client_travel_frame(now)
+	local cli = impl.coop_cli()
+	local go = cli.go
+	if not go or now < go.due then return end
+	cli.go = nil
+	pcall(impl.damage_travel_equipment, go.damage)
+	db.actor:set_actor_position(vector():set(go.x, go.y, go.z))
+	core.message("lz_nm_beacon_travel_complete")
+	pcall(core.refresh_actor_menu)
+end
+
+impl.coop_step3_client_update = coop_client_update
+function coop_client_update()
+	impl.coop_step3_client_update()
+	if alife() ~= nil or not db.actor then return end
+	local ok, err = pcall(impl.coop_client_travel_frame, time_global())
+	if not ok and not impl.coop_travel_err then
+		impl.coop_travel_err = true
+		impl.coop_beacon_log("[coop-beacons] client journey failed: " .. tostring(err))
+	end
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 3): hunk 1/1 (end block: the group journey)' $n $o $n
+
+# Edit 23: ~pf-travel/pf_travel.script: in a coop session the journey is the group journey of lz_nm_beacons (the window of the journey needs the pause of the game). ADDITIVE: at the end of the file, after the block of edit 19 nothing is moved.
+$o = @'
+    state.registered=true
+end
+on_game_start()
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    state.registered=true
+end
+on_game_start()
+
+-- COOP: the beacon journey in a coop session. The journey window needs the pause of the game, which a coop session does not have (CGamePersistent::CanBePaused is false), so every journey
+-- there is the GROUP journey of lz_nm_beacons (coop_travel_request: the host decides, a client asks the host). Outside coop nothing changes: the begin above runs.
+state.coop_solo_begin=begin
+function begin(id)
+    if lz_nm_beacons and lz_nm_beacons.coop_active and lz_nm_beacons.coop_active() then
+        return lz_nm_beacons.coop_travel_request(id)
+    end
+    return state.coop_solo_begin(id)
+end
+lz_nm_beacons.travel_to_beacon=begin
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesTravel 'pf_travel.script (group journey in coop): hunk 1/1 (end of the file)' $n $o $n
+
+# Edit 24: SHARED RADIO BEACONS, step 3b (the same active lz_nm_beacons.script; it applies after edit 22): the cooldown of a client counted by its own steady clock from the seconds of the host (bcncd), the list of the beacons found again after the death of the host. ADDITIVE: one block after the block of edit 22.
+$o = @'
+impl.coop_step3_client_update = coop_client_update
+function coop_client_update()
+	impl.coop_step3_client_update()
+	if alife() ~= nil or not db.actor then return end
+	local ok, err = pcall(impl.coop_client_travel_frame, time_global())
+	if not ok and not impl.coop_travel_err then
+		impl.coop_travel_err = true
+		impl.coop_beacon_log("[coop-beacons] client journey failed: " .. tostring(err))
+	end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+impl.coop_step3_client_update = coop_client_update
+function coop_client_update()
+	impl.coop_step3_client_update()
+	if alife() ~= nil or not db.actor then return end
+	local ok, err = pcall(impl.coop_client_travel_frame, time_global())
+	if not ok and not impl.coop_travel_err then
+		impl.coop_travel_err = true
+		impl.coop_beacon_log("[coop-beacons] client journey failed: " .. tostring(err))
+	end
+end
+
+-- COOP: shared radio beacons, step 3b (fixes after the first test of the group journey). Additive: nothing of the text above is changed; the state lives in impl.
+-- (1) THE COOLDOWN OF A CLIENT. ~pf-travel counts it in the GAME time of the machine (game.get_game_time) and keeps it in the hero storage of the machine. On a client that clock
+-- did not run (the cooldown stood still at 30 min), and the HOST is the one that decides whether a journey may start anyway. So the host sends the seconds left (bcncd, after the
+-- journey) and the client counts them by its own steady clock (time_global); pf_travel_cooldown.remaining on a client answers from that, and ignores the stale local value
+-- (the "encounter" breath of the solo code stays as it was). A late joiner sees no cooldown in the tab; the host still refuses the journey.
+function coop_on_cooldown(payload)
+	if alife() ~= nil or not db.actor then return end
+	local seconds, kind = string.match(payload or "", "^([%d%.]+)\29([%a_]*)$")
+	seconds = tonumber(seconds)
+	if not seconds then return end
+	if seconds <= 0 then
+		impl.coop_cd = nil
+	else
+		impl.coop_cd = { at = time_global() + seconds * 1000, kind = (kind ~= nil and kind ~= "") and kind or "travel" }
+	end
+end
+
+function impl.coop_cd_clock_install()
+	if impl.coop_cd_installed then return end
+	local module = rawget(_G, "pf_travel_cooldown")
+	if not module or not module.remaining then return end
+	impl.coop_cd_installed = true
+	local base_remaining = module.remaining
+	module.remaining = function(...)
+		if alife() == nil and db.actor then
+			local cd = impl.coop_cd
+			if cd then
+				local left = (cd.at - time_global()) / 1000
+				if left > 0 then return left, cd.kind end
+				impl.coop_cd = nil
+			end
+			local value, kind = base_remaining(...)
+			if kind == "encounter" and value and value > 0 then return value, kind end
+			return 0
+		end
+		return base_remaining(...)
+	end
+end
+
+-- HOST: after the journey the host tells the clients how long the cooldown is (it was started by the message "travel complete", see ~pf-travel)
+impl.coop_step4_trip_finish = impl.coop_trip_finish
+function impl.coop_trip_finish(trip)
+	impl.coop_step4_trip_finish(trip)
+	pcall(function()
+		local module = rawget(_G, "pf_travel_cooldown")
+		if not module or not module.remaining then return end
+		local value, kind = module.remaining()
+		if value and value > 0 then
+			coop_net.send("bcncd", string.format("%.1f\29%s", value, tostring(kind or "travel")))
+		end
+	end)
+end
+
+impl.coop_step4_client_update = coop_client_update
+function coop_client_update()
+	impl.coop_step4_client_update()
+	if alife() ~= nil then return end
+	local ok, err = pcall(impl.coop_cd_clock_install)
+	if not ok and not impl.coop_cd_err then
+		impl.coop_cd_err = true
+		impl.coop_beacon_log("[coop-beacons] cooldown clock failed: " .. tostring(err))
+	end
+end
+
+-- (2) THE LIST AFTER THE DEATH OF THE HOST. The list and the names of the beacons are kept in the storage of the HOST hero; a hero that is born again has an empty one, and the list
+-- "was discovered" flag stopped the search of the beacons of the world: the beacons stayed in the world, but not in the tab of anybody. Now the host remembers the names, and when
+-- the hero is new (or the list is empty while it was not) the list is found again from the beacons of the world and the names are put back.
+function impl.coop_persist_tick(now)
+	local actor = db.actor
+	if not actor or alife() == nil then return end
+	local mirror = impl.coop_mirror
+	if not mirror then
+		mirror = { names = {}, had = 0, next_at = 0 }
+		impl.coop_mirror = mirror
+	end
+	if now < mirror.next_at then return end
+	mirror.next_at = now + 1000
+	local aid = actor:id()
+	local current = impl.load_beacon_ids()
+	local renewed = mirror.actor_id ~= nil and mirror.actor_id ~= aid
+	if renewed or (#current == 0 and mirror.had > 0) then
+		state.beacon_discovery_done = false
+		current = impl.ensure_beacon_ids_discovered()
+		local restored = 0
+		for _, id in ipairs(current) do
+			local name = mirror.names[id]
+			if name and name ~= "" then
+				xr_logic.pstor_store(actor, BEACON_NAME_PREFIX .. tostring(id), name)
+				restored = restored + 1
+			end
+		end
+		impl.coop_host_resend()
+		impl.coop_beacon_log(string.format("[coop-beacons] hero storage was empty (renewed=%s): %d beacon(s) found in the world, %d name(s) restored", tostring(renewed), #current, restored))
+	end
+	mirror.actor_id = aid
+	mirror.had = #current
+	for _, id in ipairs(current) do
+		local name = tostring(xr_logic.pstor_retrieve(actor, BEACON_NAME_PREFIX .. tostring(id), "") or "")
+		if name ~= "" then mirror.names[id] = name end
+	end
+end
+
+impl.coop_step4_update_marker = update_marker
+function update_marker(now)
+	impl.coop_step4_update_marker(now)
+	if alife() == nil then return end
+	local ok, err = pcall(impl.coop_persist_tick, now)
+	if not ok and not impl.coop_persist_err then
+		impl.coop_persist_err = true
+		impl.coop_beacon_log("[coop-beacons] persist tick failed: " .. tostring(err))
+	end
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 3b): hunk 1/1 (end block: cooldown of a client, list after the death of the host)' $n $o $n
+
+# Edit 25: SHARED RADIO BEACONS, step 3c (the same active lz_nm_beacons.script; it applies after edit 24): the wear of the equipment of a CLIENT is sent to the host (bcnwear) and set on the host copy of the items, otherwise the server writes the old condition back. ADDITIVE: one block after the block of edit 24.
+$o = @'
+impl.coop_step4_update_marker = update_marker
+function update_marker(now)
+	impl.coop_step4_update_marker(now)
+	if alife() == nil then return end
+	local ok, err = pcall(impl.coop_persist_tick, now)
+	if not ok and not impl.coop_persist_err then
+		impl.coop_persist_err = true
+		impl.coop_beacon_log("[coop-beacons] persist tick failed: " .. tostring(err))
+	end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+impl.coop_step4_update_marker = update_marker
+function update_marker(now)
+	impl.coop_step4_update_marker(now)
+	if alife() == nil then return end
+	local ok, err = pcall(impl.coop_persist_tick, now)
+	if not ok and not impl.coop_persist_err then
+		impl.coop_persist_err = true
+		impl.coop_beacon_log("[coop-beacons] persist tick failed: " .. tostring(err))
+	end
+end
+
+-- COOP: wear of the equipment of a CLIENT during a beacon journey (edit 25). FACT (diagnostics of 2026-11-28): the client wears its weapons/outfit/helmet locally, but a few seconds later the
+-- host copy of the item (the server is the owner of the condition; CCustomOutfit/CWeapon::net_Export send it) writes the old condition back, so the wear is lost. Fix: after the local wear
+-- the client sends the new conditions to the host (bcnwear), the host sets them on ITS copy of the items (only lower values, only items of that player, only weapons/outfits/helmets),
+-- and the normal export brings the same value back to the client.
+function impl.coop_send_wear()
+	local list = {}
+	db.actor:iterate_inventory(function(_, item)
+		if #list < 50 and impl.is_travel_equipment(item) then
+			local cond = item:condition()
+			if cond and cond > 0 then table.insert(list, string.format("%d=%.4f", item:id(), cond)) end
+		end
+	end, db.actor)
+	if #list > 0 then coop_net.send_host("bcnwear", table.concat(list, ";")) end
+end
+
+impl.coop_step5_damage = impl.damage_travel_equipment
+function impl.damage_travel_equipment(estimated_damage)
+	local result = impl.coop_step5_damage(estimated_damage)
+	if alife() == nil and db.actor then
+		local ok, err = pcall(impl.coop_send_wear)
+		if not ok and not impl.coop_wear_err then
+			impl.coop_wear_err = true
+			impl.coop_beacon_log("[coop-beacons] sending the wear failed: " .. tostring(err))
+		end
+	end
+	return result
+end
+
+-- HOST: the wear of a client (actor_id) arrives as "id=condition;id=condition;..."
+function coop_on_wear(actor_id, payload)
+	if alife() == nil or not payload or payload == "" then return end
+	local applied, seen = 0, 0
+	for pair in string.gmatch(payload, "[^;]+") do
+		seen = seen + 1
+		if seen > 60 then break end
+		local id, cond = string.match(pair, "^(%d+)=([%d%.]+)$")
+		id, cond = tonumber(id), tonumber(cond)
+		if id and cond and cond >= 0.01 and cond <= 1 then
+			local object = level.object_by_id(id)
+			local parent = object and object:parent()
+			if parent and parent:id() == actor_id and impl.is_travel_equipment(object) then
+				local current = object:condition()
+				if current and cond < current - 0.0005 then
+					object:set_condition(cond)
+					applied = applied + 1
+				end
+			end
+		end
+	end
+	if applied > 0 then
+		impl.coop_beacon_log(string.format("[coop-beacons] wear of player %s: %d item(s) set on the host", tostring(actor_id), applied))
+	end
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 3c: wear of a client to the host): hunk 1/1 (end block)' $n $o $n
+
+# Edit 26: SHARED RADIO BEACONS, step 3d (the same active lz_nm_beacons.script; it applies after edit 25): the cooldown of a CLIENT counted by its GAME clock (the host sends game seconds; edit 24 counted them in real seconds). ADDITIVE: one block after the block of edit 25.
+$o = @'
+	if applied > 0 then
+		impl.coop_beacon_log(string.format("[coop-beacons] wear of player %s: %d item(s) set on the host", tostring(actor_id), applied))
+	end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+	if applied > 0 then
+		impl.coop_beacon_log(string.format("[coop-beacons] wear of player %s: %d item(s) set on the host", tostring(actor_id), applied))
+	end
+end
+
+-- COOP: the cooldown of a client counted in GAME time (edit 26; replaces coop_on_cooldown of edit 24 - the later definition wins). FACT (test of 2026-11-28): the host sends the seconds
+-- left of the cooldown of ~pf-travel, and those are GAME seconds (the world runs about 10 times faster than the real time); edit 24 counted them by the real clock (time_global), so the client
+-- still waited 24 minutes when the host was free long ago. Now the client counts them by its game clock (game.get_game_time, which follows the host), so it runs out together with the host.
+-- The base of the count is taken 2.5 s after the message (the host changes the game time of the journey just before it sends the cooldown; the packet with the new time may arrive later).
+function coop_on_cooldown(payload)
+	if alife() ~= nil or not db.actor then return end
+	local seconds, kind = string.match(payload or "", "^([%d%.]+)\29([%a_]*)$")
+	seconds = tonumber(seconds)
+	if not seconds then return end
+	impl.coop_cd = nil
+	if seconds <= 0 then
+		impl.coop_cd2 = nil
+	else
+		impl.coop_cd2 = { seconds = seconds, recv = time_global(), kind = (kind ~= nil and kind ~= "") and kind or "travel" }
+	end
+end
+
+function impl.coop_cd2_left()
+	local cd = impl.coop_cd2
+	if not cd then return nil end
+	if not cd.base then
+		if time_global() - cd.recv < 2500 then return cd.seconds, cd.kind end
+		cd.base = game.get_game_time()
+	end
+	local left = cd.seconds - game.get_game_time():diffSec(cd.base)
+	if left > 0 then return left, cd.kind end
+	impl.coop_cd2 = nil
+	return nil
+end
+
+function impl.coop_cd2_install()
+	if impl.coop_cd2_installed or not impl.coop_cd_installed then return end
+	local module = rawget(_G, "pf_travel_cooldown")
+	if not module or not module.remaining then return end
+	impl.coop_cd2_installed = true
+	local previous = module.remaining
+	module.remaining = function(...)
+		if alife() == nil and db.actor then
+			local left, kind = impl.coop_cd2_left()
+			if left then return left, kind end
+		end
+		return previous(...)
+	end
+end
+
+impl.coop_step6_client_update = coop_client_update
+function coop_client_update()
+	impl.coop_step6_client_update()
+	if alife() ~= nil then return end
+	local ok, err = pcall(impl.coop_cd2_install)
+	if not ok and not impl.coop_cd2_err then
+		impl.coop_cd2_err = true
+		impl.coop_beacon_log("[coop-beacons] cooldown clock (game time) failed: " .. tostring(err))
+	end
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 3d: cooldown of a client in game time): hunk 1/1 (end block)' $n $o $n
+
+# Edit 27: SHARED RADIO BEACONS, step 3e (the same active lz_nm_beacons.script; it applies after edit 26): the cooldown of a CLIENT by the ABSOLUTE game clock of the host (the host sends its clock with the seconds left; no base on the client). ADDITIVE: one block after the block of edit 26.
+$o = @'
+		impl.coop_beacon_log("[coop-beacons] cooldown clock (game time) failed: " .. tostring(err))
+	end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+		impl.coop_beacon_log("[coop-beacons] cooldown clock (game time) failed: " .. tostring(err))
+	end
+end
+
+-- COOP: the cooldown of a client by the ABSOLUTE game clock (edit 27; replaces coop_on_cooldown and impl.coop_cd2_left of edit 26 - the later definition wins). FACT (test of 2026-11-28): with
+-- edit 26 the client ended 9-10 game minutes AFTER the host when the host travelled (2 minutes when the client travelled): the base of the client count (taken on the client a little after the
+-- message) was not the moment the host started. Now the host sends its own game clock (seconds since a fixed date; the game clock is shared) with the seconds left, the client works out the
+-- moment the cooldown ENDS and compares it with its own clock: no base, no real time. The old message of two fields is still understood (it is sent first, the new one replaces it).
+function impl.coop_epoch_seconds()
+	local epoch = game.CTime()
+	epoch:set(2012, 1, 1, 0, 0, 0, 0)
+	return game.get_game_time():diffSec(epoch)
+end
+
+impl.coop_step7_trip_finish = impl.coop_trip_finish
+function impl.coop_trip_finish(trip)
+	impl.coop_step7_trip_finish(trip)
+	pcall(function()
+		local module = rawget(_G, "pf_travel_cooldown")
+		if not module or not module.remaining then return end
+		local value, kind = module.remaining()
+		if value and value > 0 then
+			coop_net.send("bcncd", string.format("%.1f\29%s\29%.1f", value, tostring(kind or "travel"), impl.coop_epoch_seconds()))
+		end
+	end)
+end
+
+function coop_on_cooldown(payload)
+	if alife() ~= nil or not db.actor then return end
+	local seconds, kind, hostnow = string.match(payload or "", "^([%d%.]+)\29([%a_]*)\29([%d%.]+)$")
+	if not seconds then seconds, kind = string.match(payload or "", "^([%d%.]+)\29([%a_]*)$") end
+	seconds = tonumber(seconds)
+	hostnow = tonumber(hostnow)
+	if not seconds then return end
+	impl.coop_cd = nil
+	if kind == nil or kind == "" then kind = "travel" end
+	if seconds <= 0 then
+		impl.coop_cd2 = nil
+		impl.coop_cd3 = nil
+	elseif hostnow then
+		impl.coop_cd2 = nil
+		impl.coop_cd3 = { finish = hostnow + seconds, kind = kind }
+		local ok, mine = pcall(impl.coop_epoch_seconds)
+		if ok and mine then
+			impl.coop_beacon_log(string.format("[coop-beacons] cooldown from the host: %.0f s left; my game clock minus the host clock: %.1f s", seconds, mine - hostnow))
+		end
+	else
+		impl.coop_cd3 = nil
+		impl.coop_cd2 = { seconds = seconds, recv = time_global(), kind = kind }
+	end
+end
+
+impl.coop_step7_cd2_left = impl.coop_cd2_left
+function impl.coop_cd2_left()
+	local cd = impl.coop_cd3
+	if cd then
+		local left = cd.finish - impl.coop_epoch_seconds()
+		if left > 0 and left <= 7200 then return left, cd.kind end
+		impl.coop_cd3 = nil
+		return nil
+	end
+	return impl.coop_step7_cd2_left()
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 3e: cooldown of a client by the absolute game clock): hunk 1/1 (end block)' $n $o $n
+
 Write-Host ''
 if ($problems -gt 0) {
     Write-Host "NOTHING CHANGED: $problems problem(s) above. Wrong mod version or files already edited by hand?"
