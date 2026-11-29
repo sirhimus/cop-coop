@@ -147,6 +147,10 @@ register("bcnwp", function(payload) pf_travel.coop_on_window_progress(payload) e
 register("bcnwe", function(payload) pf_travel.coop_on_window_event(payload) end)
 register("bcnwc", function(payload) pf_travel.coop_on_window_close(payload) end)
 register_client("bcnwa", function(actor_id, payload) pf_travel.coop_on_window_action(actor_id, payload) end)
+-- COOP: a journey by car driven by a CLIENT (edit 39 of the patcher): the host asks the machine of the driver to search the route (cagq), the driver answers (cagr) and sends the points (cagp)
+register("cagq", function(payload) pf_travel.coop_on_agent_request(payload) end)
+register_client("cagr", function(actor_id, payload) pf_travel.coop_on_agent_reply(actor_id, payload) end)
+register_client("cagp", function(actor_id, payload) pf_travel.coop_on_agent_points(actor_id, payload) end)
 
 -- ---- news tips (e.g. "stash discovered") shown on every client ----
 register("tip", function(payload)

@@ -4599,6 +4599,406 @@ end
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $filesVehicle 'pf_travel_vehicle.script (car landing away from a beacon): hunk 1/1 (end of the file)' $n $o $n
 
+# Edit 39: a journey BY CAR driven by a CLIENT, step 1 (the route is searched by the machine of the driver; the host shows the window to the group). Three files: ~pf-travel/pf_travel_vehicle.script (the proxy of the car), ~pf-travel/pf_travel.script (the question to the driver and the answers, the window), lz_nm_beacons.script (the client may start). Needs the tags cagq/cagr/cagp in coop_net.script (comes with the pack). ADDITIVE: one block at the end of each file; a later definition replaces the earlier one.
+$o = @'
+    if not ok then coop_land_log("[coop-beacons] landing check failed: "..tostring(result)) end
+    return best
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    if not ok then coop_land_log("[coop-beacons] landing check failed: "..tostring(result)) end
+    return best
+end
+
+-- COOP: (edit 39) a car driven by a CLIENT, step 1 (the route). The engine functions of a journey (route search, probe, move) work only on the machine of the DRIVER (CarTravel.cpp: IsMyCar), and the machine
+-- of the driver owns the physics of the car. So the host, who runs the journey, asks the machine of the driver to do them: this file gives the host a PROXY of the car (impl.object returns it when the context
+-- has .remote = the player id of the driver). The proxy sends the route search to the driver (pf_travel.coop_agent_call) and returns the answer through the same functions that the original code calls
+-- (travel_route_begin / travel_route_step / travel_route_cancel); everything else goes to the real car of the host. The jump itself (probe / move) is the next step: for now settle() of such a car does nothing.
+state.coop_context_orig=context
+function context(actor)
+    local forced=state.coop_forced_context
+    if forced then state.coop_forced_context=nil;return forced end
+    return state.coop_context_orig(actor)
+end
+function coop_force_context(vehicle) state.coop_forced_context=vehicle end
+local function coop_remote_car(context,real)
+    local methods={}
+    function methods.travel_route_begin(self,goal,radius)
+        local rr={t0=time_global_async()}
+        context.remote_route=rr
+        local args=string.format("%.3f,%.3f,%.3f,%.1f",goal.x,goal.y,goal.z,radius)
+        local module=rawget(_G,"pf_travel")
+        local ok,err=pcall(module.coop_agent_call,context.remote,"rbegin",args,function(kind,fields,points)
+            if context.remote_route~=rr then return end
+            if kind=="ready" then
+                rr.ready={status="ready",points=points,width=tonumber(fields[1]) or 0,length=tonumber(fields[2]) or 0,
+                    expanded=tonumber(fields[3]) or 0,retries=0,parking_distance=tonumber(fields[4]) or 0}
+            else
+                rr.error=(kind=="no_parking") and "no_parking" or "no_route"
+                rr.detail=(kind=="timeout") and "agent_timeout" or tostring(fields[1] or kind)
+            end
+        end)
+        if not ok then
+            coop_land_log("[coop-beacons] car driven by a client: the route request failed: "..tostring(err))
+            return {status="invalid_vehicle",detail="agent"}
+        end
+        return {status="pending",detail=""}
+    end
+    function methods.travel_route_step(self)
+        local rr=context.remote_route
+        if not rr then return {status="invalid_vehicle",detail="no_request"} end
+        if rr.error then
+            if rr.detail=="not_driver" and not rr.said then
+                rr.said=true
+                pcall(lz_nm_core.message,"Co-op: only the driver can start a journey by car.")
+            end
+            return {status=rr.error,detail=rr.detail}
+        end
+        if rr.ready then return rr.ready end
+        return {status="pending",phase=0,expanded=0,candidate=0,validated=0,retries=0,goals=0,last_failure="",bad_x=0,bad_y=0,bad_z=0}
+    end
+    function methods.travel_route_cancel(self)
+        context.remote_route=nil
+        local module=rawget(_G,"pf_travel")
+        pcall(module.coop_agent_call,context.remote,"rcancel","",nil)
+    end
+    return setmetatable({},{
+        __index=function(_,key)
+            if key=="engine_running" then return true end
+            local method=methods[key]
+            if method then return method end
+            local value=real[key]
+            if type(value)=="function" then return function(_,...) return value(real,...) end end
+            return value
+        end,
+        __newindex=function(_,key,value) real[key]=value end})
+end
+state.coop_object_orig=impl.object
+function impl.object(context,actor)
+    local object,car=state.coop_object_orig(context,actor)
+    if object and car and context and context.remote then return object,coop_remote_car(context,car) end
+    return object,car
+end
+state.coop_settle_orig=settle
+function settle(context,landing,route)
+    if context and context.remote then
+        coop_land_log("[coop-beacons] a car driven by a client: the jump of the car is not made yet (next step), the journey ends without a move")
+        return nil
+    end
+    return state.coop_settle_orig(context,landing,route)
+end
+state.coop_landing_solo_orig=landing
+function landing(context,route,progress,complete,target)
+    -- the landing away from a beacon (edit 38) is a COOP rule: in a solo game the landing of the original mod stays as it is
+    if IsGameTypeSingle and IsGameTypeSingle() then return state.coop_landing_orig(context,route,progress,complete,target) end
+    return state.coop_landing_solo_orig(context,route,progress,complete,target)
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesVehicle 'pf_travel_vehicle.script (car driven by a client: proxy of the car): hunk 1/1 (end of the file)' $n $o $n
+$o = @'
+state.coop_car_no_begin=coop_window_begin
+function coop_window_begin(id,group_ids,init_id)
+    local ok=state.coop_car_no_begin(id,group_ids,init_id)
+    local trip=state.trip
+    if ok and trip and trip.coop and trip.vehicle and not trip.coop.no then
+        state.coop_wno=(state.coop_wno or 0)+1
+        trip.coop.no=state.coop_wno
+    end
+    return ok
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+state.coop_car_no_begin=coop_window_begin
+function coop_window_begin(id,group_ids,init_id)
+    local ok=state.coop_car_no_begin(id,group_ids,init_id)
+    local trip=state.trip
+    if ok and trip and trip.coop and trip.vehicle and not trip.coop.no then
+        state.coop_wno=(state.coop_wno or 0)+1
+        trip.coop.no=state.coop_wno
+    end
+    return ok
+end
+
+-- COOP: (edit 39) a journey BY CAR driven by a CLIENT, step 1 (the route). The host runs the journey, but the route search of a car runs on the machine of its DRIVER (the engine runs it only there).
+-- The host asks the driver ("cagq" to all clients, the driver id is inside), the driver answers ("cagr", the points in "cagp" chunks). The car of the host side is a proxy (see ~pf-travel/pf_travel_vehicle.script, edit 39).
+-- Messages: host -> clients cagq: driver\29req\29op\29args (op: ctx = the data of the car, rbegin = search the route "x,y,z,radius", rcancel);
+-- client -> host cagr: req\29kind\29fields... (kind: ok / ready / an error code); cagp: req\29x,y,z;x,y,z;... (the points of a ready route, 25 per message, BEFORE the "ready" answer).
+state.coop_ag_seq=state.coop_ag_seq or 0
+state.coop_ag_pending=state.coop_ag_pending or {}
+local function ag_log(text)
+    pcall(function()
+        local f=io.open(getFS():update_path("$logs$","coop_lua.log"),"a")
+        if f then f:write(tostring(text).."\n") f:close() end
+    end)
+end
+local function ag_split(text)
+    local list={}
+    for field in string.gmatch((text or "").."\29","([^\29]*)\29") do list[#list+1]=field end
+    return list
+end
+-- HOST: ask the driver; callback(kind,fields,points) is called once ("timeout" when the driver does not answer)
+function coop_agent_call(driver_id,op,args,callback)
+    state.coop_ag_seq=state.coop_ag_seq+1
+    local req=state.coop_ag_seq
+    state.coop_ag_pending[req]={driver=tonumber(driver_id),op=op,cb=callback,t=time_global_async(),points={}}
+    impl.coop_send("cagq",string.format("%d\29%d\29%s\29%s",tonumber(driver_id),req,op,args or ""))
+    return req
+end
+local function ag_try_finish(req,p)
+    if p.final and #p.points>=p.need then
+        state.coop_ag_pending[req]=nil
+        if p.cb then pcall(p.cb,p.final.kind,p.final.fields,p.points) end
+    end
+end
+-- HOST: an answer of the driver (coop_net: cagr)
+function coop_on_agent_reply(actor_id,payload)
+    if alife()==nil then return end
+    local f=ag_split(payload)
+    local req=tonumber(f[1])
+    local p=req and state.coop_ag_pending[req]
+    if not p or p.driver~=tonumber(actor_id) then return end
+    local kind=f[2] or "?"
+    local rest={}
+    for i=3,#f do rest[#rest+1]=f[i] end
+    if kind=="ready" then
+        p.final={kind=kind,fields=rest}
+        p.need=tonumber(rest[5]) or 0
+        ag_try_finish(req,p)
+    else
+        state.coop_ag_pending[req]=nil
+        if p.cb then pcall(p.cb,kind,rest,nil) end
+    end
+end
+-- HOST: the points of a route of the driver (coop_net: cagp)
+function coop_on_agent_points(actor_id,payload)
+    if alife()==nil then return end
+    local req,body=string.match(payload or "","^(%d+)\29(.*)$")
+    req=tonumber(req)
+    local p=req and state.coop_ag_pending[req]
+    if not p or p.driver~=tonumber(actor_id) then return end
+    for x,y,z in string.gmatch(body,"([%-%d%.]+),([%-%d%.]+),([%-%d%.]+);") do
+        p.points[#p.points+1]={x=tonumber(x),y=tonumber(y),z=tonumber(z)}
+    end
+    ag_try_finish(req,p)
+end
+-- CLIENT: send an answer to the host
+function impl.coop_agent_send(req,...)
+    local parts={tostring(req)}
+    for _,v in ipairs({...}) do parts[#parts+1]=tostring(v) end
+    coop_net.send_host("cagr",table.concat(parts,"\29"))
+end
+function impl.coop_agent_car()
+    if not db.actor or not db.actor:IsInCar() then return nil end
+    local object=db.actor:get_attached_vehicle()
+    return object,object and object:get_car()
+end
+function impl.coop_agent_run(req,op,args)
+    if op=="ctx" then
+        local v,err=pf_travel_vehicle.context(db.actor)
+        if not v then impl.coop_agent_send(req,err or "car_unavailable");return end
+        impl.coop_agent_send(req,"ok",v.id,v.name,v.section,v.class,v.rate,v.base_chance,v.fuel,v.tank,v.start.x,v.start.y,v.start.z)
+    elseif op=="rbegin" then
+        local x,y,z,radius=string.match(args or "","^([%-%d%.]+),([%-%d%.]+),([%-%d%.]+),([%d%.]+)$")
+        local object,car=impl.coop_agent_car()
+        if not x or not car then impl.coop_agent_send(req,"car_unavailable","bad_request");return end
+        local result=car:travel_route_begin(vector():set(tonumber(x),tonumber(y),tonumber(z)),tonumber(radius))
+        ag_log(string.format("[coop-beacons] car agent: route search for the host: status=%s detail=%s",tostring(result.status),tostring(result.detail)))
+        if result.status~="pending" then impl.coop_agent_send(req,result.status,result.detail or "");return end
+        state.coop_ag_job={req=req,t0=time_global_async()}
+    elseif op=="rcancel" then
+        local _,car=impl.coop_agent_car()
+        if car then car:travel_route_cancel() end
+        state.coop_ag_job=nil
+    end
+end
+-- CLIENT: a request of the host (coop_net: cagq); only the driver named in it answers
+function coop_on_agent_request(payload)
+    if alife()~=nil or not db.actor then return end
+    local f=ag_split(payload)
+    local driver,req,op=tonumber(f[1]),tonumber(f[2]),f[3]
+    if not driver or driver~=db.actor:id() or not req or not op then return end
+    local ok,err=pcall(impl.coop_agent_run,req,op,f[4] or "")
+    if not ok then
+        ag_log("[coop-beacons] car agent failed: "..tostring(err))
+        impl.coop_agent_send(req,"car_unavailable","agent_error")
+    end
+end
+-- CLIENT: the route search runs over many frames; when it is over, the points go to the host
+function impl.coop_agent_poll(job,now)
+    local _,car=impl.coop_agent_car()
+    if not car or now-job.t0>80000 then
+        if car then car:travel_route_cancel() end
+        state.coop_ag_job=nil
+        impl.coop_agent_send(job.req,"no_route","agent_timeout")
+        return
+    end
+    local result=car:travel_route_step()
+    if result.status=="pending" then return end
+    state.coop_ag_job=nil
+    if result.status~="ready" then impl.coop_agent_send(job.req,result.status,result.detail or "");return end
+    local points=result.points
+    local n=#points
+    local i=1
+    while i<=n do
+        local parts={}
+        for k=i,math.min(n,i+24) do parts[#parts+1]=string.format("%.2f,%.2f,%.2f;",points[k].x,points[k].y,points[k].z) end
+        coop_net.send_host("cagp",string.format("%d\29%s",job.req,table.concat(parts)))
+        i=i+25
+    end
+    impl.coop_agent_send(job.req,"ready",result.width or 0,result.length or 0,result.expanded or 0,result.parking_distance or 0,n)
+    ag_log(string.format("[coop-beacons] car agent: the route (%d points) is sent to the host",n))
+end
+function impl.coop_agent_tick()
+    local now=time_global_async()
+    if alife()~=nil then
+        for req,p in pairs(state.coop_ag_pending) do
+            if now-p.t>((p.op=="rbegin") and 90000 or 10000) then
+                state.coop_ag_pending[req]=nil
+                if p.cb then pcall(p.cb,"timeout",{},nil) end
+            end
+        end
+    elseif state.coop_ag_job then
+        local job=state.coop_ag_job
+        local ok,err=pcall(impl.coop_agent_poll,job,now)
+        if not ok then
+            ag_log("[coop-beacons] car agent poll failed: "..tostring(err))
+            state.coop_ag_job=nil
+            impl.coop_agent_send(job.req,"no_route","agent_error")
+        end
+    end
+end
+state.coop_ag_prev_update=impl.update
+function impl.update()
+    state.coop_ag_prev_update()
+    local ok,err=pcall(impl.coop_agent_tick)
+    if not ok and not state.coop_ag_err then state.coop_ag_err=true;printf("[pf_travel] car agent tick: %s",tostring(err)) end
+end
+-- HOST: the DRIVER of the car is a client: the data of the car come from him, then the usual car window of edit 35 is opened with that data
+state.coop_ag_prev_begin=coop_window_begin
+function coop_window_begin(id,group_ids,init_id)
+    local in_car=false
+    pcall(function() in_car=db.actor and db.actor.IsInCar and db.actor:IsInCar() end)
+    if not in_car or alife()==nil or not db.actor or not init_id or tonumber(init_id)==db.actor:id() then
+        return state.coop_ag_prev_begin(id,group_ids,init_id)
+    end
+    if state.trip or state.coop_ag_begin or not db.actor:alive() or not is_enabled() then return false end
+    state.coop_ag_begin={t=time_global_async()}
+    coop_agent_call(init_id,"ctx","",function(kind,f)
+        state.coop_ag_begin=nil
+        local v
+        if kind=="ok" then
+            v={id=tonumber(f[1]),name=f[2],section=f[3],class=f[4],rate=tonumber(f[5]),base_chance=tonumber(f[6]),fuel=tonumber(f[7]),
+                tank=tonumber(f[8]),start={x=tonumber(f[9]),y=tonumber(f[10]),z=tonumber(f[11])},remote=tonumber(init_id)}
+        end
+        local started=false
+        if v and v.id and v.rate and v.base_chance and v.fuel and v.tank and v.start.x and v.start.y and v.start.z then
+            pf_travel_vehicle.coop_force_context(v)
+            local ok2,res=pcall(state.coop_ag_prev_begin,id,group_ids,init_id)
+            pf_travel_vehicle.coop_force_context(nil)
+            started=ok2 and res==true
+            if not ok2 then ag_log("[coop-beacons] car journey (the driver is a client) failed to start: "..tostring(res)) end
+        end
+        if started then
+            ag_log(string.format("[coop-beacons] car journey: the driver is player %s, the window by car is open (the route comes from his car)",tostring(init_id)))
+        else
+            ag_log("[coop-beacons] car journey (the driver is a client) did not start: "..tostring(kind))
+            pcall(lz_nm_beacons.coop_agent_failed,init_id,kind)
+        end
+    end)
+    return true
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesTravel 'pf_travel.script (car driven by a client: route from the driver, window): hunk 1/1 (end of the file)' $n $o $n
+$o = @'
+	return impl.coop_step11_window_finished(coop, result)
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+	return impl.coop_step11_window_finished(coop, result)
+end
+
+-- COOP: a journey BY CAR driven by a CLIENT, step 1 (edit 39; the route comes from the car of the client, see ~pf-travel/pf_travel.script). The rules of edit 36 stay (everybody sits in the same car, the starter is the driver),
+-- but the refusal "only the host" is gone. The data of the car are asked from the driver itself (pf_travel.coop_agent_call), so the check of the car is made there. A text for the starter and for all when the car cannot start.
+function coop_agent_failed(init_id, kind)
+	local text = "Co-op: the car cannot start the journey (" .. tostring(kind) .. ")."
+	if kind == "car_engine_off" then text = "Co-op: the engine of the car is off."
+	elseif kind == "car_moving" then text = "Co-op: the car must stand still."
+	elseif kind == "car_empty" then text = "Co-op: the car has no fuel."
+	elseif kind == "timeout" then text = "Co-op: the driver did not answer, the journey by car was not started." end
+	impl.coop_say(init_id, text)
+	impl.coop_say_all("Co-op: the journey by car could not start.")
+end
+
+function impl.coop_travel_start(init_id, beacon_id)
+	local players = impl.coop_players_alive()
+	local init_car, any_car
+	for _, p in ipairs(players) do
+		local car = impl.coop_car_of(p.obj)
+		if car then any_car = true end
+		if p.id == init_id then init_car = car end
+	end
+	local radius = impl.COOP_GROUP_RADIUS
+	local car_mode = false
+	if init_car then
+		for _, p in ipairs(players) do
+			if impl.coop_car_of(p.obj) ~= init_car then
+				impl.coop_say_all(string.format("Co-op: everybody must sit in the same car for a journey by car (%s does not).", tostring(p.obj:name())))
+				return false
+			end
+		end
+		if init_id == db.actor:id() then
+			local module = rawget(_G, "pf_travel")
+			local err = module and module.coop_vehicle_error and module.coop_vehicle_error() or nil
+			if err then
+				impl.coop_say(init_id, "pf_travel_" .. err)
+				return false
+			end
+		end
+		car_mode = true
+		impl.COOP_GROUP_RADIUS = 1000
+	elseif any_car then
+		impl.coop_say(init_id, "Co-op: a journey on foot: everybody must leave the car first (or everybody must sit in one car and the driver starts it).")
+		return false
+	end
+	local ok, result = pcall(impl.coop_step11_travel_start, init_id, beacon_id)
+	impl.COOP_GROUP_RADIUS = radius
+	if not ok then error(result, 0) end
+	if result and car_mode and impl.coop_trip then impl.coop_trip.car = true end
+	return result
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (car driven by a client: the client may start): hunk 1/1 (end of the file)' $n $o $n
+
+# Edit 40: lz_nm_beacons.script: the reason why a car driven by a client cannot start is a string id of ~pf-travel (the same text as for the host, in the language of the player). Replaces the function of edit 39.
+$o = @'
+function coop_agent_failed(init_id, kind)
+	local text = "Co-op: the car cannot start the journey (" .. tostring(kind) .. ")."
+	if kind == "car_engine_off" then text = "Co-op: the engine of the car is off."
+	elseif kind == "car_moving" then text = "Co-op: the car must stand still."
+	elseif kind == "car_empty" then text = "Co-op: the car has no fuel."
+	elseif kind == "timeout" then text = "Co-op: the driver did not answer, the journey by car was not started." end
+	impl.coop_say(init_id, text)
+	impl.coop_say_all("Co-op: the journey by car could not start.")
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function coop_agent_failed(init_id, kind)
+	-- COOP: (edit 40) the reason is a string id of ~pf-travel: it is translated on the machine of the player, like the messages of the host
+	local known = { car_engine_off = true, car_moving = true, car_empty = true, car_unsupported = true, car_unavailable = true }
+	impl.coop_say(init_id, "pf_travel_" .. (known[kind] and kind or "car_unavailable"))
+	impl.coop_say_all("Co-op: the journey by car could not start.")
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (car driven by a client: the reason of a refusal as a string id): hunk 1/1' '-- COOP: (edit 40) the reason is a string id' $o $n
+
 Write-Host ''
 if ($problems -gt 0) {
     Write-Host "NOTHING CHANGED: $problems problem(s) above. Wrong mod version or files already edited by hand?"
