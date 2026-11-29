@@ -133,7 +133,7 @@ Fbox CCar::TravelBounds()
 }
 bool CCar::TravelPose(const Fvector& floor,float yaw,bool dynamic,Fmatrix& pose)
 {
-    if(!IsGameTypeSingle()||!m_pPhysicsShell||!g_Alive()||!_valid(floor)||!_valid(yaw))return false;
+    if(!m_pPhysicsShell||!g_Alive()||!_valid(floor)||!_valid(yaw))return false; // COOP (cartravel1): the "single player only" gate is removed, the callers are the journey scripts of the driver
     const Fbox box=TravelBounds(); Fvector size;box.getsize(size);
     if(size.x<.5f||size.z<1.f||size.x>8.f||size.z>18.f||size.y>8.f)return false;
     pose.setHPB(yaw,0,0);pose.c.set(floor);
@@ -211,7 +211,7 @@ luabind::object CCar::TravelRouteBegin(const Fvector& goal,float radius)
     TravelRouteCancel();
     if(!IsMyCar()||!OwnerActor())return status("invalid_vehicle","not_driver");
     if(!g_Alive()||!_valid(goal)||radius<1.f||radius>100.f)return status("invalid_vehicle","invalid_target");
-    if(!Device.Paused())return status("invalid_vehicle","requires_pause");
+    if(!Device.Paused()&&IsGameTypeSingle())return status("invalid_vehicle","requires_pause"); // COOP (cartravel1): in coop the world is never paused, the route search runs in the live world
     // The facade checked that the driver was stationary before the short fade.
     // Remove any slope drift accumulated during that fade, after the world is frozen.
     Fvector zero=Fvector().set(0,0,0);

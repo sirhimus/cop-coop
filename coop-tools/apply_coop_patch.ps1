@@ -4162,6 +4162,443 @@ end
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $filesTravel 'pf_travel.script (journey window fixes: smooth point, notice box): hunk 1/1 (end of the file)' $n $o $n
 
+# Edit 35: ~pf-travel/pf_travel.script: a journey BY CAR in the window (the host drives; the route is sent to the clients after the planning, the fuel of the car, no teleport of the passengers). The new functions replace those of edits 32 and 34 (the later definition wins). ADDITIVE: one block after the block of the previous edit.
+$o = @'
+        cw.window:set_progress(cp,cw.minutes*cp,wear,cw.weight or 0,cw.maximum or 1)
+    end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        cw.window:set_progress(cp,cw.minutes*cp,wear,cw.weight or 0,cw.maximum or 1)
+    end
+end
+
+-- COOP: a journey BY CAR in the window (edit 35, step 1: the HOST drives; the other players sit in the same car). The same window of ~pf-travel for everybody; the route search, the stops and the jump of the car run
+-- on the host (the engine runs them on the machine of the driver, CarTravel.cpp: cartravel1 lifted the pause and the single-player gates). The clients get the route only after the host has planned it (the car window
+-- first shows "planning" on the host), plus the fuel of the car. The other players are NOT teleported: they sit in the car. The jump of the car shows how it looks for the passengers (a hypothesis: the car may glide
+-- across the map for a moment on a client instead of jumping). The new functions replace those of edits 32 and 34 (the later definition wins).
+function coop_vehicle_error()
+    if not db.actor or not db.actor.IsInCar or not db.actor:IsInCar() then return "car_unavailable" end
+    local vehicle,err=pf_travel_vehicle.context(db.actor)
+    if vehicle then return nil end
+    return err or "car_unavailable"
+end
+state.coop_step4_begin=coop_window_begin
+function coop_window_begin(id,group_ids,init_id)
+    local in_car=false
+    pcall(function() in_car=db.actor and db.actor.IsInCar and db.actor:IsInCar() end)
+    if not in_car then return state.coop_step4_begin(id,group_ids,init_id) end
+    if alife()==nil or state.trip or not db.actor or not db.actor:alive() or not is_enabled() then return false end
+    if state.coop_release then local r=state.coop_release;state.coop_release=nil;impl.coop_release(r.trip) end
+    if pf_travel_scenes.busy() or game.has_active_tutorial() then return false end
+    local vehicle,vehicle_error=pf_travel_vehicle.context(db.actor)
+    if not vehicle then if vehicle_error then impl.message(vehicle_error) end return false end
+    if db.actor.bleeding>0 or db.actor.radiation>.10 then return false end
+    local selected
+    for _,beacon in ipairs(lz_nm_beacons.get_beacons()) do if beacon.id==tonumber(id) then selected=beacon;break end end
+    local object=selected and alife():object(selected.id)
+    if not object or not selected.same_level then return false end
+    local quote=pf_travel_route.quote(db.actor,object,lz_nm_beacons.get_travel_cost)
+    if quote.distance<1 then return false end
+    local delay=pf_travel_events.emission_delay()
+    if delay==0 and not pf_travel_filter.ignores({kind="emission"}) then impl.message("emission_active");return false end
+    local p=db.actor:position();local q=object.position
+    local route={points={{x=p.x,y=p.y,z=p.z},{x=q.x,y=q.y,z=q.z}},segment_lengths={quote.distance},total=quote.distance}
+    get_hud():HidePdaMenu()
+    state.trip={phase="launching",id=selected.id,name=lz_nm_beacons.beacon_name_for_utf8(selected.name),vehicle=vehicle,
+        actor_id=db.actor:id(),route=route,quote=quote,progress=0,successful_bypasses=0,
+        real_seconds=impl.real_seconds(route,vehicle),open_at=time_global_async()+700,
+        coop={init=init_id,group=group_ids,t0=game.get_game_time(),car=true,beacon=tonumber(id)}}
+    impl.coop_harmless(group_ids,true)
+    local faded,why=pcall(function()
+        if ixray_fadefx and ixray_fadefx.travel_effect then ixray_fadefx.travel_effect()
+        else level.add_complex_effector("fade_in_out",105183) end
+    end)
+    state.trip.fade_owned=faded
+    if not faded then printf("[pf_travel] launch fade: %s",tostring(why)) end
+    return true
+end
+state.coop_step4_open=impl.open
+function impl.open(trip)
+    if not (trip.coop and trip.vehicle) then return state.coop_step4_open(trip) end
+    if not db.actor or not db.actor:alive() then reset();return end
+    assert(not game.has_active_tutorial(),"another native sequence is active")
+    local weight,maximum=pf_travel_route.capacity(db.actor)
+    trip.phase="planning"
+    trip.window=pf_travel_ui.open({points=trip.route.points,segment_lengths=trip.route.segment_lengths,
+        level_name=level.name(),destination_name=trip.name,progress=0,game_minutes=0,wear_percent=0,
+        view_width_m=impl.settings().map_view_width_m,
+        vehicle=true,ignored_events=pf_travel_filter.snapshot(),weight=weight,capacity=maximum,
+        fuel=trip.vehicle.fuel,tank=trip.vehicle.tank},impl.safe_action,impl.safe_tick)
+    trip.planning_started=time_global_async();trip.window:set_preparing(true)
+    local object=alife():object(trip.id)
+    local status,detail=nil,nil
+    if object then status,detail=pf_travel_vehicle.begin_route(trip.vehicle,object) end
+    if status~="pending" then
+        impl.cleanup()
+        if detail=="not_driver" then
+            pcall(lz_nm_core.message,"Co-op: only the driver can start a journey by car.")
+        else
+            impl.message(status=="car_engine_off" and status or (status=="no_parking" and "car_no_parking" or "no_route"))
+        end
+    end
+end
+function impl.coop_sync_host()
+    local trip=state.trip
+    local c=trip and trip.coop
+    if not c or c.finishing or not c.no or not trip.window or not trip.route then return end
+    -- a car journey: the route is the real one only after the planning (before that it is a straight placeholder)
+    if trip.vehicle and (trip.phase=="planning" or trip.phase=="launching") then return end
+    local now=time_global_async()
+    if not c.route_sent then
+        c.route_sent=true
+        local r=trip.route
+        local extra=""
+        if trip.vehicle then
+            extra=string.format("\29%.4f\29%.4f\29%.6f",trip.vehicle.fuel or 0,trip.vehicle.tank or 0,r.total/1000*(trip.vehicle.rate or 0))
+        end
+        impl.coop_send("bcnwo",string.format("%d\29%d\29%d\29%.2f\29%.5f\29%.0f\29%d\29%s%s",c.no,trip.id,c.init,trip.quote.minutes,
+            trip.quote.wear,impl.settings().map_view_width_m,#r.points,table.concat(c.group,","),extra))
+        local i=1
+        while i<=#r.points do
+            local parts={}
+            for k=i,math.min(#r.points,i+24) do
+                local p=r.points[k]
+                local length=k>1 and r.segment_lengths[k-1] or 0
+                parts[#parts+1]=string.format("%.1f,%.1f,%.1f,%.2f;",p.x,p.y,p.z,length)
+            end
+            impl.coop_send("bcnwr",string.format("%d\29%s",c.no,table.concat(parts)))
+            i=i+25
+        end
+        c.next_progress=0
+        c.next_beat=0
+    end
+    local event=trip.event
+    local event_changed=c.sent_event~=event
+    local progress=trip.progress or 0
+    local moving=trip.phase=="travelling" and not trip.event and not trip.finish_reason and not trip.window.settings_open
+        and (not trip.window.is_ready or trip.window:is_ready())
+    local speed=moving and 1/math.max(.1,trip.real_seconds or 1) or 0
+    if event_changed or c.sent_speed~=speed or c.sent_progress~=progress and now>=(c.next_progress or 0) or now>=(c.next_beat or 0) then
+        c.next_progress=now+250
+        c.next_beat=now+1000
+        c.sent_progress=progress
+        c.sent_speed=speed
+        impl.coop_send("bcnwp",string.format("%d\29%.4f\29%.5f",c.no,progress,speed))
+    end
+    if event_changed then
+        c.sent_event=event
+        if event then
+            impl.coop_send("bcnwe",string.format("%d\29%s\29%s\29%.1f\29%.4f",c.no,tostring(event.kind),tostring(event.enemy_type or ""),
+                event.chance or -1,event.object_progress or -1))
+        else
+            impl.coop_send("bcnwe",string.format("%d\29-",c.no))
+        end
+    end
+    if c.init~=db.actor:id() and not c.starter_gone then
+        local gone=true
+        pcall(function() local o=coop_actor.players()[c.init];gone=not (o and o:alive()) end)
+        if gone then c.starter_gone=true;trip.finish_reason=trip.finish_reason or "stop" end
+    end
+end
+function coop_on_window_open(payload)
+    if alife()~=nil or not db.actor then return end
+    local no,beacon,init,minutes,wear,view,npoints,ids,fuel,tank,burn=string.match(payload or "",
+        "^(%d+)\29(%d+)\29(%d+)\29([%d%.]+)\29([%d%.]+)\29([%d%.]+)\29(%d+)\29([%d,]*)\29?([%d%.]*)\29?([%d%.]*)\29?([%d%.]*)$")
+    if not no then return end
+    impl.coop_cw_close()
+    local mine=false
+    for token in string.gmatch(ids,"%d+") do if tonumber(token)==db.actor:id() then mine=true end end
+    if not mine or not db.actor:alive() then return end
+    local now=time_global_async()
+    state.coop_cw={no=tonumber(no),beacon=tonumber(beacon),init=tonumber(init),minutes=tonumber(minutes),wear=tonumber(wear),
+        view=tonumber(view),npoints=tonumber(npoints),points={},lengths={},last=now,open_at=now+700,progress=0}
+    if fuel and fuel~="" and tank and tank~="" and burn and burn~="" then
+        state.coop_cw.vehicle={fuel=tonumber(fuel),tank=tonumber(tank),burn=tonumber(burn)}
+    end
+    pcall(function() get_hud():HidePdaMenu() end)
+    pcall(function()
+        if ixray_fadefx and ixray_fadefx.travel_effect then ixray_fadefx.travel_effect()
+        else level.add_complex_effector("fade_in_out",105183) end
+    end)
+end
+function impl.coop_client_tick()
+    local cw=state.coop_cw
+    if not cw then return end
+    local now=time_global_async()
+    if not db.actor or not db.actor:alive() or now-cw.last>20000 then impl.coop_cw_close();return end
+    if not cw.window and #cw.points>=cw.npoints and now>=cw.open_at then
+        local weight,maximum=0,1
+        pcall(function() weight,maximum=pf_travel_route.capacity(db.actor) end)
+        local name=""
+        pcall(function() name=lz_nm_beacons.beacon_name_for_utf8(lz_nm_beacons.get_beacon_name(cw.beacon)) end)
+        local ignored={}
+        pcall(function() ignored=pf_travel_filter.snapshot() end)
+        cw.weight,cw.maximum=weight,maximum
+        local v=cw.vehicle
+        local ok,result=pcall(function()
+            return pf_travel_ui.open({points=cw.points,segment_lengths=cw.lengths,level_name=level.name(),destination_name=name,progress=0,
+                game_minutes=0,wear_percent=0,view_width_m=cw.view,vehicle=v~=nil,ignored_events=ignored,weight=weight,capacity=maximum,
+                fuel=v and v.fuel or nil,tank=v and v.tank or nil},impl.coop_cw_action)
+        end)
+        if not ok then
+            printf("[pf_travel] coop client window: %s",tostring(result))
+            impl.coop_cw_close()
+            return
+        end
+        cw.window=result
+        cw.frame_at=now
+    end
+    if cw.window then
+        if cw.dirty_event then
+            cw.dirty_event=false
+            cw.window:set_event(cw.event or nil)
+        end
+        local dt=math.max(0,now-(cw.frame_at or now))/1000
+        cw.frame_at=now
+        local hp=cw.hp or 0
+        local target=hp
+        if (cw.hspeed or 0)>0 and not cw.event then target=math.min(1,hp+cw.hspeed*math.max(0,now-(cw.htime or now))/1000) end
+        local cp=cw.cp or target
+        if cw.event or math.abs(target-cp)>.05 then cp=target else cp=cp+(target-cp)*math.min(1,dt*6) end
+        cw.cp=cp
+        local v=cw.vehicle
+        local wear=0
+        if not v then pcall(function() wear=pf_travel_route.adjusted_wear(db.actor,cw.wear)*100*cp end) end
+        cw.window:set_progress(cp,cw.minutes*cp,wear,cw.weight or 0,cw.maximum or 1,
+            v and math.max(0,v.fuel-v.burn*cp) or nil,v and v.tank or nil)
+    end
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesTravel 'pf_travel.script (journey window by car): hunk 1/1 (end of the file)' $n $o $n
+
+# Edit 36: lz_nm_beacons.script: the rules of a journey BY CAR (the driver starts, everybody sits in the same car, no mixed group, the passengers are not moved at the end). Needs the engine patch cartravel1. ADDITIVE: one block after the block of the previous edit.
+$o = @'
+	return impl.coop_step10_trip_launch(trip, now)
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+	return impl.coop_step10_trip_launch(trip, now)
+end
+
+-- COOP: a journey BY CAR in the window (edit 36, step 1: the HOST drives; the engine side is cartravel1, the window is in ~pf-travel/pf_travel.script, edit 35). The rules: the journey is started by the DRIVER;
+-- everybody alive must sit in the SAME car (up to the seats of the car), nobody may be on foot; a mixed group (some in the car, some outside) is refused. For now only the host can drive such a journey
+-- (a client behind the wheel is the next step: the route and the jump of the car are made on the machine of the driver). The other players are not moved at the end: they sit in the car.
+function impl.coop_travel_check()
+	local actor = db.actor
+	if not actor or not actor:alive() then return false, "Co-op: you cannot travel now." end
+	if actor.bleeding > 0 then return false, "lz_nm_beacon_bleeding" end
+	if actor.radiation > 0.10 then return false, "lz_nm_beacon_radiation" end
+	local in_car = false
+	pcall(function() in_car = actor.IsInCar and actor:IsInCar() end)
+	if not in_car then
+		local ok, weight, maximum = pcall(function() return pf_travel_route.capacity(actor) end)
+		if ok and weight and maximum and weight >= maximum then return false, "pf_travel_overloaded" end
+	end
+	return true, ""
+end
+
+-- the id of the car the player sits in (nil: on foot); the host sees it for every player
+function impl.coop_car_of(obj)
+	local id
+	pcall(function()
+		if obj:IsInCar() then
+			local vehicle = obj:get_attached_vehicle()
+			id = vehicle and vehicle:id() or nil
+		end
+	end)
+	return id
+end
+
+impl.coop_step11_travel_start = impl.coop_travel_start
+function impl.coop_travel_start(init_id, beacon_id)
+	local players = impl.coop_players_alive()
+	local init_car, any_car
+	for _, p in ipairs(players) do
+		local car = impl.coop_car_of(p.obj)
+		if car then any_car = true end
+		if p.id == init_id then init_car = car end
+	end
+	local radius = impl.COOP_GROUP_RADIUS
+	local car_mode = false
+	if init_car then
+		if init_id ~= db.actor:id() then
+			impl.coop_say(init_id, "Co-op: for now a journey by car can be started only by the host behind the wheel.")
+			return false
+		end
+		for _, p in ipairs(players) do
+			if impl.coop_car_of(p.obj) ~= init_car then
+				impl.coop_say_all(string.format("Co-op: everybody must sit in the same car for a journey by car (%s does not).", tostring(p.obj:name())))
+				return false
+			end
+		end
+		local module = rawget(_G, "pf_travel")
+		local err = module and module.coop_vehicle_error and module.coop_vehicle_error() or nil
+		if err then
+			impl.coop_say(init_id, "pf_travel_" .. err)
+			return false
+		end
+		car_mode = true
+		impl.COOP_GROUP_RADIUS = 1000
+	elseif any_car then
+		impl.coop_say(init_id, "Co-op: a journey on foot: everybody must leave the car first (or everybody must sit in one car and the driver starts it).")
+		return false
+	end
+	local ok, result = pcall(impl.coop_step11_travel_start, init_id, beacon_id)
+	impl.COOP_GROUP_RADIUS = radius
+	if not ok then error(result, 0) end
+	if result and car_mode and impl.coop_trip then impl.coop_trip.car = true end
+	return result
+end
+
+impl.coop_step11_trip_launch = impl.coop_trip_launch
+function impl.coop_trip_launch(trip, now)
+	if not trip.car then return impl.coop_step11_trip_launch(trip, now) end
+	local ok, result = pcall(function()
+		local module = rawget(_G, "pf_travel")
+		if not module or not module.coop_window_begin then return false end
+		local ids = {}
+		for id in pairs(trip.group) do table.insert(ids, id) end
+		table.sort(ids)
+		return module.coop_window_begin(trip.beacon, ids, trip.init)
+	end)
+	impl.coop_trip = nil
+	if ok and result == true then
+		impl.coop_beacon_log(string.format("[coop-beacons] journey %d: the window by car is open (host drives)", trip.no or 0))
+	else
+		impl.coop_beacon_log("[coop-beacons] journey by car did not start: " .. tostring(result))
+		impl.coop_say_all("Co-op: the journey by car could not start.")
+	end
+end
+
+-- the passengers are not moved at the end of a journey by car: they sit in the car, which the host has moved
+impl.coop_step11_window_finished = coop_window_finished
+function coop_window_finished(coop, result)
+	if coop and coop.car then
+		local copy = {}
+		for k, v in pairs(coop) do copy[k] = v end
+		copy.group = { db.actor:id() }
+		impl.coop_beacon_log("[coop-beacons] window journey by car ended: the passengers travel in the car")
+		return impl.coop_step11_window_finished(copy, result)
+	end
+	return impl.coop_step11_window_finished(coop, result)
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (journey by car): hunk 1/1 (end of the file)' $n $o $n
+
+# Edit 37: ~pf-travel/pf_travel.script: the window of a journey BY CAR reaches the clients. Edit 35 replaced coop_window_begin for a car and skipped the wrapper of edit 32 that gives the journey its number (trip.coop.no); without a number the host sent nothing to the clients (no window, no fade). The number is given here.
+$o = @'
+        cw.window:set_progress(cp,cw.minutes*cp,wear,cw.weight or 0,cw.maximum or 1,
+            v and math.max(0,v.fuel-v.burn*cp) or nil,v and v.tank or nil)
+    end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        cw.window:set_progress(cp,cw.minutes*cp,wear,cw.weight or 0,cw.maximum or 1,
+            v and math.max(0,v.fuel-v.burn*cp) or nil,v and v.tank or nil)
+    end
+end
+
+-- COOP: (edit 37) the window of a journey BY CAR reaches the clients. Edit 35 replaced coop_window_begin for a car and so skipped the wrapper of edit 32 that gives the journey its number (trip.coop.no);
+-- with no number the host sends nothing to the clients (no window, no fade). The number is given here, once, for a car journey that has none yet (a journey on foot already got it).
+state.coop_car_no_begin=coop_window_begin
+function coop_window_begin(id,group_ids,init_id)
+    local ok=state.coop_car_no_begin(id,group_ids,init_id)
+    local trip=state.trip
+    if ok and trip and trip.coop and trip.vehicle and not trip.coop.no then
+        state.coop_wno=(state.coop_wno or 0)+1
+        trip.coop.no=state.coop_wno
+    end
+    return ok
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesTravel 'pf_travel.script (journey by car: the number of the journey for the clients): hunk 1/1 (end of the file)' $n $o $n
+
+# Edit 38: ~pf-travel/pf_travel_vehicle.script: a car must not land inside a radio beacon. FACT (host log 2026-11-29): the car stood 1.79 m from the world object of the beacon after the jump; its hits shook the car on the clients and blew it up. ADDITIVE: one block at the end of the file (a later definition of landing replaces the original one).
+$filesVehicle = @((Join-Path $GameDir 'ixr_addons\~pf-travel\scripts\pf_travel_vehicle.script'))
+$o = @'
+function fuel_at(context,route,progress)
+    return math.max(0,context.fuel-route.total*progress/1000*context.rate),context.tank
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function fuel_at(context,route,progress)
+    return math.max(0,context.fuel-route.total*progress/1000*context.rate),context.tank
+end
+
+-- COOP: (edit 38) the car must not land inside a radio beacon. FACT (test of 2026-11-29, host log): after the jump the car stood 1.79 m (centre to centre) from lz_nm_radio_beacon_world, a PHYSICAL object;
+-- its hits (type Strike) shook the car on the clients and later blew it up. The original landing checks the static geometry only (car:travel_probe). The new landing asks the original one and, if a beacon is closer than
+-- state.coop_beacon_clear metres, tries other points of the same road (back along the route, then a little forward) and takes the first point that the engine accepts and that is far enough.
+-- Nothing near a beacon = the answer of the original landing, unchanged. Any error = the answer of the original landing. Runs on the machine that drives (the host).
+state.coop_landing_orig=landing
+state.coop_beacon_clear=5
+local function coop_land_log(text)
+    pcall(function()
+        local f=io.open(getFS():update_path("$logs$","coop_lua.log"),"a")
+        if f then f:write(tostring(text).."\n") f:close() end
+    end)
+end
+local function coop_beacon_positions()
+    local list={}
+    if alife()==nil then return list end
+    pcall(function()
+        for _,b in ipairs(lz_nm_beacons.get_beacons() or {}) do
+            local so=alife():object(b.id)
+            if so then list[#list+1]=vector():set(so.position.x,so.position.y,so.position.z) end
+        end
+    end)
+    return list
+end
+local function coop_beacon_gap(point,list)
+    local gap
+    for _,b in ipairs(list) do
+        local d=math.sqrt((point.x-b.x)^2+(point.z-b.z)^2)
+        if not gap or d<gap then gap=d end
+    end
+    return gap
+end
+function landing(context,route,progress,complete,target)
+    local best=state.coop_landing_orig(context,route,progress,complete,target)
+    if not best or best.stay or target then return best end
+    local ok,result=pcall(function()
+        local list=coop_beacon_positions()
+        local gap=coop_beacon_gap(best.point,list)
+        if not gap or gap>=state.coop_beacon_clear then return best end
+        local _,car=impl.object(context,db.actor)
+        if not car then return best end
+        -- X-Ray: forward = (-sin(yaw), cos(yaw)) in x,z (see the original landing above)
+        local fx,fz=-math.sin(best.yaw),math.cos(best.yaw)
+        for _,d in ipairs({3,4.5,6,8,10,12,-3,-4.5,-6}) do
+            local p=vector():set(best.point.x-fx*d,best.point.y,best.point.z-fz*d)
+            local probe=car:travel_probe(p,best.yaw)
+            if probe then
+                local floor=probe.floor or p
+                local f=vector():set(floor.x,floor.y,floor.z)
+                local g=coop_beacon_gap(f,list)
+                if not g or g>=state.coop_beacon_clear then
+                    coop_land_log(string.format("[coop-beacons] landing moved away from a beacon: gap %.2f m -> %.2f m (shift %.1f m along the route)",gap,g or -1,d))
+                    return {point=f,yaw=best.yaw,ratio=best.ratio}
+                end
+            end
+        end
+        coop_land_log(string.format("[coop-beacons] landing: a beacon is %.2f m away, no better point found, the original landing is kept",gap))
+        return best
+    end)
+    if ok and result then return result end
+    if not ok then coop_land_log("[coop-beacons] landing check failed: "..tostring(result)) end
+    return best
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesVehicle 'pf_travel_vehicle.script (car landing away from a beacon): hunk 1/1 (end of the file)' $n $o $n
+
 Write-Host ''
 if ($problems -gt 0) {
     Write-Host "NOTHING CHANGED: $problems problem(s) above. Wrong mod version or files already edited by hand?"
