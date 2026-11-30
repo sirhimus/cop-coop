@@ -29,6 +29,10 @@
 #        Direction Finder tab and on the map, renames and destroys a beacon through the host; coop_net handlers bcnlist, bcnmsg, bcnreq, bcnren, bcndel; coop_actor.script calls lz_nm_beacons.coop_client_update).
 #        Additive: one block at the end of the file.
 #   19   ~pf-travel/pf_travel.script: a client gets a message instead of a script error when it asks for a beacon journey (the group journey is a later step)
+#   42   lz_nm_beacons.script, pf_travel.script, pf_travel_vehicle.script: the English texts "Co-op: ..." (a journey is impossible) become ids of strings; the texts are in the pack (zz_pf_coop_messages.xml, rus and eng)
+#   43   coop_enc.script (new), coop_actor.script: the encyclopedia of the group is SHARED, an article that opens for one player opens for all (host carries the story; M75a)
+#   44   coop_enc.script (replaced), pf_dynamic_stashes.script, pf_story_encounter.script, pf_photographer_notes.script: a find is told to the finders and the players near them, mark of the legendary stash for clients, stash rewards of the PDA games for a client, notes of the photographer for a client (M75b)
+#   45   coop_enc.script (replaced), pf_dynamic_stashes.script: the marks of the stashes that are far from a client (hint of a stash, reward of a PDA game) by coordinates (M75c)
 #   (13-15 patch one file in a chain; a file already at edit 14 or later is recognised, see Plan-LiteralChain)
 #
 # Usage (PowerShell):
@@ -128,6 +132,21 @@ function Plan-LiteralOpt([string]$file, [string]$label, [string]$marker, [string
 function Plan-LiteralMulti([string[]]$files, [string]$label, [string]$marker, [string]$old, [string]$new) {
     Plan-Literal $files[0] $label $marker $old $new
     for ($i = 1; $i -lt $files.Count; $i++) { Plan-LiteralOpt $files[$i] $label $marker $old $new }
+}
+# An edit whose own new text is changed by a LATER edit (edit 44 changes the text of hunks 10 and 16): it counts as done when ANY of the markers is in the file.
+function Plan-LiteralMultiAny([string[]]$files, [string]$label, [string[]]$markers, [string]$old, [string]$new) {
+    for ($i = 0; $i -lt $files.Count; $i++) {
+        $f = $files[$i]
+        if (-not (Test-Path -LiteralPath $f)) {
+            if ($i -eq 0) { Plan-Literal $f $label $markers[0] $old $new }
+            continue
+        }
+        $text = Get-CurrentText $f
+        $done = $false
+        foreach ($m in $markers) { if ($text.Contains($m)) { $done = $true } }
+        if ($done) { Write-Host "[ALREADY] $label (copy: $f)"; continue }
+        if ($i -eq 0) { Plan-Literal $f $label $markers[0] $old $new } else { Plan-LiteralOpt $f $label $markers[0] $old $new }
+    }
 }
 
 # Edit 3: remove the btn_quit line inside the menu_main_mm block (and only there).
@@ -505,7 +524,7 @@ $n = @'
 	return actor_position
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files9 'pf_dynamic_stashes.script: hunk 10/16 (orig. line 4435)' $n $o $n
+Plan-LiteralMultiAny $files9 'pf_dynamic_stashes.script: hunk 10/16 (orig. line 4435)' @($n, 'impl.coop_discovery_message() -- COOP: edit 44, the finders and the players near them (was: everybody)') $o $n
 $o = @'
 function on_inventory_box_open(box)
 	if not SYSTEM_ENABLED then return false end
@@ -597,7 +616,7 @@ end
 function update()
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files9 'pf_dynamic_stashes.script: hunk 13/16 (orig. line 5900)' $n $o $n
+Plan-LiteralMulti $files9 'pf_dynamic_stashes.script: hunk 13/16 (orig. line 5900)' 'impl.coop_next_sync = now + 300 -- COOP: was 2000, faster marks for clients' $o $n
 $o = @'
 	local now = time_global()
 	local actor_position = nil
@@ -637,7 +656,7 @@ $n = @'
 end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $files9 'pf_dynamic_stashes.script: hunk 16/16 (orig. line 5946)' $n $o $n
+Plan-LiteralMultiAny $files9 'pf_dynamic_stashes.script: hunk 16/16 (orig. line 5946)' @($n, 'impl.coop_discovery_message() -- COOP: edit 44, the finders and the players near them (was: everybody)') $o $n
 
 $files10 = @((Join-Path $GameDir 'ixr_addons\zzzzzzzzz_lz-nlc-art-cooking-dev\scripts\lz_nm_equipment.script'),(Join-Path $GameDir 'ixr_addons\zz_lz-new-mechanics\scripts\lz_nm_equipment.script'))
 $o = @'
@@ -2233,7 +2252,7 @@ function coop_client_update()
 end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 1): hunk 1/1 (end block: list, marks, rename, destroy)' $n $o $n
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 1): hunk 1/1 (end block: list, marks, rename, destroy)' '-- COOP: shared radio beacons, step 1 (the list, the map marks, rename and destroy by a client).' $o $n
 
 # Edit 19: ~pf-travel/pf_travel.script: the journey of a beacon on a client (no A-Life) gives a clear message instead of a script error (the group journey is a later step).
 $filesTravel = @((Join-Path $GameDir 'ixr_addons\~pf-travel\scripts\pf_travel.script'))
@@ -2254,7 +2273,7 @@ function begin(id)
     if state.trip or not db.actor or not db.actor:alive() or impl.overloaded() then return false end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $filesTravel 'pf_travel.script (beacon journey on a client): hunk 1/1 (begin: guard)' $n $o $n
+Plan-LiteralMulti $filesTravel 'pf_travel.script (beacon journey on a client): hunk 1/1 (begin: guard)' '-- COOP: a client has no A-Life: the beacon journey of a group is built on the host (a later' $o $n
 
 # Edit 20: SHARED RADIO BEACONS, step 2 (the same active lz_nm_beacons.script; it applies after edit 18): a client PLACES a beacon (the host creates it at the position of the client, the
 # item of the client is taken when the name is confirmed), a client DESTROYS a beacon by the hold of the use key (the hold runs on the client) and by shooting (the hits are counted on the host,
@@ -2550,7 +2569,7 @@ function coop_client_update()
 end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 2): hunk 1/1 (end block: placing by a client, hold-use and shooting)' $n $o $n
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 2): hunk 1/1 (end block: placing by a client, hold-use and shooting)' '-- COOP: shared radio beacons, step 2 (a client PLACES a beacon, a client DESTROYS a beacon' $o $n
 
 # Edit 21: SHARED RADIO BEACONS, step 2b (the same active lz_nm_beacons.script; it applies after edit 20): the text "the radio point is placed" of a client comes from the host.
 # ADDITIVE: one block after the block of edit 20, the functions are wrapped.
@@ -3000,7 +3019,7 @@ function coop_client_update()
 end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 3): hunk 1/1 (end block: the group journey)' $n $o $n
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 3): hunk 1/1 (end block: the group journey)' '-- COOP: shared radio beacons, step 3 (the GROUP beacon journey, the legacy mode: fade, 2 s,' $o $n
 
 # Edit 23: ~pf-travel/pf_travel.script: in a coop session the journey is the group journey of lz_nm_beacons (the window of the journey needs the pause of the game). ADDITIVE: at the end of the file, after the block of edit 19 nothing is moved.
 $o = @'
@@ -3642,7 +3661,7 @@ function coop_window_finished(coop, result)
 end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 4: journey window of the host): hunk 1/1 (end block)' $n $o $n
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (shared beacons, step 4: journey window of the host): hunk 1/1 (end block)' '-- COOP: the journey WINDOW, step W1a (edit 29; the machine itself is in ~pf-travel/pf_travel.script,' $o $n
 
 # Edit 30: ~pf-travel/pf_travel.script: the beacon id of a window journey is remembered (step W1a fix). ADDITIVE: one block after the block of edit 28.
 $o = @'
@@ -3941,7 +3960,7 @@ function impl.update()
 end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $filesTravel 'pf_travel.script (journey window on every machine, step W1b): hunk 1/1 (end of the file)' $n $o $n
+Plan-LiteralMulti $filesTravel 'pf_travel.script (journey window on every machine, step W1b): hunk 1/1 (end of the file)' '-- COOP: the journey window on EVERY machine of the group (step W1b, edit 32). The HOST runs' $o $n
 
 # Edit 33: SHARED RADIO BEACONS, step 4c (the same active lz_nm_beacons.script; it applies after edit 31): a journey started by a CLIENT also opens the window. ADDITIVE: one block after the block of edit 31.
 $o = @'
@@ -4160,7 +4179,7 @@ function impl.coop_client_tick()
 end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $filesTravel 'pf_travel.script (journey window fixes: smooth point, notice box): hunk 1/1 (end of the file)' $n $o $n
+Plan-LiteralMulti $filesTravel 'pf_travel.script (journey window fixes: smooth point, notice box): hunk 1/1 (end of the file)' '-- COOP: the journey window, fixes after the first test of step W1b (edit 34). (1) The point' $o $n
 
 # Edit 35: ~pf-travel/pf_travel.script: a journey BY CAR in the window (the host drives; the route is sent to the clients after the planning, the fuel of the car, no teleport of the passengers). The new functions replace those of edits 32 and 34 (the later definition wins). ADDITIVE: one block after the block of the previous edit.
 $o = @'
@@ -4372,7 +4391,7 @@ function impl.coop_client_tick()
 end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $filesTravel 'pf_travel.script (journey window by car): hunk 1/1 (end of the file)' $n $o $n
+Plan-LiteralMulti $filesTravel 'pf_travel.script (journey window by car): hunk 1/1 (end of the file)' '-- COOP: a journey BY CAR in the window (edit 35, step 1: the HOST drives; the other players' $o $n
 
 # Edit 36: lz_nm_beacons.script: the rules of a journey BY CAR (the driver starts, everybody sits in the same car, no mixed group, the passengers are not moved at the end). Needs the engine patch cartravel1. ADDITIVE: one block after the block of the previous edit.
 $o = @'
@@ -4488,7 +4507,7 @@ function coop_window_finished(coop, result)
 end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (journey by car): hunk 1/1 (end of the file)' $n $o $n
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (journey by car): hunk 1/1 (end of the file)' '-- COOP: a journey BY CAR in the window (edit 36, step 1: the HOST drives; the engine side' $o $n
 
 # Edit 37: ~pf-travel/pf_travel.script: the window of a journey BY CAR reaches the clients. Edit 35 replaced coop_window_begin for a car and skipped the wrapper of edit 32 that gives the journey its number (trip.coop.no); without a number the host sent nothing to the clients (no window, no fade). The number is given here.
 $o = @'
@@ -4696,7 +4715,7 @@ function landing(context,route,progress,complete,target)
 end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $filesVehicle 'pf_travel_vehicle.script (car driven by a client: proxy of the car): hunk 1/1 (end of the file)' $n $o $n
+Plan-LiteralMulti $filesVehicle 'pf_travel_vehicle.script (car driven by a client: proxy of the car): hunk 1/1 (end of the file)' '-- COOP: (edit 39) a car driven by a CLIENT, step 1 (the route). The engine functions of a' $o $n
 $o = @'
 state.coop_car_no_begin=coop_window_begin
 function coop_window_begin(id,group_ids,init_id)
@@ -5145,6 +5164,1122 @@ end
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $filesTravel 'pf_travel.script (car driven by a client: the move is made by the driver, the end waits): hunk 1/1 (end of the file)' '-- COOP: (edit 41) a journey BY CAR driven by a CLIENT, step 2' $o $n
 
+# Edit 42: the English texts "Co-op: ..." of the group journey become ids of strings (configs\text\rus|eng\zz_pf_coop_messages.xml, files of the pack).
+# The text is made on the machine that shows it, in the language of that player. A text with arguments is "id\29arg1\29arg2" (impl.coop_text, the host sends it as it is).
+# Every old text is a final text of edits 18-41 (checked on the fork), so on a clean copy the chain gives the same result in memory.
+$fB42 = $filesBeacons[0]
+$fT42 = $filesTravel[0]
+$fV42 = $filesVehicle[0]
+$o = @'
+-- HOST: a text of the game (or an English text) for everybody / for one player
+function impl.coop_say_all(text)
+	core.message(text)
+	pcall(function() coop_net.send("bcnmsg", text) end)
+end
+
+function impl.coop_say(actor_id, text)
+	if db.actor and tonumber(actor_id) == db.actor:id() then
+		core.message(text)
+	else
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+-- COOP: (edit 42) a text of the game with arguments is "id\29arg1\29arg2": it is translated and formatted HERE, on the machine that shows it (the language of that player).
+-- A text without the separator is passed as it is (an id of a string, or a ready text).
+function impl.coop_text(payload)
+	payload = tostring(payload or "")
+	if not string.find(payload, "\29", 1, true) then return payload end
+	local parts = {}
+	for part in string.gmatch(payload .. "\29", "([^\29]*)\29") do parts[#parts + 1] = part end
+	local id = table.remove(parts, 1)
+	local ok, text = pcall(string.format, game.translate_string(id), unpack(parts))
+	if ok and text then return text end
+	return id
+end
+
+-- HOST: a text of the game (the id of a string, with arguments if needed: impl.coop_text) for everybody / for one player
+function impl.coop_say_all(text)
+	core.message(impl.coop_text(text))
+	pcall(function() coop_net.send("bcnmsg", text) end)
+end
+
+function impl.coop_say(actor_id, text)
+	if db.actor and tonumber(actor_id) == db.actor:id() then
+		core.message(impl.coop_text(text))
+	else
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-Literal $fB42 'lz_nm_beacons.script (texts as ids): coop_text, coop_say_all, coop_say' 'function impl.coop_text(payload)' $o $n
+Plan-Literal $fB42 'lz_nm_beacons.script (texts as ids): coop_on_message' 'then core.message(impl.coop_text(payload)) end' 'if payload and payload ~= "" then core.message(payload) end' 'if payload and payload ~= "" then core.message(impl.coop_text(payload)) end'
+Plan-Literal $fB42 'lz_nm_beacons.script (texts as ids): coop_on_message_to' 'then core.message(impl.coop_text(text)) end' 'if who and text and tonumber(who) == db.actor:id() then core.message(text) end' 'if who and text and tonumber(who) == db.actor:id() then core.message(impl.coop_text(text)) end'
+Plan-Literal $fB42 'lz_nm_beacons.script (texts as ids): coop_pf_client_no_beacon' '"coop_pf_client_no_beacon"' '"Co-op: a client cannot place a radio beacon yet."' '"coop_pf_client_no_beacon"'
+Plan-Literal $fB42 'lz_nm_beacons.script (texts as ids): coop_pf_cannot_travel' '"coop_pf_cannot_travel"' '"Co-op: you cannot travel now."' '"coop_pf_cannot_travel"' 2
+Plan-Literal $fB42 'lz_nm_beacons.script (texts as ids): coop_pf_leave_vehicle' '"coop_pf_leave_vehicle"' '"Co-op: leave the vehicle first (a journey by vehicle is not ready yet)."' '"coop_pf_leave_vehicle"'
+Plan-Literal $fB42 'lz_nm_beacons.script (texts as ids): coop_pf_busy_prepare' '"coop_pf_busy_prepare"' '"Co-op: a journey is already being prepared."' '"coop_pf_busy_prepare"'
+Plan-Literal $fB42 'lz_nm_beacons.script (texts as ids): coop_pf_group_far' '"coop_pf_group_far\29"' 'string.format("Co-op: the whole group must stand within %d m of the player who starts the journey (too far: %s).", impl.COOP_GROUP_RADIUS, tostring(p.obj:name()))' '"coop_pf_group_far\29" .. tostring(impl.COOP_GROUP_RADIUS) .. "\29" .. tostring(p.obj:name())'
+Plan-Literal $fB42 'lz_nm_beacons.script (texts as ids): coop_pf_cancel_cannot' '"coop_pf_cancel_cannot"' '"Co-op: the journey was cancelled: a player cannot go now."' '"coop_pf_cancel_cannot"'
+Plan-Literal $fB42 'lz_nm_beacons.script (texts as ids): coop_pf_cancel_noanswer' '"coop_pf_cancel_noanswer\29"' '"Co-op: the journey was cancelled: no answer from " .. tostring(missing.obj:name()) .. "."' '"coop_pf_cancel_noanswer\29" .. tostring(missing.obj:name())'
+Plan-Literal $fB42 'lz_nm_beacons.script (texts as ids): coop_pf_busy_underway' '"coop_pf_busy_underway"' '"Co-op: a journey is already under way."' '"coop_pf_busy_underway"'
+Plan-Literal $fB42 'lz_nm_beacons.script (texts as ids): coop_pf_only_host_driver' '"coop_pf_only_host_driver"' '"Co-op: for now a journey by car can be started only by the host behind the wheel."' '"coop_pf_only_host_driver"'
+Plan-Literal $fB42 'lz_nm_beacons.script (texts as ids): coop_pf_same_car' '"coop_pf_same_car\29"' 'string.format("Co-op: everybody must sit in the same car for a journey by car (%s does not).", tostring(p.obj:name()))' '"coop_pf_same_car\29" .. tostring(p.obj:name())' 2
+Plan-Literal $fB42 'lz_nm_beacons.script (texts as ids): coop_pf_foot_leave_car' '"coop_pf_foot_leave_car"' '"Co-op: a journey on foot: everybody must leave the car first (or everybody must sit in one car and the driver starts it)."' '"coop_pf_foot_leave_car"' 2
+Plan-Literal $fB42 'lz_nm_beacons.script (texts as ids): coop_pf_car_failed' '"coop_pf_car_failed"' '"Co-op: the journey by car could not start."' '"coop_pf_car_failed"' 2
+Plan-Literal $fB42 'lz_nm_beacons.script (texts as ids): the comment about the texts' 'The texts are string ids (coop_pf_*' 'The texts "Co-op: ..." are English for now.' 'The texts are string ids (coop_pf_*, configs\text\rus|eng\zz_pf_coop_messages.xml); a text with arguments is "id\29arg1\29arg2" (impl.coop_text).'
+Plan-Literal $fT42 'pf_travel.script (texts as ids): coop_pf_not_ready' '"coop_pf_not_ready"' '"Co-op: the beacon journey is not ready yet."' '"coop_pf_not_ready"'
+Plan-Literal $fT42 'pf_travel.script (texts as ids): coop_pf_starter_chooses' '"coop_pf_starter_chooses"' '"Co-op: the player who started the journey chooses."' '"coop_pf_starter_chooses"' 2
+Plan-Literal $fT42 'pf_travel.script (texts as ids): coop_pf_only_starter_chooses' '"coop_pf_only_starter_chooses"' '"Co-op: only the player who started the journey chooses."' '"coop_pf_only_starter_chooses"'
+Plan-Literal $fT42 'pf_travel.script (texts as ids): coop_pf_only_driver' '"coop_pf_only_driver"' '"Co-op: only the driver can start a journey by car."' '"coop_pf_only_driver"'
+Plan-Literal $fV42 'pf_travel_vehicle.script (texts as ids): coop_pf_only_driver' '"coop_pf_only_driver"' '"Co-op: only the driver can start a journey by car."' '"coop_pf_only_driver"'
+
+
+# Edit 43 (M75a): the ENCYCLOPEDIA of the group is shared (the story is shared). An article that opens for one player (host or client, any source) opens for all.
+# (a) coop_enc.script (new file, ours): the host runs the real Cord code for its own pickups and for the pickups that a client reports, watches its player for the info portions that open articles (the list is read from the Cord config),
+#     broadcasts every new one to all clients; a new or respawned player gets the set back; the news of a story document is shown to everybody.
+# (b) coop_actor.script: callback.on_item_take of the local player (every machine), a call at the bind of the local player, a call every frame (throttled inside).
+# No Cord file is edited. Markers are short texts that exist only after the edit (no later edit may change them).
+# coop_actor.script ships in the pack (already edited there). Absent = skipped; another version = skipped WITH a warning (install_coop.ps1 does its dry run BEFORE it copies the pack, an older pack must not stop it).
+function Plan-LiteralPackFile([string]$file, [string]$label, [string]$marker, [string]$old, [string]$new) {
+    if (-not (Test-Path -LiteralPath $file)) { Write-Host "[SKIP]    $label (file not there: the pack brings it already edited)"; return }
+    $text = Get-CurrentText $file
+    if ($text.Contains($marker)) { Write-Host "[ALREADY] $label"; return }
+    $n = 0
+    $pos = 0
+    while (($pos = $text.IndexOf($old, $pos, [System.StringComparison]::Ordinal)) -ge 0) { $n++; $pos += $old.Length }
+    if ($n -ne 1) { Write-Host "[SKIP]    $label : another version of the file (text found $n times). WARNING: take coop_actor.script from the pack of the same day"; return }
+    $pending[$file] = $text.Replace($old, $new)
+    Write-Host "[WILL]    $label"
+}
+# A whole file that is ours: new, or (when it is there with another text) replaced; the old one is saved as .bak_coop by the writer below.
+function Plan-NewFile([string]$file, [string]$label, [string]$text) {
+    $dir = Split-Path -Parent $file
+    if (-not (Test-Path -LiteralPath $dir)) { Write-Host "[MISSING] $label : folder not found: $dir"; $script:problems++; return }
+    if (Test-Path -LiteralPath $file) {
+        $current = Get-CurrentText $file
+        if ($current -ceq $text) { Write-Host "[ALREADY] $label"; return }
+        $pending[$file] = $text
+        Write-Host "[WILL]    $label (the file is there with another text: replaced)"
+        return
+    }
+    $pending[$file] = $text
+    Write-Host "[WILL]    $label (new file)"
+}
+$fE43 = Join-Path $GameDir 'gamedata\scripts\coop_enc.script'
+$fC43 = Join-Path $GameDir 'gamedata\scripts\coop_actor.script'
+$n = @'
+-- COOP: M75a (edit 43). One story, one encyclopedia: the articles of the PDA "Encyclopedia" tab are SHARED by the whole group.
+-- The HOST carries the story (manifest M81). Whatever article opens for anybody (host or client, any source) opens for everybody:
+--   * the host runs the real Cord code (so the story consequences of a document run once, on the host) and watches its own player
+--     for the info portions that open articles (the list is read from the Cord config, so a new article of the mod is shared too);
+--   * a client does not run Cord code: it only tells the host WHAT was picked up (encfound), the host runs Cord code for it;
+--   * every new info portion is broadcast to all clients (encinfo, "d" = news for the players, "s" = silent full sync);
+--   * the host keeps the group set in memory (known). A new or respawned player is empty: the host gives its own player the set back,
+--     a client asks the host for the full set (encreq) and gives itself the set back.
+-- Not solved yet: the set lives only as long as the game session (no saves in coop, manifest 1.17 hole 1).
+-- Edit 44 (M75b) adds to this module what else the group has to share: a message for chosen players only (tipto), "a stash was found" for the finders and the players near them,
+-- the mark of the legendary stash (legend), the stash rewards of the PDA games for a client (puzrew/puzack), the notes of the photographer for a client (claim_for_client).
+local CONFIG_INI    = "plugins\\lz_new_mechanics_encyclopedia.ltx"
+local POLL_MS       = 1500   -- how often a machine looks at its own player
+local HEAL_PER_TICK = 25     -- info portions given back per look (a respawned player is empty; do not flood the net)
+local CHUNK_CHARS   = 2800   -- one host -> clients message (the channel drops messages over ~7000 chars)
+local FULL_GAP_MS   = 2000   -- the host answers the requests for the full set at most this often
+local REQ_RETRY_MS  = 5000
+local REQ_MAX       = 6
+local FLAGS = {
+    { pattern = "^lz_ghost_city_note_%d+_found$",   flag = "lz_ghost_city_first_article_notified",   news = "lz_ghost_city_first_article_news" },
+    { pattern = "^lz_pripyat_city_note_%d+_found$", flag = "lz_pripyat_city_first_article_notified", news = "lz_pripyat_city_first_article_news" }
+}
+
+local cand_list, cand_set = nil, nil  -- the info portions that open articles (from the Cord config)
+local known, known_list = {}, {}      -- the group set (host: the truth; client: the mirror)
+local news_wait = {}                  -- client: new for the group, the news is not shown yet
+local last_poll, last_full, full_due = 0, -100000, false
+local synced, req_tries, req_next = false, 0, 0
+local first_item_logged = false
+local fail_logged, err_logged = {}, {}
+
+local function nlog(msg)
+    pcall(function()
+        local f = io.open(getFS():update_path("$logs$", "coop_lua.log"), "a")
+        if f then f:write(tostring(msg) .. "\n") f:close() end
+    end)
+end
+
+local function log_once(key, msg)
+    if err_logged[key] then return end
+    err_logged[key] = true
+    nlog("[coop-enc] " .. tostring(msg))
+end
+
+local function is_host()
+    return alife() ~= nil
+end
+
+local function load_candidates()
+    if cand_list then return end
+    local list, set = {}, {}
+    local function add(value)
+        value = string.gsub(value or "", "^%s*(.-)%s*$", "%1")
+        if value ~= "" and not set[value] then
+            set[value] = true
+            list[#list + 1] = value
+        end
+    end
+    local ok, err = pcall(function()
+        local ini = ini_file(CONFIG_INI)
+        if ini:section_exist("encyclopedia_unlocks") then
+            for i = 0, ini:line_count("encyclopedia_unlocks") - 1 do
+                local _, _, value = ini:r_line("encyclopedia_unlocks", i, "", "")
+                add(value)
+            end
+        end
+        if ini:section_exist("encyclopedia_item_unlocks") then
+            for i = 0, ini:line_count("encyclopedia_item_unlocks") - 1 do
+                local _, _, value = ini:r_line("encyclopedia_item_unlocks", i, "", "")
+                for part in string.gmatch(value or "", "[^,]+") do add(part) end
+            end
+        end
+    end)
+    cand_list, cand_set = list, set
+    if not ok then log_once("cand", "cannot read " .. CONFIG_INI .. ": " .. tostring(err)) end
+    nlog("[coop-enc] shared article list: " .. tostring(#list) .. " info portions, host=" .. tostring(is_host()))
+end
+
+local function has(info)
+    local result = false
+    pcall(function() result = db.actor:has_info(info) == true end)
+    return result
+end
+
+local function give(info)
+    if not db.actor then return false end
+    pcall(function() db.actor:give_info_portion(info) end)
+    local ok = has(info)
+    if not ok and not fail_logged[info] then
+        fail_logged[info] = true
+        nlog("[coop-enc] the info portion did not stick: " .. tostring(info))
+    end
+    return ok
+end
+
+local function add_known(info)
+    if known[info] then return false end
+    known[info] = true
+    known_list[#known_list + 1] = info
+    return true
+end
+
+local function refresh_ui(mechanics)
+    pcall(function()
+        if ui_lz_encyclopedia_tab and ui_lz_encyclopedia_tab.refresh_if_created then ui_lz_encyclopedia_tab.refresh_if_created() end
+    end)
+    if mechanics then
+        pcall(function()
+            if lz_new_mechanics_pda and lz_new_mechanics_pda.refresh_encyclopedia_marker then lz_new_mechanics_pda.refresh_encyclopedia_marker(true) end
+        end)
+    end
+end
+
+-- the first article of a lore family brings a news and a flag in solo: do the same on this machine (quiet = only the flag)
+local function lore_flag(info, quiet)
+    for _, rule in ipairs(FLAGS) do
+        if string.find(info, rule.pattern) and not has(rule.flag) then
+            give(rule.flag)
+            if not quiet then
+                pcall(function() news_manager.send_tip(db.actor, rule.news, nil, nil, nil, nil) end)
+            end
+        end
+    end
+end
+
+-- what the player of this machine sees when an article of somebody else opens (the host sees the news from the Cord code itself)
+local function announce(info)
+    if string.find(info, "^pf_story_doc_%d+_found$") then
+        pcall(function() news_manager.send_tip(db.actor, "pf_story_document_unlocked", nil, nil, nil, nil) end)
+    elseif string.find(info, "^lz_nm_encyclopedia_.*_found$") then
+        pcall(function() xr_logic.pstor_store(db.actor, "lz_nm_encyclopedia_unread", true) end)
+    elseif string.find(info, "^pf_photographer_%d+_found$") then
+        pcall(function() news_manager.send_tip(db.actor, "pf_photographer_note_found", nil, nil, nil, nil) end)
+    else
+        lore_flag(info, false)
+    end
+end
+
+-- give the player of THIS machine what the group knows; news only for the infos that are new for the group
+local function apply_known()
+    if not db.actor then return end
+    local given, mechanics = 0, false
+    for _, info in ipairs(known_list) do
+        if given >= HEAL_PER_TICK then break end
+        if has(info) then
+            news_wait[info] = nil
+        elseif give(info) then
+            given = given + 1
+            if news_wait[info] then
+                news_wait[info] = nil
+                announce(info)
+            else
+                lore_flag(info, true)
+            end
+            if string.find(info, "^lz_nm_encyclopedia_") then mechanics = true end
+        end
+    end
+    if given > 0 then refresh_ui(mechanics) end
+end
+
+-- ---------------------------------------------------------------- edit 44 (M75b): messages for chosen players, the mark of the legendary stash, stash rewards of the PDA games, notes of the photographer
+local NEAR_FINDER_SQR = 15 * 15  -- a stash was found: the players within this distance of a finder see the message too
+local LEGEND_SPOT     = "pf_stash_orange"
+local LEGEND_HINT     = "pf_story_legendary_stash_name"
+local LEGEND_LEVEL    = "pripyat_full"
+local LEGEND_FULL_MS  = 20000   -- the host repeats the state of the legendary stash this often (a late client, a lost packet)
+local PUZ_FAST_TRIES  = 10      -- a stash reward of a PDA game is asked for every 3 s, after this many tries every 15 s (without end)
+local TIERS = { green = true, cyan = true, purple = true, orange = true, red = true }
+
+local legend, legend_sent, legend_full_at = nil, nil, 0  -- host: the legendary stash {id, x, y, z, eye}, what the clients were told last
+local lg_client = nil                                    -- client: the mark of the legendary stash on my map {payload, kind, spot, obj}
+local claim_ctx = nil                                    -- host: id of the item of a client whose note the Cord code looks at right now
+local puz_pending, puz_order, puz_next = {}, {}, 0       -- client: stash rewards of PDA games that the host has not confirmed yet
+local id_logged = false
+
+local function my_id()
+    local id = nil
+    pcall(function() id = db.actor:id() end)
+    return id
+end
+
+local function show_tip(text)
+    pcall(function() news_manager.send_tip(db.actor, text, nil, "pf_stash", nil, nil) end)
+end
+
+local function log_my_id()
+    if id_logged or not db.actor then return end
+    id_logged = true
+    nlog("[coop-enc] id of my player: " .. tostring(my_id()) .. ", host=" .. tostring(is_host()))
+end
+
+-- the PDA games look for the stash manager with rawget(_G, ...): the script must be loaded on this machine already (a plain global read loads it)
+local touched = false
+local function touch_stash_manager()
+    if touched then return end
+    touched = true
+    pcall(function() local manager = pf_dynamic_stashes end)
+end
+
+-- host: a message for the listed players only (object ids of the players). Everybody gets the packet, a client shows it when its own id is in the list.
+function tip_to(ids, text)
+    local me = my_id()
+    local parts = {}
+    for _, id in ipairs(ids) do
+        parts[#parts + 1] = tostring(id)
+        if id == me then show_tip(text) end
+    end
+    pcall(function() coop_net.send("tipto", table.concat(parts, ".") .. ":" .. text) end)
+end
+
+local function on_tipto(payload)
+    if is_host() then return end
+    local list, text = string.match(payload or "", "^([%d%.]*):(.+)$")
+    local me = my_id()
+    if not text or not me then return end
+    for id in string.gmatch(list, "%d+") do
+        if tonumber(id) == me then show_tip(text) return end
+    end
+end
+
+-- host: "a stash was found". points = {{x, y, z, radius squared}, ...} of the stashes found just now. The message goes to the finders (the players within
+-- the discovery radius of a point) and to the players within 15 m of a finder. false = could not tell who found it (the caller shows it to everybody, as before).
+function discovery_tip(message, points)
+    if not is_host() or type(points) ~= "table" or #points == 0 then return false end
+    local players = {}
+    pcall(function()
+        for _, o in pairs(coop_actor.players()) do
+            local alive = true
+            pcall(function() alive = o:alive() end)
+            if alive then players[#players + 1] = { id = o:id(), pos = o:position() } end
+        end
+    end)
+    if #players == 0 then return false end
+    local finder = {}
+    local any = false
+    for i, pl in ipairs(players) do
+        for _, pt in ipairs(points) do
+            local r2 = pt[4] or 100
+            r2 = r2 + 2 * math.sqrt(r2) + 1  -- a player may have moved a little since the check
+            local dx, dy, dz = pl.pos.x - pt[1], pl.pos.y - pt[2], pl.pos.z - pt[3]
+            if dx * dx + dy * dy + dz * dz <= r2 then finder[i] = true any = true break end
+        end
+    end
+    if not any then return false end
+    local ids = {}
+    for i, pl in ipairs(players) do
+        local show = finder[i] == true
+        if not show then
+            for j, other in ipairs(players) do
+                if finder[j] then
+                    local dx, dy, dz = pl.pos.x - other.pos.x, pl.pos.y - other.pos.y, pl.pos.z - other.pos.z
+                    if dx * dx + dy * dy + dz * dz <= NEAR_FINDER_SQR then show = true break end
+                end
+            end
+        end
+        if show then ids[#ids + 1] = pl.id end
+    end
+    log_once("disc", "stash found: the message goes to the players " .. table.concat(ids, ",") .. " of " .. tostring(#players) .. " (further finds are not logged)")
+    tip_to(ids, message)
+    return true
+end
+
+-- ---- the legendary stash (the story, one for the world): the host tells the clients where it is, a client puts a mark on its own map
+local function legend_text()
+    if not legend then return "-" end
+    return string.format("%d,%.2f,%.2f,%.2f,%d", legend.id, legend.x, legend.y, legend.z, legend.eye)
+end
+
+local function legend_push(force)
+    local text = legend_text()
+    if not force and text == legend_sent then return end
+    legend_sent = text
+    pcall(function() coop_net.send("legend", text) end)
+end
+
+-- host: called by the Cord code of the legendary stash (pf_story_encounter.script) when its mark is set or removed (pos = nil: removed)
+function legend_mark(box_id, pos, taken)
+    if not is_host() then return end
+    if pos == nil then
+        legend = nil
+    else
+        legend = { id = tonumber(box_id) or 0, x = pos[1], y = pos[2], z = pos[3], eye = taken and 1 or 0 }
+    end
+    legend_push(false)
+end
+
+local function legend_clear()
+    local g = lg_client
+    lg_client = nil
+    if not g then return end
+    pcall(function()
+        if g.spot and level.map_remove_user_spot then level.map_remove_user_spot(g.kind, g.spot) end
+        if g.obj then
+            local n = 0
+            while n < 16 and level.map_has_object_spot(g.obj, g.kind) ~= 0 do
+                level.map_remove_object_spot(g.obj, g.kind)
+                n = n + 1
+            end
+        end
+    end)
+end
+
+local function legend_alive(g)
+    local alive = false
+    pcall(function()
+        if g.spot then
+            local v = level.map_has_user_spot(g.kind, g.spot)
+            alive = (v == true) or (type(v) == "number" and v ~= 0)
+        elseif g.obj then
+            alive = level.map_has_object_spot(g.obj, g.kind) ~= 0
+        end
+    end)
+    return alive
+end
+
+local function on_legend(payload)
+    if is_host() then return end
+    local ok, err = pcall(function()
+        if payload == nil or payload == "" or payload == "-" then
+            legend_clear()
+            return
+        end
+        local id, x, y, z, eye = string.match(payload, "^(%d+),([%-%d%.]+),([%-%d%.]+),([%-%d%.]+),(%d)$")
+        if not id then return end
+        if lg_client and lg_client.payload == payload and legend_alive(lg_client) then return end
+        legend_clear()
+        local kind = LEGEND_SPOT .. (eye == "1" and "_eye" or "")
+        local rec = { payload = payload, kind = kind }
+        -- by the COORDINATES (a mark of an object works only while the object is online on this machine); an old engine has no such call
+        if level.map_add_user_spot and level.map_remove_user_spot and level.map_has_user_spot then
+            local spot = level.map_add_user_spot(kind, LEGEND_LEVEL, tonumber(x), tonumber(y), tonumber(z), LEGEND_HINT)
+            if spot and spot ~= 65535 then rec.spot = spot end
+        end
+        if not rec.spot then
+            rec.obj = tonumber(id)
+            level.map_add_object_spot_ser(rec.obj, kind, LEGEND_HINT)
+        end
+        lg_client = rec
+        nlog("[coop-enc] mark of the legendary stash: " .. kind .. " (" .. (rec.spot and "by coordinates" or "by object") .. ")")
+    end)
+    if not ok then log_once("legend", "mark of the legendary stash failed: " .. tostring(err)) end
+end
+
+-- ---- stash rewards of the PDA games (tab "Applications"): the solo code needs the stash manager (the host). A client asks the host, the host gives the stash.
+-- Called instead of the Cord functions of pf_dynamic_stashes.script on a client (they need A-Life):
+function puzzle_queue(reward_id, tier)
+    reward_id = string.lower(tostring(reward_id or ""))
+    tier = string.lower(tostring(tier or ""))
+    if reward_id == "" or not TIERS[tier] then return false, "invalid_reward" end
+    if not puz_pending[reward_id] then
+        puz_pending[reward_id] = { tier = tier, tries = 0 }
+        puz_order[#puz_order + 1] = reward_id
+        puz_next = 0
+        nlog("[coop-enc] a stash reward (" .. tier .. ") of a PDA game is asked from the host")
+    end
+    return true, "queued"
+end
+
+function puzzle_deliver(silent)
+    return true, "sent_to_host"  -- the delivery is repeated by this module until the host confirms
+end
+
+local function puzzle_resend(now)
+    if #puz_order == 0 or now < puz_next then return end
+    local fast = false
+    for _, id in ipairs(puz_order) do
+        local r = puz_pending[id]
+        r.tries = r.tries + 1
+        if r.tries < PUZ_FAST_TRIES then fast = true end
+        pcall(function() coop_net.send_host("puzrew", id .. "," .. r.tier) end)
+    end
+    puz_next = now + (fast and 3000 or 15000)
+end
+
+local function on_puzack(payload)
+    if is_host() then return end
+    local who, id, ok = string.match(payload or "", "^(%d+),([%w_%-]+),(%d)$")
+    if not who then return end
+    local me = my_id()
+    if me and tonumber(who) ~= me then return end
+    if ok ~= "1" or not puz_pending[id] then return end
+    puz_pending[id] = nil
+    for i, v in ipairs(puz_order) do
+        if v == id then table.remove(puz_order, i) break end
+    end
+    nlog("[coop-enc] the host confirmed a stash reward of a PDA game")
+end
+
+-- host: a client asks for the stash of a won PDA game; the stash is the one of the world (everybody sees the mark), the message is for the winner
+local function host_puzzle_reward(actor_id, payload)
+    local id, tier = string.match(payload or "", "^([%w_%-]+),(%a+)$")
+    if not id or not TIERS[tier] then return end
+    local ok, granted, detail = pcall(function() return pf_dynamic_stashes.grant_puzzle_reward_once(id, tier, nil, true) end)
+    local done = ok and granted == true
+    if not ok then
+        log_once("puzerr", "the stash reward of a PDA game failed: " .. tostring(granted))
+    elseif not done then
+        log_once("puz_" .. tostring(detail), "the stash reward of a PDA game was not given: " .. tostring(detail))
+    end
+    if done and detail == "granted" then
+        nlog("[coop-enc] a stash (" .. tier .. ") for the player " .. tostring(actor_id) .. " for a PDA game")
+        local pid = tonumber(actor_id)
+        if pid then tip_to({ pid }, "pf_puzzle_stash_reward_" .. tier) end
+    end
+    pcall(function() coop_net.send("puzack", tostring(actor_id) .. "," .. id .. "," .. (done and "1" or "0")) end)
+end
+
+-- host: the Cord code of the notes of the photographer asks "is this note one of a client that is being claimed now?"
+function claim_for_client(index, id)
+    return claim_ctx ~= nil and id ~= nil and claim_ctx == id
+end
+
+-- ---------------------------------------------------------------- host
+local function broadcast(mode, list)
+    local buf, len, sent = {}, 0, 0
+    local function flush()
+        local payload = mode .. "," .. table.concat(buf, ",")
+        pcall(function() coop_net.send("encinfo", payload) end)
+        sent = sent + 1
+        buf, len = {}, 0
+    end
+    for _, info in ipairs(list) do
+        if len + #info + 1 > CHUNK_CHARS and #buf > 0 then flush() end
+        buf[#buf + 1] = info
+        len = len + #info + 1
+    end
+    if #buf > 0 or sent == 0 then flush() end
+end
+
+-- the real Cord handlers, as the solo hero does it (bind_stalker.actor_binder:on_item_take): mechanics items, lore notes, story documents
+local function host_run_cord(item)
+    local unlocked = 0
+    local ok, err = pcall(function() unlocked = lz_nm_world.actor_on_mechanics_item_take(item) or 0 end)
+    if not ok then log_once("mech", "mechanics take error: " .. tostring(err)) end
+    if unlocked > 0 then refresh_ui(true) end
+    ok, err = pcall(function() lz_new_mechanics.actor_on_lore_item_take(item) end)
+    if not ok then log_once("lore", "lore take error: " .. tostring(err)) end
+end
+
+-- ---------------------------------------------------------------- edit 45 (M75c): the marks of the stashes by COORDINATES for the clients
+-- The channel "stash" (coop_net.script) puts a mark on an OBJECT (a box id). A client has that object only while it is online on its machine, so a stash far away
+-- (the hint of a blue/purple stash, the reward of a PDA game) had no mark on the client. The host sends the coordinates too (channel "spos"), a client puts a mark on the
+-- coordinates for every stash whose box is not online on it. One stash: "<box id>,<tier letter>,<eye 0/1>,<x>,<y>,<z>;" (the host: pf_dynamic_stashes.coop_stash_marks)
+local SPOS_CHUNK    = 5500    -- characters of stashes in one message (a message may have about 7000)
+local SPOS_CHECK_MS = 1000    -- the host looks at the list of stashes this often
+local SPOS_FULL_MS  = 20000   -- ... and repeats the whole list this often (a late client, a lost packet)
+local SPOS_APPLY_MS = 2000    -- the client looks again at its marks this often (a box that got online, a mark that was lost)
+local SPOS_KIND = { g = "pf_stash_green", c = "pf_stash_cyan", p = "pf_stash_purple", o = "pf_stash_orange", r = "pf_stash_red" }
+local SPOS_HINT = "pf_dynamic_stash_name"
+
+local spos_sent, spos_gen, spos_check_at, spos_full_at = nil, 0, 0, 0   -- host: the last list, the number of the message, the timers
+local spos_in = { gen = nil, parts = {}, got = 0, total = 0 }            -- client: the message that is being put together
+local spos_list = {}       -- client: the last complete list { {id, t, eye, x, y, z}, ... }
+local spos_shown = {}      -- client: box id -> { kind, spot } (the marks on coordinates that this module has put)
+local spos_apply_at = 0
+local spos_logged = nil
+
+local function spos_push(now)
+    if not is_host() or now < spos_check_at then return end
+    spos_check_at = now + SPOS_CHECK_MS
+    local ok, list = pcall(function() return pf_dynamic_stashes.coop_stash_marks() end)
+    if not ok or type(list) ~= "table" then
+        if not ok then log_once("spos_host", "list of the stashes failed: " .. tostring(list)) end
+        return
+    end
+    local text = table.concat(list)
+    if text == spos_sent and now < spos_full_at then return end
+    spos_sent = text
+    spos_full_at = now + SPOS_FULL_MS
+    spos_gen = spos_gen + 1
+    local chunks, buf, len = {}, {}, 0
+    for i = 1, #list do
+        if len + #list[i] > SPOS_CHUNK and #buf > 0 then
+            chunks[#chunks + 1] = table.concat(buf)
+            buf, len = {}, 0
+        end
+        buf[#buf + 1] = list[i]
+        len = len + #list[i]
+    end
+    chunks[#chunks + 1] = table.concat(buf)
+    for i = 1, #chunks do
+        pcall(function() coop_net.send("spos", string.format("%d,%d,%d|%s", spos_gen, i, #chunks, chunks[i])) end)
+    end
+end
+
+local function spos_remove(id)
+    local rec = spos_shown[id]
+    spos_shown[id] = nil
+    if rec and rec.spot then
+        pcall(function() level.map_remove_user_spot(rec.kind, rec.spot) end)
+    end
+end
+
+local function spos_alive(rec)
+    local alive = false
+    pcall(function()
+        local v = level.map_has_user_spot(rec.kind, rec.spot)
+        alive = (v == true) or (type(v) == "number" and v ~= 0)
+    end)
+    return alive
+end
+
+local function spos_apply()
+    if is_host() then return end
+    if not (level.map_add_user_spot and level.map_remove_user_spot and level.map_has_user_spot) then return end
+    local want, n_pos, n_obj = {}, 0, 0
+    for _, s in ipairs(spos_list) do
+        want[s.id] = true
+        local online = false
+        pcall(function() online = level.object_by_id(s.id) ~= nil end)
+        if online then
+            n_obj = n_obj + 1
+            if spos_shown[s.id] then spos_remove(s.id) end  -- the mark on the object (coop_net.script) shows this stash now
+        else
+            local kind = SPOS_KIND[s.t]
+            if kind then
+                if s.eye then kind = kind .. "_eye" end
+                local rec = spos_shown[s.id]
+                if rec and (rec.kind ~= kind or not spos_alive(rec)) then
+                    spos_remove(s.id)
+                    rec = nil
+                end
+                if not rec then
+                    local ok, spot = pcall(function() return level.map_add_user_spot(kind, LEGEND_LEVEL, s.x, s.y, s.z, SPOS_HINT) end)
+                    if ok and spot and spot ~= 65535 then spos_shown[s.id] = { kind = kind, spot = spot } end
+                end
+                if spos_shown[s.id] then n_pos = n_pos + 1 end
+            end
+        end
+    end
+    for id in pairs(spos_shown) do
+        if not want[id] then spos_remove(id) end
+    end
+    local summary = tostring(n_pos) .. "/" .. tostring(n_obj) .. "/" .. tostring(#spos_list)
+    if summary ~= spos_logged then
+        spos_logged = summary
+        nlog("[coop-enc] stash marks on my map: by coordinates " .. tostring(n_pos) .. ", by object " .. tostring(n_obj) .. ", of " .. tostring(#spos_list))
+    end
+end
+
+local function on_spos(payload)
+    if is_host() then return end
+    local gen, idx, total, rest = string.match(payload or "", "^(%d+),(%d+),(%d+)|(.*)$")
+    if not gen then return end
+    gen, idx, total = tonumber(gen), tonumber(idx), tonumber(total)
+    if spos_in.gen ~= gen then spos_in = { gen = gen, parts = {}, got = 0, total = total } end
+    if not spos_in.parts[idx] then
+        spos_in.parts[idx] = rest
+        spos_in.got = spos_in.got + 1
+    end
+    if spos_in.got < spos_in.total then return end
+    local list = {}
+    for i = 1, spos_in.total do
+        for id, t, eye, x, y, z in string.gmatch(spos_in.parts[i] or "", "(%d+),(%a),(%d),(%-?%d+),(%-?%d+),(%-?%d+);") do
+            list[#list + 1] = { id = tonumber(id), t = t, eye = (eye == "1"), x = tonumber(x), y = tonumber(y), z = tonumber(z) }
+        end
+    end
+    spos_in = { gen = nil, parts = {}, got = 0, total = 0 }
+    spos_list = list
+    spos_apply_at = time_global() + SPOS_APPLY_MS
+    local ok, err = pcall(spos_apply)
+    if not ok then log_once("spos_cl", "marks on coordinates failed: " .. tostring(err)) end
+end
+
+-- the notes of the photographer taken by the HOST player: in solo the hero binder calls the Cord code (pf_photographer_notes.claim), in coop nobody does.
+-- At the moment of the callback the item may not be a child of the player yet: the claim is repeated for a few seconds.
+local photo_wait = {}
+local function photo_try(id, rec)
+    rec.tries = rec.tries + 1
+    local stand = { id = function() return id end, section = function() return rec.sec end }
+    local pok, perr = pcall(function() pf_photographer_notes.claim(stand) end)
+    if not pok then log_once("photo_host", "photographer note error: " .. tostring(perr)) end
+    local index = tonumber(string.match(rec.sec, "(%d%d)$"))
+    return index ~= nil and has(string.format("pf_photographer_%02d_found", index))
+end
+
+local function host_photographer(obj)
+    local sec = obj:section()
+    if type(sec) ~= "string" or not string.find(sec, "^pf_photographer_note_%d%d$") then return end
+    local id = obj:id()
+    if photo_wait[id] then return end
+    local rec = { sec = sec, tries = 0 }
+    if not photo_try(id, rec) then photo_wait[id] = rec end
+end
+
+local function photo_retry()
+    for id, rec in pairs(photo_wait) do
+        if photo_try(id, rec) or rec.tries >= 6 then photo_wait[id] = nil end
+    end
+end
+
+local function host_poll(now)
+    if not db.actor then return end
+    log_my_id()
+    photo_retry()
+    spos_push(now) -- COOP: edit 45
+    load_candidates()
+    local fresh = {}
+    for _, info in ipairs(cand_list) do
+        if not known[info] and has(info) then
+            add_known(info)
+            fresh[#fresh + 1] = info
+        end
+    end
+    if #fresh > 0 then
+        nlog("[coop-enc] new for the group: " .. table.concat(fresh, " "))
+        broadcast("d", fresh)
+        refresh_ui(false)
+    end
+    -- the player of the host may be a new one (respawn): give back what the group knows
+    local given = 0
+    for _, info in ipairs(known_list) do
+        if given >= HEAL_PER_TICK then break end
+        if not has(info) then
+            if give(info) then lore_flag(info, true) end
+            given = given + 1
+        end
+    end
+    legend_push(false)
+    if full_due and now - last_full >= FULL_GAP_MS then
+        full_due = false
+        last_full = now
+        broadcast("s", known_list)
+        legend_push(true)
+    end
+    if now >= legend_full_at then
+        legend_full_at = now + LEGEND_FULL_MS
+        legend_push(true)
+    end
+end
+
+-- a client reports a pickup: the item is not in the inventory of the host, so the Cord code gets a stand-in with the same id and section
+local function host_found_by_client(actor_id, payload)
+    local sec, id = string.match(payload or "", "^([%w_]+),(%d+)$")
+    if not sec then return end
+    local item_id = tonumber(id)
+    local stand_in = {
+        id = function() return item_id end,
+        section = function() return sec end
+    }
+    nlog("[coop-enc] a client (" .. tostring(actor_id) .. ") picked up " .. sec)
+    host_run_cord(stand_in)
+    if string.find(sec, "^pf_photographer_note_%d%d$") then
+        -- the Cord code takes a note only from the inventory of the host: claim_for_client() lets it take the note of this client
+        claim_ctx = item_id
+        local pok, perr = pcall(function() pf_photographer_notes.claim(stand_in) end)
+        claim_ctx = nil
+        if not pok then log_once("photo", "photographer note error: " .. tostring(perr)) end
+    end
+    host_poll(time_global())
+end
+
+local function host_wants_full(actor_id, payload)
+    full_due = true
+end
+
+-- ---------------------------------------------------------------- client
+local function client_tick(now)
+    log_my_id()
+    touch_stash_manager()
+    puzzle_resend(now)
+    if now >= spos_apply_at then -- COOP: edit 45
+        spos_apply_at = now + SPOS_APPLY_MS
+        local ok, err = pcall(spos_apply)
+        if not ok then log_once("spos_cl", "marks on coordinates failed: " .. tostring(err)) end
+    end
+    if not synced and req_tries < REQ_MAX and now >= req_next then
+        req_tries = req_tries + 1
+        req_next = now + REQ_RETRY_MS
+        pcall(function() coop_net.send_host("encreq", "") end)
+    end
+    apply_known()
+end
+
+local function on_encinfo(payload)
+    if is_host() then return end
+    load_candidates()
+    local mode, rest = string.match(payload or "", "^(%a),(.*)$")
+    if not mode then return end
+    if mode == "s" then synced = true end
+    local added = 0
+    for info in string.gmatch(rest, "[^,]+") do
+        if cand_set[info] and add_known(info) then
+            added = added + 1
+            if mode == "d" then news_wait[info] = true end
+        end
+    end
+    if added > 0 then
+        nlog("[coop-enc] the group set grew by " .. tostring(added) .. " (mode " .. mode .. "), now " .. tostring(#known_list))
+        apply_known()
+    end
+end
+
+-- which items are worth a message to the host (a client picks up ammo and food all the time)
+local function relevant_section(sec)
+    if type(sec) ~= "string" then return false end
+    if string.find(sec, "^pf_story_document_%d%d$") then return true end
+    if string.find(sec, "^pf_photographer_note_%d%d$") then return true end
+    local result = false
+    pcall(function()
+        if lz_nm_world.ghost_city_note_index(sec) or lz_nm_world.pripyat_city_note_index(sec) then
+            result = true
+            return
+        end
+        local canon = core.canonical_item_section(sec) or sec
+        local ini = ini_file(CONFIG_INI)
+        if ini:line_exist("encyclopedia_item_unlocks", canon) then result = true end
+    end)
+    return result
+end
+
+-- ---------------------------------------------------------------- called from coop_actor.script
+-- the local player picked up an item (callback.on_item_take, set in become_local)
+function on_item_take(obj)
+    if not obj then return end
+    if not first_item_logged then
+        first_item_logged = true
+        nlog("[coop-enc] item-take callback is active (first item: " .. tostring(obj:section()) .. "), host=" .. tostring(is_host()))
+    end
+    if is_host() then
+        host_run_cord(obj)
+        host_photographer(obj)
+        host_poll(time_global())
+    else
+        local sec = obj:section()
+        if relevant_section(sec) then
+            pcall(function() coop_net.send_host("encfound", sec .. "," .. tostring(obj:id())) end)
+        end
+    end
+end
+
+-- a local player (new or respawned) is bound on this machine
+function on_local_actor()
+    last_poll = 0
+    synced, req_tries, req_next = false, 0, 0
+    nlog("[coop-enc] local player bound, host=" .. tostring(is_host()) .. ", group set " .. tostring(#known_list))
+end
+
+-- every frame of the local player; the work is throttled here
+function tick()
+    local now = time_global()
+    if now - last_poll < POLL_MS then return end
+    last_poll = now
+    if not db.actor then return end
+    load_candidates()
+    if is_host() then host_poll(now) else client_tick(now) end
+end
+
+coop_net.register("encinfo", on_encinfo)
+coop_net.register_client("encfound", host_found_by_client)
+coop_net.register_client("encreq", host_wants_full)
+coop_net.register("tipto", on_tipto)
+coop_net.register("legend", on_legend)
+coop_net.register("spos", on_spos)
+coop_net.register("puzack", on_puzack)
+coop_net.register_client("puzrew", host_puzzle_reward)
+'@
+$n = $n.Replace("`r`n", "`n") + "`n"
+Plan-NewFile $fE43 'coop_enc.script (the shared encyclopedia of the group)' $n
+$o = @'
+    pcall(coop_init_class_tables) -- COOP: client class tables
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    pcall(coop_init_class_tables) -- COOP: client class tables
+    -- COOP: M75a (edit 43). The solo hero binder owns the "item taken" callback, the mp actor had none, so encyclopedia articles never opened in coop. The local player of EVERY machine reports its pickups to coop_enc.script (the encyclopedia is shared by the group).
+    pcall(function() self.object:set_callback(callback.on_item_take, self.coop_item_take, self) end)
+    pcall(function() coop_enc.on_local_actor() end)
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralPackFile $fC43 'coop_actor.script (item take callback and the shared encyclopedia of the local player)' 'callback.on_item_take, self.coop_item_take' $o $n
+$o = @'
+function coop_actor_binder:coop_box_take_client(box, item)
+    pcall(function() coop_net.send_host("boxtake", box:id() .. "," .. item:id()) end)
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function coop_actor_binder:coop_box_take_client(box, item)
+    pcall(function() coop_net.send_host("boxtake", box:id() .. "," .. item:id()) end)
+end
+
+-- COOP: M75a (edit 43). Only the ENCYCLOPEDIA part of the solo handler (bind_stalker.actor_binder:on_item_take): the host runs the Cord code, a client tells the host what it picked up (coop_enc.script). Stashes, trade, artefacts, equipment are not wired yet.
+function coop_actor_binder:coop_item_take(obj, previous_owner_id)
+    if not obj then return end
+    local ok, err = pcall(function() coop_enc.on_item_take(obj) end)
+    if not ok and not self.enc_err then self.enc_err = true; coop_log("[coop-enc] item take error: " .. tostring(err)) end
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralPackFile $fC43 'coop_actor.script (handler of the item take)' 'function coop_actor_binder:coop_item_take' $o $n
+$o = @'
+    coop_client_surge_tick() -- COOP: surge effects on the client (3a)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    coop_client_surge_tick() -- COOP: surge effects on the client (3a)
+    local eok, eerr = pcall(function() coop_enc.tick() end) -- COOP: M75a (edit 43), the shared encyclopedia (work is throttled inside)
+    if not eok and not self.enc_tick_err then self.enc_tick_err = true; coop_log("[coop-enc] tick error: " .. tostring(eerr)) end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralPackFile $fC43 'coop_actor.script (every frame of the shared encyclopedia, throttled inside)' 'coop_enc.tick()' $o $n
+
+
+# Edit 44 (M75b): what else the group shares. (1) coop_enc.script (replaced, it is ours): the message "a stash was found" only for the finders and the players within 15 m, the mark of the legendary stash for the clients,
+#     the stash rewards of the PDA games (tab Applications) for a client (the host gives the stash), the notes of the photographer for a client, news of the story for every player.
+# (2) Cord scripts: pf_dynamic_stashes.script (the message of a find, rewards of the PDA games, news of the archive stash), pf_story_encounter.script (mark and news of the legendary stash),
+#     pf_photographer_notes.script (a note of a client). Every edit is marked // COOP: edit 44. Markers are short texts that exist only after the edit.
+$files44s = @((Join-Path $GameDir 'ixr_addons\zzzzzzzzz_lz-nlc-art-cooking-dev\scripts\pf_dynamic_stashes.script'),(Join-Path $GameDir 'gamedata\scripts\pf_dynamic_stashes.script'))
+$files44e = @((Join-Path $GameDir 'ixr_addons\zzzzzzzzz_lz-nlc-art-cooking-dev\scripts\pf_story_encounter.script'),(Join-Path $GameDir 'gamedata\scripts\pf_story_encounter.script'))
+$files44p = @((Join-Path $GameDir 'ixr_addons\~pf-photo-story\scripts\pf_photographer_notes.script'))
+$o = @'
+-- COOP: replicate the discovered-stash map marks to the clients (host only; channel: coop_net.script).
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+-- COOP: edit 44 (M75b). WHO found a stash: the points of the stashes found just now are collected, coop_enc.discovery_tip() shows the message "something interesting here"
+-- to the finders (players within the discovery radius) and to the players within 15 m of a finder, not to a player who is far away (it baited him to a stash that is not there).
+function impl.coop_note_found(slot)
+	pcall(function()
+		local tier = tier_data[slot.tier]
+		local p = slot.point and slot.point.position
+		if not tier or not p then return end
+		local list = impl.coop_found
+		if not list then list = {} impl.coop_found = list end
+		list[#list + 1] = { p[1], p[2], p[3], tier.discovery_distance_sqr }
+	end)
+end
+
+function impl.coop_discovery_message()
+	local list = impl.coop_found
+	impl.coop_found = nil
+	local handled = false
+	pcall(function() handled = coop_enc.discovery_tip(DISCOVERY_MESSAGE, list) == true end)
+	if not handled then -- the old way: everybody (nobody could be named as the finder)
+		news_manager.send_tip(db.actor, DISCOVERY_MESSAGE, nil, "pf_stash", nil, nil)
+		pcall(coop_net.send, "tip", DISCOVERY_MESSAGE)
+	end
+end
+
+-- COOP: replicate the discovered-stash map marks to the clients (host only; channel: coop_net.script).
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files44s 'pf_dynamic_stashes.script: who found a stash (functions)' 'function impl.coop_note_found' $o $n
+$o = @'
+		if slot.state.discovered and not was_discovered then discovered_any = true end
+	end
+	if discovered_any then
+		news_manager.send_tip(db.actor, DISCOVERY_MESSAGE, nil, "pf_stash", nil, nil)
+		pcall(coop_net.send, "tip", DISCOVERY_MESSAGE) -- COOP: clients too
+	end
+	return actor_position
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+		if slot.state.discovered and not was_discovered then
+			discovered_any = true
+			impl.coop_note_found(slot) -- COOP: edit 44, who found it (marker loop)
+		end
+	end
+	if discovered_any then
+		impl.coop_discovery_message() -- COOP: edit 44, the finders and the players near them (was: everybody)
+	end
+	return actor_position
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files44s 'pf_dynamic_stashes.script: the message of a find (marker loop)' 'impl.coop_note_found(slot) -- COOP: edit 44, who found it (marker loop)' $o $n
+$o = @'
+		if is_discovered and not was_discovered then discovered_any = true end
+	end
+	if discovered_any then
+		news_manager.send_tip(db.actor, DISCOVERY_MESSAGE, nil, "pf_stash", nil, nil)
+		pcall(coop_net.send, "tip", DISCOVERY_MESSAGE) -- COOP: clients too
+	end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+		if is_discovered and not was_discovered then
+			discovered_any = true
+			impl.coop_note_found(slot) -- COOP: edit 44, who found it (update)
+		end
+	end
+	if discovered_any then
+		impl.coop_discovery_message() -- COOP: edit 44, the finders and the players near them (was: everybody)
+	end
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files44s 'pf_dynamic_stashes.script: the message of a find (update)' 'impl.coop_note_found(slot) -- COOP: edit 44, who found it (update)' $o $n
+$o = @'
+function queue_puzzle_reward_once(reward_id, tier)
+	if not SYSTEM_ENABLED then return false, "system_disabled" end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function queue_puzzle_reward_once(reward_id, tier)
+	-- COOP: edit 44 (M75b). A client has no A-Life and no stash manager: coop_enc.script asks the host, the host gives the stash (mark for everybody, message for the winner)
+	if alife() == nil then return coop_enc.puzzle_queue(reward_id, tier) end
+	if not SYSTEM_ENABLED then return false, "system_disabled" end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files44s 'pf_dynamic_stashes.script: stash reward of a PDA game (queue)' 'return coop_enc.puzzle_queue(reward_id, tier)' $o $n
+$o = @'
+function deliver_pending_puzzle_rewards(silent)
+	if not SYSTEM_ENABLED then return false, "system_disabled" end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function deliver_pending_puzzle_rewards(silent)
+	if alife() == nil then return coop_enc.puzzle_deliver(silent) end -- COOP: edit 44, a client (the host gives the stash, see queue_puzzle_reward_once)
+	if not SYSTEM_ENABLED then return false, "system_disabled" end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files44s 'pf_dynamic_stashes.script: stash reward of a PDA game (deliver)' 'return coop_enc.puzzle_deliver(silent)' $o $n
+$o = @'
+		news_manager.send_tip(db.actor, "pf_story_archive_stash_revealed", nil, "pf_stash", nil, nil)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+		news_manager.send_tip(db.actor, "pf_story_archive_stash_revealed", nil, "pf_stash", nil, nil)
+		pcall(coop_net.send, "tip", "pf_story_archive_stash_revealed") -- COOP: edit 44, the story is shared: every player sees the news
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files44s 'pf_dynamic_stashes.script: news of the archive stash for everybody' '"tip", "pf_story_archive_stash_revealed"' $o $n
+$o = @'
+local function remove_stash_marker(box_id)
+	if not box_id then return end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local function remove_stash_marker(box_id)
+	if not box_id then return end
+	pcall(function() coop_enc.legend_mark(nil) end) -- COOP: edit 44 (M75b), the clients remove their mark too
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files44e 'pf_story_encounter.script: legendary stash mark removed (clients)' 'coop_enc.legend_mark(nil)' $o $n
+$o = @'
+			level.map_remove_object_spot(box.id, previous)
+			attempts = attempts + 1
+		end
+	end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+			level.map_remove_object_spot(box.id, previous)
+			attempts = attempts + 1
+		end
+	end
+	-- COOP: edit 44 (M75b). The legendary stash is the story, one for the world: the clients get a mark on their maps (by coordinates, coop_enc.script)
+	pcall(function() coop_enc.legend_mark(box.id, STASH_POSITION, taken) end)
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files44e 'pf_story_encounter.script: legendary stash mark set (clients)' 'coop_enc.legend_mark(box.id, STASH_POSITION, taken)' $o $n
+$o = @'
+		news_manager.send_tip(db.actor, "pf_story_legendary_revealed_news", nil, nil, nil, nil)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+		news_manager.send_tip(db.actor, "pf_story_legendary_revealed_news", nil, nil, nil, nil)
+		pcall(coop_net.send, "tip", "pf_story_legendary_revealed_news") -- COOP: edit 44, the story is shared: every player sees the news
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files44e 'pf_story_encounter.script: news of the legendary stash for everybody' '"tip", "pf_story_legendary_revealed_news"' $o $n
+$o = @'
+    local object=id and alife():object(id,true)
+    if not object or object:section_name()~=section(index) or
+        tonumber(object.parent_id)~=db.actor:id() then return false end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    local object=id and alife():object(id,true)
+    -- COOP: edit 44 (M75b). The note that a CLIENT picked up is not in the inventory of the host: coop_enc.script says so while the host handles the report of that client
+    local coop_ok=coop_enc and coop_enc.claim_for_client and coop_enc.claim_for_client(index,id)
+    if not coop_ok and (not object or object:section_name()~=section(index) or
+        tonumber(object.parent_id)~=db.actor:id()) then return false end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files44p 'pf_photographer_notes.script: the note of a client' 'coop_enc.claim_for_client(index,id)' $o $n
+
+
+# Edit 45 (M75c): the marks of the stashes for the clients by COORDINATES. The old channel marks an OBJECT (a box id), a client has no such object when the stash is far away (the hint of a blue/purple stash,
+#     the reward of a PDA game), so it saw no mark. (1) coop_enc.script (replaced, it is ours): the channel spos (host sends, a client draws the marks on the map by coordinates). (2) pf_dynamic_stashes.script:
+#     one new function coop_stash_marks() (the list for the host; nothing else changed). The edit is marked // COOP: edit 45.
+$files45 = @((Join-Path $GameDir 'ixr_addons\zzzzzzzzz_lz-nlc-art-cooking-dev\scripts\pf_dynamic_stashes.script'),(Join-Path $GameDir 'gamedata\scripts\pf_dynamic_stashes.script'))
+$o = @'
+function impl.marker_box(slot)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+-- COOP: edit 45 (M75c). The list of the discovered stashes WITH COORDINATES for coop_enc.script (channel "spos"): a client puts a mark on the coordinates when the box is not online
+-- on its machine (a stash far away: the hint of a stash, the reward of a PDA game). The same conditions as coop_sync_markers. One stash: "<box id>,<tier letter>,<eye 0/1>,<x>,<y>,<z>;"
+function coop_stash_marks()
+	local list = {}
+	for _, slot in ipairs(slots) do
+		if #list < 450 and slot.id and slot.state and slot.state.discovered and not slot.state.depleted and tier_data[slot.tier] then
+			local box = impl.marker_box(slot)
+			if box then
+				local p = box.position
+				list[#list + 1] = string.format("%d,%s,%d,%d,%d,%d;", slot.id, string.sub(slot.tier, 1, 1),
+					slot.state.item_taken == true and 1 or 0, math.floor(p.x + 0.5), math.floor(p.y + 0.5), math.floor(p.z + 0.5))
+			end
+		end
+	end
+	return list
+end
+
+function impl.marker_box(slot)
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files45 'pf_dynamic_stashes.script: list of the stashes with coordinates for the clients (edit 45)' 'function coop_stash_marks' $o $n
+
 Write-Host ''
 if ($problems -gt 0) {
     Write-Host "NOTHING CHANGED: $problems problem(s) above. Wrong mod version or files already edited by hand?"
@@ -5161,7 +6296,7 @@ if ($DryRun) {
 
 foreach ($f in @($pending.Keys)) {
     $bak = "$f.bak_coop"
-    if (-not (Test-Path -LiteralPath $bak)) { Copy-Item -LiteralPath $f -Destination $bak }
+    if ((Test-Path -LiteralPath $f) -and -not (Test-Path -LiteralPath $bak)) { Copy-Item -LiteralPath $f -Destination $bak }
     [System.IO.File]::WriteAllBytes($f, $enc.GetBytes($pending[$f]))
     Write-Host "[DONE]    $f"
 }

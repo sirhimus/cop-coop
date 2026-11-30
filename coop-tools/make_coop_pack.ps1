@@ -26,6 +26,8 @@ $rel = @(
     # 'gamedata\scripts\coop_winter.script', # COOP: winter adapters are postponed (install patch_coop_winter1.ps1 first, then uncomment)
     # COOP: Lua channel host <-> client (stash marks, tips, box search); used by the patched pf_dynamic_stashes.script (apply_coop_patch.ps1, edit 9)
     'gamedata\scripts\coop_net.script',
+    # COOP: shared encyclopedia of the group (created by apply_coop_patch.ps1, edit 43)
+    'gamedata\scripts\coop_enc.script',
     'gamedata\configs\mod_system_coop_actor.ltx',
     'gamedata\configs\mod_system_coop_seats.ltx',
     # COOP: registers pripyat_full on the PDA map outside single player
@@ -37,7 +39,10 @@ $rel = @(
     'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu\configs\ui\ui_mm_coop.xml',
     'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu\configs\ui\ui_mm_coop_16.xml',
     'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu\configs\text\rus\zz_pf_coop_menu.xml',
-    'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu\configs\text\eng\zz_pf_coop_menu.xml'
+    'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu\configs\text\eng\zz_pf_coop_menu.xml',
+    # COOP: texts of the group journey (ids coop_pf_*, apply_coop_patch.ps1 edit 42 puts the ids into the scripts of Cord)
+    'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu\configs\text\rus\zz_pf_coop_messages.xml',
+    'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu\configs\text\eng\zz_pf_coop_messages.xml'
 )
 
 $miss = @($rel | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Fork $_)) })
