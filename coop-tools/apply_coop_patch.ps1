@@ -4973,7 +4973,7 @@ function impl.coop_travel_start(init_id, beacon_id)
 end
 '@
 $n = $n.Replace("`r`n", "`n")
-Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (car driven by a client: the client may start): hunk 1/1 (end of the file)' $n $o $n
+Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (car driven by a client: the client may start): hunk 1/1 (end of the file)' '-- COOP: a journey BY CAR driven by a CLIENT, step 1 (edit 39; the route comes from the car of the client' $o $n
 
 # Edit 40: lz_nm_beacons.script: the reason why a car driven by a client cannot start is a string id of ~pf-travel (the same text as for the host, in the language of the player). Replaces the function of edit 39.
 $o = @'
@@ -4998,6 +4998,152 @@ end
 '@
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $filesBeacons 'lz_nm_beacons.script (car driven by a client: the reason of a refusal as a string id): hunk 1/1' '-- COOP: (edit 40) the reason is a string id' $o $n
+
+
+# Edit 41: a journey BY CAR driven by a CLIENT, step 2 (the jump). The host probes the landing on its copy of the car, the machine of the DRIVER makes the move (op "move"); the end of the journey waits for the answer.
+$o = @'
+    return state.coop_landing_solo_orig(context,route,progress,complete,target)
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    return state.coop_landing_solo_orig(context,route,progress,complete,target)
+end
+
+
+-- COOP: (edit 41) a car driven by a CLIENT, step 2 (the jump). The probing of the landing runs on the host (its copy of the car, with the whole A-Life: nothing changes there); only the MOVE of the car is made
+-- by the machine of the driver (it owns the physics: the engine accepts travel_move only there, CarTravel.cpp). settle() sends the move to the driver and waits for the answer: it stops the journey end with the
+-- error "coop-wait" (impl.finish of ~pf-travel/pf_travel.script catches it and calls the end again the next frame). While the move is on its way, landing() returns the SAME landing (a new probe after the move
+-- would meet the car itself and its passengers at the new place). The answer gives the final position and the fuel; the server records of the car and of the people in it get the new vertices.
+
+-- the fuel of the car of the DRIVER is known from his data (context.fuel); the copy of the car on this machine is not asked
+state.coop_object_fuel_orig=impl.object
+function impl.object(context,actor)
+    local object,car=state.coop_object_fuel_orig(context,actor)
+    if object and car and context and context.remote and context.fuel then
+        return object,setmetatable({},{
+            __index=function(_,key)
+                if key=="fuel" then return context.fuel end
+                local value=car[key]
+                if type(value)=="function" then return function(_,...) return value(car,...) end end
+                return value
+            end,
+            __newindex=function(_,key,value) car[key]=value end})
+    end
+    return object,car
+end
+state.coop_landing_remote_orig=landing
+function landing(context,route,progress,complete,target)
+    local move=context and context.remote and context.remote_move
+    if move and (move.pending or move.done or move.failed) then return move.landing end
+    return state.coop_landing_remote_orig(context,route,progress,complete,target)
+end
+local function coop_sync_records(context,f)
+    pcall(function()
+        local lvid,gvid=tonumber(f[5]),tonumber(f[6])
+        local car=alife():object(context.id)
+        if car then pcall(function() car.position=vector():set(tonumber(f[2]),tonumber(f[3]),tonumber(f[4])) end) end
+        if lvid and gvid and lvid<4294967295 then
+            for _,id in ipairs({context.id,context.remote,db.actor:id()}) do
+                local so=alife():object(id)
+                if so then so.m_level_vertex_id=lvid;so.m_game_vertex_id=gvid end
+            end
+        end
+    end)
+end
+state.coop_settle_remote_orig=settle
+function settle(context,landing,route)
+    if not (context and context.remote) then return state.coop_settle_remote_orig(context,landing,route) end
+    local move=context.remote_move
+    if move and move.done then context.remote_move=nil;return move.settlement end
+    if move and move.failed then context.remote_move=nil;return nil end
+    if move and move.pending then error("coop-wait",0) end
+    local object=impl.object(context,db.actor)
+    if not object then return end
+    local used=route.total*landing.ratio/1000*context.rate
+    if used>math.max(0,context.fuel)+.000001 then return end
+    if landing.stay then
+        local p=object:position()
+        return {fuel=used,fuel_remaining=context.fuel,x=p.x,y=p.y,z=p.z,ratio=landing.ratio}
+    end
+    local rr={t=time_global_async(),landing=landing,pending=true}
+    context.remote_move=rr
+    local module=rawget(_G,"pf_travel")
+    local args=string.format("%.4f,%.4f,%.4f,%.6f,%.6f",landing.point.x,landing.point.y,landing.point.z,landing.yaw,used)
+    local ok,err=pcall(module.coop_agent_call,context.remote,"move",args,function(kind,f)
+        if context.remote_move~=rr then return end
+        rr.pending=nil
+        local x,y,z=tonumber(f[2]),tonumber(f[3]),tonumber(f[4])
+        if kind=="ok" and x and y and z then
+            rr.done=true
+            rr.settlement={fuel=used,fuel_remaining=tonumber(f[1]) or math.max(0,context.fuel-used),x=x,y=y,z=z,ratio=landing.ratio}
+            coop_land_log(string.format("[coop-beacons] car driven by a client: the driver moved the car to (%.1f, %.1f, %.1f)",x,y,z))
+            coop_sync_records(context,f)
+        else
+            rr.failed=true
+            coop_land_log("[coop-beacons] car driven by a client: the move of the car failed: "..tostring(kind).." "..tostring(f[1]))
+        end
+    end)
+    if not ok then
+        context.remote_move=nil
+        coop_land_log("[coop-beacons] car driven by a client: the move request failed: "..tostring(err))
+        return nil
+    end
+    error("coop-wait",0)
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesVehicle 'pf_travel_vehicle.script (car driven by a client: the move is made by the driver): hunk 1/1 (end of the file)' '-- COOP: (edit 41) a car driven by a CLIENT, step 2' $o $n
+$o = @'
+            pcall(lz_nm_beacons.coop_agent_failed,init_id,kind)
+        end
+    end)
+    return true
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+            pcall(lz_nm_beacons.coop_agent_failed,init_id,kind)
+        end
+    end)
+    return true
+end
+
+
+-- COOP: (edit 41) a journey BY CAR driven by a CLIENT, step 2 (the jump). (1) The driver's machine makes the move of its car (op "move": x,y,z,yaw,fuel used); it answers with the fuel left, the new position
+-- and the vertices (the host writes them into the server records). (2) The end of the journey on the host (impl.finish) waits while the move is on its way: settle() of ~pf-travel/pf_travel_vehicle.script
+-- stops it with the error "coop-wait", the end is called again on the next frame by the same code that called it the first time (the tick of the window).
+state.coop_ag_run_prev=impl.coop_agent_run
+function impl.coop_agent_run(req,op,args)
+    if op~="move" then return state.coop_ag_run_prev(req,op,args) end
+    local x,y,z,yaw,used=string.match(args or "","^([%-%d%.]+),([%-%d%.]+),([%-%d%.]+),([%-%d%.]+),([%-%d%.]+)$")
+    local object,car=impl.coop_agent_car()
+    if not x or not car then impl.coop_agent_send(req,"car_unavailable","bad_request");return end
+    local moved=car:travel_move(vector():set(tonumber(x),tonumber(y),tonumber(z)),tonumber(yaw))
+    ag_log(string.format("[coop-beacons] car agent: move of the car to (%s, %s, %s): %s",x,y,z,tostring(moved)))
+    if not moved then impl.coop_agent_send(req,"move_failed","engine");return end
+    car.fuel=math.max(0,car.fuel-tonumber(used))
+    local p=object:position()
+    impl.coop_agent_send(req,"ok",car.fuel,p.x,p.y,p.z,object:level_vertex_id(),object:game_vertex_id())
+end
+state.coop_ag_prev_finish=impl.finish
+function impl.finish(reason)
+    local trip=state.trip
+    local vehicle=trip and not trip.finished and trip.vehicle
+    if not (vehicle and vehicle.remote) then return state.coop_ag_prev_finish(reason) end
+    local move=vehicle.remote_move
+    if move and move.pending then return end
+    local ok,err=pcall(state.coop_ag_prev_finish,reason)
+    if ok then return end
+    if tostring(err):find("coop-wait",1,true) then
+        if state.trip then state.trip.finished=false end
+        return
+    end
+    error(err,0)
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $filesTravel 'pf_travel.script (car driven by a client: the move is made by the driver, the end waits): hunk 1/1 (end of the file)' '-- COOP: (edit 41) a journey BY CAR driven by a CLIENT, step 2' $o $n
 
 Write-Host ''
 if ($problems -gt 0) {

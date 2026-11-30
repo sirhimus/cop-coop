@@ -100,7 +100,7 @@ Fvector point(const vehicle_travel::Grid& grid,int i)
 {return Fvector().set(grid.x(i),grid.y(i),grid.z(i));}
 bool offline_clear(u16 car_id,const Fmatrix& pose,const Fbox& box)
 {
-    auto* simulator=ai().get_alife();if(!simulator)return false;
+    auto* simulator=ai().get_alife();if(!simulator)return !IsGameTypeSingle(); // COOP (cartravel2): a client has no A-Life, the host has made this check; solo keeps the old answer
     Fmatrix inverse;inverse.invert(pose);
     const auto level_id=ai().level_graph().level_id();
     // This bounded registry query runs only for candidate parking/settlement, never per-frame travel.

@@ -1467,7 +1467,40 @@ void CCar::SyncRead(NET_Packet& P)
 	}
 
 	if (!IsMyCar())
+	{
+		// COOP (carjump1): a journey moves the car by hundreds of metres between two packets. Interpolating between the old and the new pose dragged the physical shell of a FOLLOWER
+		// through the world for a few frames (host log 2026-11-29: a jump of 1519 m, then the shell stayed 3-7 m away from the network pose and the car fell apart).
+		// A received pose that is more than 20 m away from the local shell is a teleport: every element gets the received state at once (zero speed), the old packets are dropped.
+		float coop_gap = 0.f;
+		if (!IsGameTypeSingle() && m_pPhysicsShell && PHGetSyncItemsNumber() > 0 && !update.StateVec.empty())
+		{
+			SPHNetState coop_cur;
+			PHGetSyncItem(0)->get_State(coop_cur);
+			coop_gap = coop_cur.position.distance_to(update.StateVec[0].position);
+		}
+		if (coop_gap > 20.f)
+		{
+			const u32 coop_n = _min((u32)update.StateVec.size(), (u32)PHGetSyncItemsNumber());
+			for (u32 coop_i = 0; coop_i < coop_n; ++coop_i)
+			{
+				SPHNetState coop_s = update.StateVec[coop_i];
+				SPHNetState coop_o;
+				PHGetSyncItem(coop_i)->get_State(coop_o);
+				coop_s.enabled = true;
+				coop_s.linear_vel.set(0.f, 0.f, 0.f);
+				coop_s.angular_vel.set(0.f, 0.f, 0.f);
+				coop_s.previous_position = coop_o.position;
+				coop_s.previous_quaternion = coop_o.quaternion;
+				PHGetSyncItem(coop_i)->set_State(coop_s);
+			}
+			m_CarNetUpdates.clear();
+			if (!m_pPhysicsShell->isEnabled())
+				m_pPhysicsShell->Enable();
+			m_pPhysicsShell->InterpolateGlobalTransform(&XFORM());
+			Msg("[coop] car %u: network pose jumped %.0f m, the shell was moved at once (carjump1) server=%d t=%u", ID(), coop_gap, (int)OnServer(), Device.dwTimeGlobal);
+		}
 		m_CarNetUpdates.push_back(update);
+	}
 
 	// COOP: buffer 4 updates (was 2) for the time-shifted interpolation.
 	while (m_CarNetUpdates.size() > 4)
