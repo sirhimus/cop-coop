@@ -735,8 +735,13 @@ BOOL CActor::net_Spawn		(CSE_Abstract* DC)
 	if (IsGameTypeSingleCompatible())
 	{
 
-		Level().MapManager().AddMapLocation("actor_location",ID());
-		Level().MapManager().AddMapLocation("actor_location_p",ID());
+		// COOP: corpsemark1. A player corpse that is spawned on a client (a late join) is already dead: CActor::Die never runs for it,
+		// so it kept the mark of a LIVE player on the PDA map. Solo is not changed.
+		if (IsGameTypeSingle() || g_Alive())
+		{
+			Level().MapManager().AddMapLocation("actor_location",ID());
+			Level().MapManager().AddMapLocation("actor_location_p",ID());
+		}
 
 		m_statistic_manager = new CActorStatisticMgr();
 	}
