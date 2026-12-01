@@ -101,7 +101,7 @@ static Fbox		bbCrouchBox;
 static Fvector	vFootCenter;
 static Fvector	vFootExt;
 
-Flags32			psActorFlags={AF_DISABLE_CONDITION_TEST|AF_AUTOPICKUP|AF_RUN_BACKWARD|AF_IMPORTANT_SAVE|AF_DISPLAY_VOICE_ICON| AF_HIT_SLOWMO };
+Flags32			psActorFlags={AF_DISABLE_CONDITION_TEST|AF_AUTOPICKUP|AF_RUN_BACKWARD|AF_IMPORTANT_SAVE|AF_DISPLAY_VOICE_ICON| AF_HIT_SLOWMO| AF_COOP_NAMETAGS /* COOP: nicktags1, on by default */ };
 
 ENGINE_API extern float		psHUD_FOV;
 ENGINE_API extern bool g_3d_scopes;
@@ -2548,6 +2548,130 @@ void CActor::RenderText(LPCSTR Text, Fvector dpos, float* pdup, u32 color)
 //	pFont->SetHeight(OldFontSize);
 	*pdup = delta_up;
 };
+
+// COOP: nicktags1. A NICK above the head of every OTHER player. Called from game_cl_freemp::OnRender (every machine with a screen; the host is a client too).
+// Switch: console variable coop_nametags (on/off, default on, saved in user.ltx; the tab "Cooperative" of the options window). Solo never calls it.
+//  * Straight line of sight (no LEVEL geometry between the camera and the head): the nick is opaque. Behind a wall or the ground: faint (COOP_NICK_ALPHA_HIDDEN),
+//    the change is smooth. Only the level is tested (rqtStatic): a car, a monster or another player do not hide a nick.
+//  * Size: 100% up to COOP_NICK_FULL_DIST, 50% at COOP_NICK_MAX_DIST. The fonts are bitmaps of a fixed size, so the size goes by 4 steps (fonts coop_nick_100/80/65/50
+//    of configs\mod_system_coop_fonts.ltx; when the file is not installed, the font arial_14 is used for every step).
+//  * Farther than COOP_NICK_MAX_DIST there is no nick (it fades out over the last COOP_NICK_FADE metres).
+static const float COOP_NICK_FULL_DIST		= 10.f;
+static const float COOP_NICK_MAX_DIST		= 50.f;
+static const float COOP_NICK_FADE			= 5.f;
+static const float COOP_NICK_ALPHA_HIDDEN	= 0.40f;
+static const float COOP_NICK_LIFT			= 0.35f; // metres above the head bone
+
+static CGameFont* coop_nick_font(int step)
+{
+	static LPCSTR names[4] = { "coop_nick_100", "coop_nick_80", "coop_nick_65", "coop_nick_50" };
+	LPCSTR name = names[step];
+	if (!pSettings->section_exist(name))
+		name = ARIAL14_FONT_NAME;
+	return UI().Font().GetFont(name);
+}
+
+void coop_render_nametags()
+{
+	if (!psActorFlags.test(AF_COOP_NAMETAGS))
+		return;
+	if (!Level().game || !CurrentGameUI() || !CurrentGameUI()->GameIndicatorsShown())
+		return;
+	if (!psHUD_Flags.is(HUD_DRAW | HUD_DRAW_RT))
+		return;
+
+	game_cl_GameState& G = Game();
+	static xr_map<u16, float> s_alpha; // smooth opacity of the nick of each player (by game id)
+	const float dt = _min(Device.fTimeDelta, 0.1f);
+	const Fvector cam = Device.vCameraPosition;
+
+	for (auto it = G.players.begin(); it != G.players.end(); ++it)
+	{
+		game_PlayerState* ps = it->second;
+		if (!ps || ps == G.local_player || ps->testFlag(GAME_PLAYER_FLAG_VERY_VERY_DEAD))
+			continue;
+
+		CObject* obj = Level().Objects.net_Find(ps->GameID);
+		CActor* actor = obj ? obj->cast_actor() : nullptr;
+		if (!actor || !actor->g_Alive() || !actor->Visual())
+			continue;
+		if (obj == Level().CurrentViewEntity()) // we look through his eyes
+			continue;
+
+		LPCSTR nick = ps->getName();
+		if (!nick || !nick[0])
+			continue;
+
+		// The point above the head (the head bone, else a fixed height).
+		Fvector head;
+		IKinematics* K = PKinematics(actor->Visual());
+		const u16 bone = K ? K->LL_BoneID("bip01_head") : BI_NONE;
+		if (K && bone != BI_NONE)
+		{
+			K->CalculateBones();
+			Fmatrix M;
+			M.mul(actor->XFORM(), K->LL_GetBoneInstance(bone).mTransform);
+			head = M.c;
+		}
+		else
+		{
+			head = actor->Position();
+			head.y += 1.7f;
+		}
+		head.y += COOP_NICK_LIFT;
+
+		const float dist = cam.distance_to(head);
+		if (dist < 0.5f || dist > COOP_NICK_MAX_DIST)
+			continue;
+
+		Fvector4 v;
+		Device.mFullTransform.transform(v, head);
+		if (v.z < 0.f || v.w < 0.f || v.x < -1.f || v.x > 1.f || v.y < -1.f || v.y > 1.f)
+			continue;
+
+		// Line of sight: only the level (rqtStatic); stop 0.3 m before the head.
+		Fvector dir;
+		dir.sub(head, cam);
+		dir.mul(1.f / dist);
+		collide::rq_result R;
+		const bool hidden = Level().ObjectSpace.RayPick(cam, dir, dist - 0.3f, collide::rqtStatic, R, nullptr) != FALSE;
+
+		const float target = hidden ? COOP_NICK_ALPHA_HIDDEN : 1.f;
+		xr_map<u16, float>::iterator ai = s_alpha.find(ps->GameID);
+		if (ai == s_alpha.end())
+			ai = s_alpha.insert(std::make_pair(ps->GameID, target)).first;
+		ai->second += (target - ai->second) * _min(1.f, dt * 10.f);
+
+		float alpha = ai->second;
+		if (dist > COOP_NICK_MAX_DIST - COOP_NICK_FADE)
+			alpha *= (COOP_NICK_MAX_DIST - dist) / COOP_NICK_FADE;
+		if (alpha < 0.02f)
+			continue;
+
+		// Size: 100% .. 50% (four fonts).
+		float t = (dist - COOP_NICK_FULL_DIST) / (COOP_NICK_MAX_DIST - COOP_NICK_FULL_DIST);
+		t = _min(_max(t, 0.f), 1.f);
+		const float scale = 1.f - 0.5f * t;
+		const int step = scale > 0.90f ? 0 : (scale > 0.725f ? 1 : (scale > 0.575f ? 2 : 3));
+
+		CGameFont* font = coop_nick_font(step);
+		if (!font)
+			continue;
+
+		const float x = (1.f + v.x) / 2.f * Device.TargetWidth;
+		const float y = (1.f - v.y) / 2.f * Device.TargetHeight - font->GetHeight();
+		const u32 a8 = (u32)iFloor(_min(_max(alpha, 0.f), 1.f) * 255.f);
+
+		font->SetAligment(CGameFont::alCenter);
+		font->SetColor(color_argb((u32)iFloor(a8 * 0.85f), 0, 0, 0)); // shadow
+		font->Out(x + 1.f, y + 1.f, "%s", nick);
+		font->SetColor(color_argb(a8, 236, 228, 196)); // warm light colour
+		font->Out(x, y, "%s", nick);
+	}
+
+	if (s_alpha.size() > 64)
+		s_alpha.clear();
+}
 
 void CActor::SetPhPosition(const Fmatrix &transform)
 {

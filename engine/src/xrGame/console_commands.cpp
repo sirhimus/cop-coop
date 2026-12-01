@@ -2692,6 +2692,7 @@ void CCC_RegisterCommands()
 	CMD3(CCC_Mask, "g_dynamic_music", &psActorFlags, AF_DYNAMIC_MUSIC);
 	CMD3(CCC_Mask, "g_important_save", &psActorFlags, AF_IMPORTANT_SAVE);
 	CMD3(CCC_Mask, "g_hit_slowmo", &psActorFlags, AF_HIT_SLOWMO);
+	CMD3(CCC_Mask, "coop_nametags", &psActorFlags, AF_COOP_NAMETAGS); // COOP: nicktags1
 
 #ifdef DEBUG
 	CMD1(CCC_LuaHelp, "lua_help");

@@ -16,6 +16,7 @@ enum
 	AF_INFINITEFIRE				= (1 << 13),
 	AF_INFINITEDURABILITY		= (1 << 14),
 	AF_HIT_SLOWMO				= (1 << 15),
+	AF_COOP_NAMETAGS			= (1 << 16), // COOP: nicktags1 (console: coop_nametags)
 };
 
 extern Flags32	psActorFlags;
