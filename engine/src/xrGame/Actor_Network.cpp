@@ -741,6 +741,11 @@ BOOL CActor::net_Spawn		(CSE_Abstract* DC)
 		{
 			Level().MapManager().AddMapLocation("actor_location",ID());
 			Level().MapManager().AddMapLocation("actor_location_p",ID());
+			// COOP: minimap2. Every OTHER live player gets an icon on the mini-map (arrows when he is above / below you). The local player is the centre of the mini-map himself.
+			// The spot type is in configs\ui\mod_map_spots_16_coop.xml; without that file nothing is added (an unknown spot type would be a fatal error).
+			static const bool coop_player_spot_installed = !!FS.exist("$game_config$", "ui\\mod_map_spots_16_coop.xml");
+			if (!IsGameTypeSingle() && this != g_actor && coop_player_spot_installed)
+				Level().MapManager().AddMapLocation("coop_player_location", ID());
 		}
 
 		m_statistic_manager = new CActorStatisticMgr();

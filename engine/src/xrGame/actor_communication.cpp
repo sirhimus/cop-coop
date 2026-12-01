@@ -148,12 +148,21 @@ void CActor::StartTalk (CInventoryOwner* talk_partner)
 
 void CActor::NewPdaContact		(CInventoryOwner* pInvOwner)
 {	
-	if(!IsGameTypeSingle()) return;
+	// COOP: minimap1. In coop (FreeMP) the PDA contacts give the same dots on the mini-map as in solo (NPC: friend / neutral / enemy, corpse: grey).
+	// A LIVE other player is not a relation dot (he gets his own icon). The blinking contact icon of the PDA stays solo-only.
+	const bool coop = !IsGameTypeSingle() && IsGameTypeSingleCompatible();
+	if (!IsGameTypeSingle() && !coop) return;
+	if (coop)
+	{
+		CEntityAlive* contact = smart_cast<CEntityAlive*>(pInvOwner);
+		if (!contact) return;
+		if (smart_cast<CActor*>(pInvOwner) && contact->g_Alive()) return;
+	}
 
 	bool b_alive = !!pInvOwner->cast_game_object()->cast_entity_alive()->g_Alive();
 	const static bool noHUDonMaster = EngineExternal()[EEngineExternalUI::DisableHudRenderingOnMaster];
 	bool renderHUD = noHUDonMaster ? g_SingleGameDifficulty == egdNovice : true;
-	if (renderHUD)
+	if (renderHUD && !coop) // COOP: minimap1 (solo only)
 		CurrentGameUI()->UIMainIngameWnd->AnimateContacts(b_alive);
 
 	Level().MapManager().AddRelationLocation		( pInvOwner );

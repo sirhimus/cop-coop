@@ -183,7 +183,12 @@ void add_offline_impl						(CSE_ALifeDynamicObject *object, const xr_vector<ALif
 {
 	for (u32 i=0, n= (u32)saved_children.size(); i<n; ++i) {
 		CSE_ALifeDynamicObject	*child = smart_cast<CSE_ALifeDynamicObject*>(ai().alife().objects().object(saved_children[i],true));
-		R_ASSERT				(child);
+		// COOP: m101. A saved child is not in the A-Life registry any more (seen on the host after a death + respawn of the player): skip it and say so, instead of the assert.
+		if (!child)
+		{
+			Msg("! COOP: add_offline_impl: child [%u] of [%s][%u] is not in the A-Life registry, skipped (M101)", (u32)saved_children[i], object->name_replace(), (u32)object->ID);
+			continue;
+		}
 		child->m_bOnline		= false;
 
 		CSE_ALifeInventoryItem	*inventory_item = smart_cast<CSE_ALifeInventoryItem*>(child);

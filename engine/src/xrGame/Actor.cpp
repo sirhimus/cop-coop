@@ -32,6 +32,7 @@
 #include "../xrEngine/xr_input.h"
 //
 #include "Actor.h"
+bool coop_client_enemy_npc(CInventoryOwner* npc, CInventoryOwner* actor); // COOP: minimap3 (defined in map_location.cpp)
 #include "SleepTimelapse.h"
 #include "SSSGameEffects.h"
 #include "ActorAnimation.h"
@@ -1018,6 +1019,7 @@ void CActor::Die	(CObject* who)
 	{
 		Level().MapManager().RemoveMapLocation("actor_location", ID());
 		Level().MapManager().RemoveMapLocation("actor_location_p", ID());
+		Level().MapManager().RemoveMapLocation("coop_player_location", ID()); // COOP: minimap2
 	}
 
 	if (OnServer() && !IsGameTypeSingle() && Level().Server && Level().Server->game) // COOP
@@ -2218,7 +2220,7 @@ void CActor::shedule_Update	(u32 DT)
 			}
 			else
 			{
-				if (m_pPersonWeLookingAt && pEntityAlive != nullptr && pEntityAlive->g_Alive() && m_pPersonWeLookingAt->IsTalkEnabled() && !pEntityAlive->cast_actor())
+				if (m_pPersonWeLookingAt && pEntityAlive != nullptr && pEntityAlive->g_Alive() && m_pPersonWeLookingAt->IsTalkEnabled() && !pEntityAlive->cast_actor() && !coop_client_enemy_npc(m_pPersonWeLookingAt, this)) // COOP: minimap3. No "Talk" hint on an enemy for a pure client (talk flags are set by scripts on the host only)
 				{
 					m_sDefaultObjAction = m_sCharacterUseAction;
 				}
@@ -2564,8 +2566,8 @@ static const float COOP_NICK_LIFT			= 0.35f; // metres above the head bone
 
 static CGameFont* coop_nick_font(int step)
 {
-	static LPCSTR names[4] = { "coop_nick_100", "coop_nick_80", "coop_nick_65", "coop_nick_50" };
-	LPCSTR name = names[step];
+	string32 coop_nick_name; xr_sprintf(coop_nick_name, "coop_nick_s%d", 20 - step); // COOP: nametags2 (11 fonts, 20 .. 10 px, 1 px per step)
+	LPCSTR name = coop_nick_name;
 	if (!pSettings->section_exist(name))
 		name = ARIAL14_FONT_NAME;
 	return UI().Font().GetFont(name);
@@ -2648,11 +2650,11 @@ void coop_render_nametags()
 		if (alpha < 0.02f)
 			continue;
 
-		// Size: 100% .. 50% (four fonts).
+		// Size: 100% .. 50% (eleven fonts, 20 .. 10 px).
 		float t = (dist - COOP_NICK_FULL_DIST) / (COOP_NICK_MAX_DIST - COOP_NICK_FULL_DIST);
 		t = _min(_max(t, 0.f), 1.f);
 		const float scale = 1.f - 0.5f * t;
-		const int step = scale > 0.90f ? 0 : (scale > 0.725f ? 1 : (scale > 0.575f ? 2 : 3));
+		const int step = _min(_max(iFloor((1.f - scale) * 20.f + 0.5f), 0), 10); // COOP: nametags2: scale 1.0 .. 0.5 -> step 0 .. 10
 
 		CGameFont* font = coop_nick_font(step);
 		if (!font)

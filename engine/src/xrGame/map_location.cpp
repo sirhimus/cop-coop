@@ -813,7 +813,10 @@ bool CRelationMapLocation::Update()
 
 	m_last_relation = ALife::eRelationTypeFriend;
 
-	if(m_owner_se_object)
+	// COOP: minimap3. In coop the viewer of the dot is a multiplayer actor and he has NO A-Life entity. On the host the NPC have one, so the A-Life branch below always
+	// failed (pAct == nullptr -> return false) and the dot of every NPC was destroyed at once. For such a viewer the relation is taken from the inventory owners (as on the client).
+	const bool coop_viewer_without_alife = m_owner_se_object && !IsGameTypeSingle() && !ai().alife().objects().object(m_pInvOwnerActorID, true);
+	if(m_owner_se_object && !coop_viewer_without_alife)
 	{
 		CSE_ALifeTraderAbstract*	pEnt = nullptr;
 		CSE_ALifeTraderAbstract*	pAct = nullptr;
@@ -948,6 +951,16 @@ void CRelationMapLocation::Dump							()
 	Msg("--CRelationMapLocation m_curr_spot_name=[%s]",*m_curr_spot_name);
 }
 #endif
+
+// COOP: minimap3. Is this NPC an enemy of the local player? Used by CActor for the "Talk" hint on a pure client (the flag "talk enabled" is set by scripts on the host
+// only; a client has the default "enabled" and showed the hint on enemies).
+bool coop_client_enemy_npc(CInventoryOwner* npc, CInventoryOwner* actor)
+{
+	if (IsGameTypeSingle() || OnServer() || !npc || !actor)
+		return false;
+	const ALife::ERelationType coop_rel = RELATION_REGISTRY().GetRelationType(npc, actor);
+	return coop_rel == ALife::eRelationTypeEnemy || coop_rel == ALife::eRelationTypeWorstEnemy;
+}
 
 void CMapLocation::HighlightSpot(bool state, const Fcolor& color)
 {

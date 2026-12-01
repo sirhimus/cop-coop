@@ -37,6 +37,8 @@ $rel = @(
     'gamedata\configs\ui\coop_options.xml',
     'gamedata\configs\mod_system_coop_fonts.ltx',
     'gamedata\configs\mod_script_zz_coop_options.ltx',
+    # COOP: icon of the other players on the mini-map (patch_minimap2.ps1)
+    'gamedata\configs\ui\mod_map_spots_16_coop.xml',
     # COOP: addon script with game_object == fixed (compare by id)
     'ixr_addons\zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz_pf-guardian-compass-buffs\scripts\pf_guardian_compass_buffs.script',
     # COOP: main menu coop window (the button itself is added by apply_coop_patch.ps1, edit 8)
