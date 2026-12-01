@@ -4,6 +4,7 @@
 #include "../xrPhysics/PhysicsShell.h"
 #include "Entity.h"
 #include "Actor.h"
+#include "map_manager.h" // COOP: minimap3
 
 #include "xrServer.h"
 #include "xrServer_Objects_ALife_Items.h"
@@ -81,6 +82,20 @@ void CPda::shedule_Update(u32 dt)
 		}
 
 		feel_touch_update(Position(),m_fRadius);
+		// COOP: minimap3. A player who dies while he is in the radius of the PDA gets the grey dot of a corpse at once. The PDA reports only NEW contacts: the live
+		// player was skipped as a contact, and when he dies nothing new comes into the radius. NewPdaContact is idempotent here (called only when the dot is not there yet).
+		if (!IsGameTypeSingle() && IsGameTypeSingleCompatible())
+		{
+			CInventoryOwner* coop_owner = H_Parent()->cast_inventory_owner();
+			for (xr_vector<CObject*>::iterator coop_it = feel_touch.begin(); coop_owner && coop_it != feel_touch.end(); ++coop_it)
+			{
+				CActor* coop_dead = smart_cast<CActor*>(*coop_it);
+				if (!coop_dead || coop_dead->getDestroy() || coop_dead->g_Alive())
+					continue;
+				if (!Level().MapManager().HasMapLocation("deadbody_location", coop_dead->ID()))
+					coop_owner->NewPdaContact(coop_dead);
+			}
+		}
 		UpdateActiveContacts	();
 	}
 }
