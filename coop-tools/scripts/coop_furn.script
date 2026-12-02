@@ -14,7 +14,11 @@
 -- furniture and of the item are replicated by the engine (furnpick1 gives the item to a player of a co-op game).
 -- The editor of Kord starts on a client because the function alife() is replaced INSIDE its script namespace only (a client-side stand-in
 -- that knows the objects the editor asks for); the global alife() stays nil on a client. The confirm of the editor sends the request to the host.
--- Not for clients yet: workbench, stove, editing (R) of a placed object, the copy mode of the editor.
+-- COOP (furnedit1): editing (hold of R: move) of a placed object by a CLIENT. The editor of Kord runs on the client (the same shadowed alife()), its confirm
+-- sends the pose ("furnedit"); the host runs the ORIGINAL apply_edit of Kord (a local function of pf_hf_furniture: taken from the upvalues of edit_placed with
+-- debug.getupvalue; when it is not found, a small fallback handles the simple kinds) for the actor of that client, then announces the new place as for an edit
+-- of the host ("furnpose"). The kind-specific work of Kord (campfire zone, stove storage, sliding door recreation, stash must be empty) stays on the host.
+-- Not for clients yet: workbench, the copy mode of the editor.
 
 local TAG = "furnpose"
 local done = false
@@ -97,9 +101,12 @@ local RESULT_TEXT = {
     pickup_failed = "pf_hf_pickup_failed",
     not_empty = "pf_hf_pickup_not_empty",
     place_failed = "pf_rt_create_failed",
+    edit_failed = "pf_hf_edit_failed",
+    edit_not_empty = "pf_hf_edit_not_empty",
 }
 local MAX_PICKUP_DIST = 10 -- the client checks the range itself (3.25 m of Kord); the host only refuses an absurd request
 local MAX_PLACE_DIST = 25 -- the editor of Kord lets the preview go up to 15 m from the player
+local MAX_EDIT_DIST = 10 -- the player to the object he edits (Kord: 3.25 m); the host only refuses an absurd request
 
 local function valid_vertex(v)
     v = tonumber(v)
@@ -257,9 +264,114 @@ local function host_place(actor_id, payload)
     if not ok or not id then reply(actor_id, "place_failed") end
 end
 
+-- HOST: apply_edit of Kord is a local function of pf_hf_furniture, reachable only as an upvalue of edit_placed (the editor callback uses it)
+local apply_edit_fn = nil
+local apply_edit_tried = false
+local function find_apply_edit()
+    if apply_edit_tried then return apply_edit_fn end
+    apply_edit_tried = true
+    pcall(function()
+        local f = pf_hf_furniture.edit_placed
+        if type(f) ~= "function" or type(debug) ~= "table" or type(debug.getupvalue) ~= "function" then return end
+        for i = 1, 80 do
+            local name, value = debug.getupvalue(f, i)
+            if name == nil then break end
+            if name == "apply_edit" and type(value) == "function" then
+                apply_edit_fn = value
+                return
+            end
+        end
+    end)
+    L("[coop-furn] host: apply_edit of Kord " .. (apply_edit_fn and "found" or "NOT found (fallback: simple kinds only)"))
+    return apply_edit_fn
+end
+
+-- HOST: used only when apply_edit was not found: the same steps of Kord for the kinds that need nothing else
+local function fallback_edit(pose, oid, section, entry)
+    if entry.kind == "campfire" or entry.kind == "stove" or entry.kind == "workbench" or entry.sliding then return nil, "unsupported" end
+    local obj = level.object_by_id(oid)
+    local old = alife():object(oid, true)
+    if not obj or not old or old:section_name() ~= section or tonumber(old.parent_id) ~= 65535 then return nil, "source_lost" end
+    if entry.kind == "stash" then
+        if not obj:is_inv_box_empty() then return nil, "not_empty" end
+        for _, child in alife():objects() do
+            if tonumber(child.parent_id) == oid then return nil, "not_empty" end
+        end
+    end
+    if type(obj.set_editor_transform) ~= "function" or not obj:set_editor_transform(pose.position, pose.rotation) then return nil, "transform_failed" end
+    if entry.kind == "door" and db.level_doors then db.level_doors[oid] = vector():set(pose.position) end
+    return oid
+end
+
+local last_edit = {}
+
+-- HOST: a client confirmed the editor of a placed object (payload: object id, world section, position x,y,z, rotation x,y,z)
+local function host_edit(actor_id, payload)
+    if alife() == nil or not db.actor then return end
+    actor_id = tonumber(actor_id)
+    if not actor_id then return end
+    local oid_s, section, px, py, pz, rx, ry, rz = string.match(payload or "",
+        "^(%d+),([^,]+),([^,]+),([^,]+),([^,]+),([^,]+),([^,]+),([^,]+)$")
+    local oid = tonumber(oid_s)
+    px, py, pz, rx, ry, rz = tonumber(px), tonumber(py), tonumber(pz), tonumber(rx), tonumber(ry), tonumber(rz)
+    if not oid or not section or not (finite(px) and finite(py) and finite(pz) and finite(rx) and finite(ry) and finite(rz)) then
+        L("[coop-furn] host: bad edit request: " .. tostring(payload))
+        return
+    end
+    local now = time_global()
+    if last_edit[actor_id] and now - last_edit[actor_id] < 600 then return end
+    last_edit[actor_id] = now
+    local real = level.object_by_id(actor_id)
+    if not real or not real:alive() then return end
+    local object = level.object_by_id(oid)
+    if not object or object:section() ~= section then
+        L(string.format("[coop-furn] host: edit of %d for player %d refused: the object is not here or has another section", oid, actor_id))
+        reply(actor_id, "edit_failed")
+        return
+    end
+    local ok_def, entry = pcall(pf_hf_furniture.definition, section)
+    if not ok_def or type(entry) ~= "table" or not entry.item then
+        L(string.format("[coop-furn] host: edit of %d (%s) for player %d refused: not a furniture object", oid, section, actor_id))
+        reply(actor_id, "edit_failed")
+        return
+    end
+    if entry.kind == "workbench" or section == "pf_hf_test_crate" or string.find(section, "workbench", 1, true) then
+        L(string.format("[coop-furn] host: edit of %d (%s) for player %d is not supported for clients yet", oid, section, actor_id))
+        reply(actor_id, "edit_failed")
+        return
+    end
+    local position = vector():set(px, py, pz)
+    if real:position():distance_to(object:position()) > MAX_EDIT_DIST or real:position():distance_to(position) > MAX_PLACE_DIST then
+        L(string.format("[coop-furn] host: edit of %d (%s) for player %d refused: too far", oid, section, actor_id))
+        reply(actor_id, "edit_failed")
+        return
+    end
+    local apply = find_apply_edit()
+    local ok, id, err = with_actor(actor_id, function(lv, gv)
+        local pose_lv = lv
+        pcall(function()
+            if level.vertex_id then
+                local v = level.vertex_id(position)
+                if valid_vertex(v) then pose_lv = v end
+            end
+        end)
+        local pose = { position = position, rotation = vector():set(rx, ry, rz), level_vertex_id = pose_lv, game_vertex_id = gv }
+        if apply then return apply(pose, oid, section) end
+        return fallback_edit(pose, oid, section, entry)
+    end)
+    L(string.format("[coop-furn] host: edit of %d (%s) for player %d at (%.2f,%.2f,%.2f) -> ok=%s id=%s err=%s",
+        oid, section, actor_id, px, py, pz, tostring(ok), tostring(id), tostring(err)))
+    if not ok or not id then
+        reply(actor_id, err == "not_empty" and "edit_not_empty" or "edit_failed")
+        return
+    end
+    pcall(announce, oid) -- the clients move their copies (a sliding door is recreated by the host: the engine sends its spawn packet, announce skips it)
+end
+
 local function install_host()
     coop_net.register_client("furnpick", host_pickup)
     coop_net.register_client("furnput", host_place)
+    coop_net.register_client("furnedit", host_edit)
 end
 
 -- ---------------------------------------------------------------- CLIENT ----------------------------------------------------------------
@@ -287,6 +399,53 @@ local function client_pickup(id)
     return false
 end
 
+local edit_busy = false
+
+-- CLIENT: replaces pf_hf_furniture.edit_placed (held R key of pf_hf_interaction). The same start as edit_placed of Kord, without the A-Life objects the client has not got
+-- (the stash / stove "must be empty" check is done by the host); the confirm of the editor goes to the host (client_begin below).
+local function client_edit_placed(id, opening_key)
+    id = tonumber(id)
+    local f = pf_hf_furniture
+    if not id or edit_busy or not db.actor or not db.actor:alive() or pf_runtime_editor.is_active() then return false end
+    local object = level.object_by_id(id)
+    local entry = object and f.definition(object:section())
+    if not entry or not entry.item or not f.in_interaction_range(object) then return false end
+    local section = object:section()
+    if entry.kind == "workbench" or section == "pf_hf_test_crate" or string.find(section, "workbench", 1, true) then
+        f.notify("pf_hf_edit_failed")
+        return false
+    end
+    if type(object.set_editor_transform) ~= "function" or type(object.get_editor_rotation) ~= "function" then
+        f.notify("pf_hf_edit_failed")
+        return false
+    end
+    -- a stash with things inside is not moved (as in the solo game); a child that has not come online yet is checked by the host
+    if entry.kind == "stash" and not object:is_inv_box_empty() then
+        f.notify("pf_hf_edit_not_empty")
+        return false
+    end
+    local actor_id, level_name = db.actor:id(), level.name()
+    edit_busy = true
+    local queued = pf_runtime_editor.defer_start(function()
+        edit_busy = false
+        local client = level.object_by_id(id)
+        if not client or client:section() ~= section or not db.actor or db.actor:id() ~= actor_id or not db.actor:alive() or
+            level.name() ~= level_name or not f.in_interaction_range(client) then return end
+        if entry.kind == "stash" and not client:is_inv_box_empty() then f.notify("pf_hf_edit_not_empty") return end
+        local ok = pf_runtime_editor.begin({
+            section = section, title = entry.title, source_object_id = id,
+            bounds = f.bounds(entry), visual = entry.visual, base_rotation = entry.base_rotation,
+            preview_source = entry.preview_source, opening_key = opening_key,
+            extension = entry.building and pf_hf_building.create(entry.object) or nil,
+            initial_pose = { position = vector():set(client:position()), rotation = client:get_editor_rotation() },
+            on_confirm = function() return nil, "coop_edit_unset" end, -- replaced by the wrapper of begin
+        })
+        if not ok then f.notify("pf_hf_edit_failed") end
+    end, function() edit_busy = false end)
+    if not queued then edit_busy = false end
+    return queued
+end
+
 -- CLIENT: what the editor of Kord asks A-Life for (source_exists): "is the item still in my inventory / is the object still here". The answers come from the game objects
 -- of this machine; the stand-in has only the method object(), the only one the editor calls.
 local editor_sim = {
@@ -307,7 +466,19 @@ local function fmt(x) return string.format("%.5f", x) end
 -- CLIENT: the wrapper of pf_runtime_editor.begin: the confirm of a PLACING (spec.source_item_id) goes to the host instead of create_placed
 local function client_begin(orig)
     return function(spec, ...)
-        if alife() == nil and type(spec) == "table" and spec.source_item_id and not spec.source_object_id and type(spec.on_confirm) == "function" then
+        if alife() == nil and type(spec) == "table" and spec.source_object_id and not spec.source_item_id and type(spec.on_confirm) == "function" then
+            -- the confirm of an EDIT (furnedit1): the pose goes to the host, which runs apply_edit of Kord
+            local oid = tonumber(spec.source_object_id)
+            local world_section = spec.section
+            spec.on_confirm = function(pose)
+                if not oid or not pose or not pose.position or not pose.rotation then return nil, "coop_bad_pose" end
+                local p, r = pose.position, pose.rotation
+                local msg = table.concat({ tostring(oid), tostring(world_section), fmt(p.x), fmt(p.y), fmt(p.z), fmt(r.x), fmt(r.y), fmt(r.z) }, ",")
+                pcall(function() coop_net.send_host("furnedit", msg) end)
+                L(string.format("[coop-furn] client: edit of %s (%d) asked from the host at (%.2f,%.2f,%.2f)", tostring(world_section), oid, p.x, p.y, p.z))
+                return oid -- a number = "confirmed" for the editor; the new place comes back from the host ("furnpose")
+            end
+        elseif alife() == nil and type(spec) == "table" and spec.source_item_id and not spec.source_object_id and type(spec.on_confirm) == "function" then
             local kind
             pcall(function()
                 local e = pf_hf_furniture.definition(spec.section)
@@ -348,12 +519,11 @@ local function install_client()
             if alife() ~= nil then return orig_pickup(id, ...) end
             return client_pickup(id)
         end
-        -- editing a placed object needs the A-Life object (the editor callback of Kord stops silently on a client, a stash raises an error): say it
+        -- editing a placed object: the editor starts here, the confirm goes to the host (furnedit1)
         local orig_edit = f.edit_placed
         f.edit_placed = function(...)
             if alife() ~= nil then return orig_edit(...) end
-            pcall(function() f.notify("pf_hf_edit_failed") end)
-            return false
+            return client_edit_placed(...)
         end
         f.coop_furn_client = true
     end
