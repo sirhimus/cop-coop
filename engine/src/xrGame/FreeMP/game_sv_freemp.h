@@ -31,7 +31,7 @@ public:
 	void							net_Relcase(CObject* O) {};
 
 	void									AddMoneyToPlayer(game_PlayerState* ps, s32 amount);
-	void SpawnItemToActor(u16 actorId, LPCSTR name, float condition = -1.f, u32 ammo_rounds = 0);
+	CSE_Abstract* SpawnItemToActor(u16 actorId, LPCSTR name, float condition = -1.f, u32 ammo_rounds = 0); // COOP (furnpick1): returns the spawned server entity (null if nothing was spawned)
 	virtual		void				on_death(CSE_Abstract* e_dest, CSE_Abstract* e_src);
 	virtual		void				OnTransferMoney(NET_Packet& P, ClientID const& clientID);
 

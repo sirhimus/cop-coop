@@ -20,6 +20,7 @@
 #include "alife_registry_container.h"
 #include "xrServer.h"
 #include "Level.h"
+#include "FreeMP/game_sv_freemp.h" // COOP (furnpick1)
 
 #include <luabind/iterator_policy.hpp>
 #include "alife_iterator_policy.h"
@@ -203,6 +204,38 @@ CSE_Abstract *CALifeSimulator__spawn_item		(CALifeSimulator *self_, LPCSTR secti
 	return								(self_->spawn_item(section,position,level_vertex_id,game_vertex_id,ALife::_OBJECT_ID(-1)));
 }
 
+// COOP (furnpick1): players of a co-op (FreeMP) game are server entities that are NOT in the A-Life object registry, so
+// alife():create(section, pos, lv, gv, player_id) printed "invalid parent id" and created nothing (pickup of furniture failed).
+// Give the item to the player through the game server, the way the start kit is given, and register it in the A-Life registry
+// like an item taken from the ground: scripts read it back at once with alife():object(id).
+static CSE_Abstract* coop_spawn_to_mp_actor(LPCSTR section, const Fvector& position, u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id, ALife::_OBJECT_ID id_parent, u32 ammo_rounds)
+{
+	if (IsGameTypeSingle() || !Level().Server || !Level().Server->game)
+		return nullptr;
+	game_sv_freemp* coop_srv = smart_cast<game_sv_freemp*>(Level().Server->game);
+	if (!coop_srv)
+		return nullptr;
+	if (!smart_cast<CSE_ALifeCreatureActor*>(Level().Server->ID_to_entity(id_parent)))
+		return nullptr;
+	CSE_Abstract* item = coop_srv->SpawnItemToActor(id_parent, section, -1.f, ammo_rounds);
+	if (!item)
+		return nullptr;
+	CSE_ALifeDynamicObject* dynamic_item = smart_cast<CSE_ALifeDynamicObject*>(item);
+	if (dynamic_item && dynamic_item->can_save() && !ai().alife().objects().object(dynamic_item->ID, true))
+	{
+		dynamic_item->m_bOnline = true;
+		dynamic_item->m_tGraphID = game_vertex_id;
+		dynamic_item->m_tNodeID = level_vertex_id;
+		dynamic_item->o_Position = position;
+		const u16 coop_parent = dynamic_item->ID_Parent;
+		dynamic_item->ID_Parent = 0xffff;	// register_object walks the parent chain and the player is not in the registry
+		ai().get_alife()->register_object(dynamic_item, true);
+		dynamic_item->m_bALifeControl = true;
+		dynamic_item->ID_Parent = coop_parent;
+	}
+	return item;
+}
+
 CSE_Abstract *CALifeSimulator__spawn_item2		(CALifeSimulator *self_, LPCSTR section, const Fvector &position, u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id, ALife::_OBJECT_ID id_parent)
 {
 	if (!pSettings->section_exist(section))
@@ -216,6 +249,9 @@ CSE_Abstract *CALifeSimulator__spawn_item2		(CALifeSimulator *self_, LPCSTR sect
 
 	CSE_ALifeDynamicObject				*object = ai().alife().objects().object(id_parent,true);
 	if (!object) {
+		// COOP (furnpick1): a co-op player is not in the A-Life registry, give the item through the game server
+		if (CSE_Abstract* coop_item = coop_spawn_to_mp_actor(section, position, level_vertex_id, game_vertex_id, id_parent, 0))
+			return coop_item;
 		Msg								("! invalid parent id [%d] specified",id_parent);
 		return							(0);
 	}
@@ -258,6 +294,9 @@ CSE_Abstract *CALifeSimulator__spawn_item3(CALifeSimulator *self, LPCSTR section
 
 	CSE_ALifeDynamicObject				*object = ai().alife().objects().object(id_parent, true);
 	if (!object) {
+		// COOP (furnpick1): a co-op player is not in the A-Life registry, give the item through the game server
+		if (CSE_Abstract* coop_item = coop_spawn_to_mp_actor(section, position, level_vertex_id, game_vertex_id, id_parent, 0))
+			return coop_item;
 		Msg("! invalid parent id [%d] specified", id_parent);
 		return							(0);
 	}
@@ -278,6 +317,9 @@ CSE_Abstract *CALifeSimulator__spawn_ammo		(CALifeSimulator *self_, LPCSTR secti
 	if (id_parent != ALife::_OBJECT_ID(-1)) {
 		object							= ai().alife().objects().object(id_parent,true);
 		if (!object) {
+			// COOP (furnpick1): a co-op player is not in the A-Life registry, give the item through the game server
+			if (CSE_Abstract* coop_item = coop_spawn_to_mp_actor(section, position, level_vertex_id, game_vertex_id, id_parent, u32(ammo_to_spawn)))
+				return coop_item;
 			Msg							("! invalid parent id [%d] specified",id_parent);
 			return						(0);
 		}

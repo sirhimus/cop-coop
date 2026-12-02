@@ -45,14 +45,14 @@ game_sv_freemp::~game_sv_freemp()
 #endif
 }
 
-void game_sv_freemp::SpawnItemToActor(u16 actorId, LPCSTR name, float condition, u32 ammo_rounds)
+CSE_Abstract* game_sv_freemp::SpawnItemToActor(u16 actorId, LPCSTR name, float condition, u32 ammo_rounds) // COOP (furnpick1): returns the spawned server entity
 {
-	if (!name) return;
+	if (!name) return nullptr;
 
 	if (!pSettings->section_exist(name))
 	{
 		Msg("! [coop] start kit: section '%s' does not exist, skipped", name);
-		return;
+		return nullptr;
 	}
 
 	CSE_Abstract* E = spawn_begin(name);
@@ -84,7 +84,7 @@ void game_sv_freemp::SpawnItemToActor(u16 actorId, LPCSTR name, float condition,
 		if (pAmmo) pAmmo->a_elapsed = (u16)ammo_rounds;
 	}
 
-	spawn_end(E, m_server->GetServerClient()->ID);
+	return spawn_end(E, m_server->GetServerClient()->ID);
 }
 
 void game_sv_freemp::AddMoneyToPlayer(game_PlayerState* ps, s32 amount)
