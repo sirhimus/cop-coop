@@ -84,6 +84,7 @@ public:
 	virtual ~CPhysicObject(void);
 	//virtual void						make_Interpolation	(); // interpolation from last visible to corrected position/rotation
 	virtual	void						Interpolate();
+				void							coop_drop_net_states				();	// COOP (furnpose2): a client moved this object by hand, forget the stale host states so Interpolate() cannot pull it back
 			float						interpolate_states(net_update_PItem const & first, net_update_PItem const & last, SPHNetState & current);
 
 	virtual BOOL						net_Spawn						( CSE_Abstract* DC)																	;

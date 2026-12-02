@@ -1022,6 +1022,7 @@ CSE_ALifeObjectPhysic::CSE_ALifeObjectPhysic(LPCSTR caSection) : CSE_ALifeDynami
 {
 	type 						= epotSkeleton;
 	mass 						= 10.f;
+	m_u8NumItems				= 0; // COOP (physfix1): was never initialised, garbage made the spawn packet carry a zero physics state (object at 0,0,0 on clients)
 
 	if (pSettings->section_exist(caSection) && pSettings->line_exist(caSection,"visual"))
 	{

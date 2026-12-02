@@ -865,6 +865,22 @@ void CPhysicObject::Interpolate()
 	}
 }
 
+// COOP (furnpose2): a client moved this object by hand (script set_editor_transform).
+// Interpolate() pulls a physic object to the last state received from the host on every UpdateCL while
+// its processing is active. An object that got only ONE state keeps a queue of size 1 and stays active
+// for good, so the hand move was undone on the next frame. Forget the old states and stop the processing;
+// a new state from the host (if any) activates the object again in net_Import as usual.
+void CPhysicObject::coop_drop_net_states()
+{
+	if (m_net_updateData)
+		m_net_updateData->NET_IItem.clear();
+	if (m_activated)
+	{
+		processing_deactivate();
+		m_activated = false;
+	}
+}
+
 float CPhysicObject::interpolate_states(net_update_PItem const & first, net_update_PItem const & last, SPHNetState & current)
 {
 	float ret_val = 0.f;

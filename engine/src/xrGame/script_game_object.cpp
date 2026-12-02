@@ -45,6 +45,7 @@
 #include "UIGameCustom.h"
 #include "ui/UIActorMenu.h"
 #include "InventoryBox.h"
+#include "PhysicObject.h" // COOP (furnpose2)
 #include "../xrEngine/IGame_Persistent.h"
 #include "../xrEngine/Environment.h"
 #include "../xrEngine/InteriorRenderRange.h"
@@ -67,12 +68,17 @@ bool CScriptGameObject::set_editor_transform(const Fvector& position, const Fvec
     CGameObject& obj = object();
     if (!_valid(position) || !_valid(rotation) || obj.getDestroy() || obj.H_Parent() ||
         obj.cast_inventory_item() || obj.cast_custom_monster() || !obj.SpatialComponent ||
-        !(obj.SpatialComponent->spatial.type & STYPE_FURNITURE) || !ai().get_alife())
+        !(obj.SpatialComponent->spatial.type & STYPE_FURNITURE) ||
+        (!ai().get_alife() && IsGameTypeSingle())) // COOP (furnpose1): a pure client of a co-op game has no A-Life, it moves only its local copy
         return false;
-    CSE_ALifeDynamicObject* server = ai().alife().objects().object(obj.ID(), true);
-    if (!server || server->ID_Parent != u16(-1)) return false;
+    CSE_ALifeDynamicObject* server = nullptr; // COOP (furnpose1): null on a client (the server record belongs to the host)
+    if (ai().get_alife())
+    {
+        server = ai().alife().objects().object(obj.ID(), true);
+        if (!server || server->ID_Parent != u16(-1)) return false;
+    }
     if (CInventoryBox* box = obj.cast_inventory_box())
-        if (!box->IsEmpty() || !server->children.empty()) return false;
+        if (!box->IsEmpty() || (server && !server->children.empty())) return false;
     CPhysicsShellHolder* holder = obj.cast_physics_shell_holder();
     CPhysicsShell* shell = holder ? holder->PPhysicsShell() : nullptr;
     if (shell && !shell->isActive()) return false;
@@ -106,8 +112,16 @@ bool CScriptGameObject::set_editor_transform(const Fvector& position, const Fvec
         kinematics->CalculateBones(TRUE);
     }
     obj.spatial_move();
-    server->o_Position.set(position);
-    server->o_Angle.set(rotation);
+    if (!server) // COOP (furnpose2): client - forget the stale host physics states of this object, or Interpolate() pulls it back to the old place
+    {
+        if (CPhysicObject* coop_phys = obj.cast_physics_object())
+            coop_phys->coop_drop_net_states();
+    }
+    if (server) // COOP (furnpose1): the server record exists only on the host
+    {
+        server->o_Position.set(position);
+        server->o_Angle.set(rotation);
+    }
     return true;
 }
 

@@ -28,6 +28,8 @@ $rel = @(
     'gamedata\scripts\coop_net.script',
     # COOP: shared encyclopedia of the group (created by apply_coop_patch.ps1, edit 43)
     'gamedata\scripts\coop_enc.script',
+    # COOP: furniture edit sync host -> clients (furnpose1, H4)
+    'gamedata\scripts\coop_furn.script',
     'gamedata\configs\mod_system_coop_actor.ltx',
     'gamedata\configs\mod_system_coop_seats.ltx',
     # COOP: registers pripyat_full on the PDA map outside single player

@@ -67,6 +67,7 @@ CSE_ALifeInventoryItem::CSE_ALifeInventoryItem(LPCSTR caSection)
 
 	m_relevent_random.seed		(u32(CPU::GetCLK() & u32(-1)));
 	freezed						= false;
+	m_u8NumItems				= 0; // COOP (physfix1): was never initialised, garbage made the spawn packet carry a zero physics state (object at 0,0,0 on clients)
 }
 
 CSE_Abstract *CSE_ALifeInventoryItem::init	()

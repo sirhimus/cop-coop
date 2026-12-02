@@ -1,0 +1,102 @@
+-- COOP: H4 furniture edit sync (hideout furniture of Kord, pf_hf_*). Lua part of the label "furnpose1".
+-- Problem: R-edit (move) of a placed furniture object changes only the host (set_editor_transform is local), clients keep the old place.
+-- Host:   every successful edit of a placed object (spec.source_object_id of pf_runtime_editor.begin) is announced to all clients
+--         ("furnpose" through coop_net). Placing a NEW object and picking one up are not touched here (spawn / destroy are replicated by the engine).
+-- Client: moves its local copy with set_editor_transform (engine branch for clients, label furnpose1).
+--         A client without the new DLL: the call returns false, nothing else happens.
+-- Late joiners get the current place with the spawn packet, no message is needed.
+-- tick() is called from coop_actor_binder:update (every frame, nothing to do after the first success).
+
+local TAG = "furnpose"
+local done = false
+local tries = 0
+
+local function L(text)
+    pcall(function()
+        local f = io.open(getFS():update_path("$logs$", "coop_lua.log"), "a")
+        if f then
+            f:write(text .. "\n")
+            f:close()
+        end
+    end)
+end
+
+local function num(x)
+    return string.format("%.5f", x)
+end
+
+-- host: tell the clients where the edited object is now (read back from the object, so the message is exactly what the host has)
+local function announce(oid)
+    local o = level.object_by_id(oid)
+    if o == nil or type(o.get_editor_rotation) ~= "function" then return end
+    local ok_def, def = pcall(function() return pf_hf_furniture.definition(o:section()) end)
+    if ok_def and type(def) == "table" and def.sliding then return end -- sliding doors are repositioned by their own code
+    local p = o:position()
+    local r = o:get_editor_rotation()
+    coop_net.send(TAG, table.concat({ tostring(oid), num(p.x), num(p.y), num(p.z), num(r.x), num(r.y), num(r.z) }, ","))
+    L(string.format("[coop-furn] host: edit of %d announced (%.2f,%.2f,%.2f)", oid, p.x, p.y, p.z))
+end
+
+-- host: wrap pf_runtime_editor.begin once; the confirm callback of an EDIT (spec has source_object_id) reports a successful move
+local function wrap_begin()
+    local ed = pf_runtime_editor
+    if type(ed) ~= "table" or type(ed.begin) ~= "function" then return false end
+    if ed.coop_furn_wrapped then return true end
+    local orig = ed.begin
+    ed.begin = function(spec, ...)
+        if type(spec) == "table" and spec.source_object_id and type(spec.on_confirm) == "function" then
+            local inner, oid = spec.on_confirm, spec.source_object_id
+            spec.on_confirm = function(pose, ...)
+                local r1, r2 = inner(pose, ...)
+                if r1 then pcall(announce, oid) end
+                return r1, r2
+            end
+        end
+        return orig(spec, ...)
+    end
+    ed.coop_furn_wrapped = true
+    return true
+end
+
+-- client: the message of the host
+local function on_pose(payload)
+    local ok, err = pcall(function()
+        local id, px, py, pz, rx, ry, rz = string.match(payload or "",
+            "^(%d+),([^,]+),([^,]+),([^,]+),([^,]+),([^,]+),([^,]+)$")
+        id = tonumber(id)
+        if not id then
+            L("[coop-furn] bad message: " .. tostring(payload))
+            return
+        end
+        if alife() ~= nil then return end -- the host already has the new place
+        local o = level.object_by_id(id)
+        if o == nil then
+            L(string.format("[coop-furn] client: object %d is not here (it takes the new place with its spawn packet)", id))
+            return
+        end
+        if type(o.set_editor_transform) ~= "function" then return end
+        local moved = o:set_editor_transform(vector():set(tonumber(px), tonumber(py), tonumber(pz)),
+            vector():set(tonumber(rx), tonumber(ry), tonumber(rz)))
+        L(string.format("[coop-furn] client: object %d moved=%s", id, tostring(moved)))
+    end)
+    if not ok then L("[coop-furn] client handler error: " .. tostring(err)) end
+end
+
+function tick()
+    if done then return end
+    tries = tries + 1
+    if tries > 600 then -- about 10 s of frames: give up for this session (no furniture addon on this machine?)
+        done = true
+        return
+    end
+    local ok, err = pcall(function()
+        coop_net.register(TAG, on_pose)
+        if alife() ~= nil and not wrap_begin() then error("pf_runtime_editor is not ready") end
+    end)
+    if ok then
+        done = true
+        L("[coop-furn] ready (" .. (alife() ~= nil and "host" or "client") .. ")")
+    elseif tries == 1 then
+        L("[coop-furn] install error (will retry): " .. tostring(err))
+    end
+end
