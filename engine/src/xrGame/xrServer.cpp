@@ -767,6 +767,7 @@ u32 xrServer::OnMessage	(NET_Packet& P, ClientID sender)			// Non-Zero means bro
 	case M_SV_MAP_NAME:
 		{
 			xrClientData *l_pC			= ID_to_client(sender);
+			if (!l_pC) break; // COOP (mapsync1): the client is not registered yet
 			OnProcessClientMapData		(P, l_pC->ID);
 		}break;
 	case M_SV_DIGEST:
