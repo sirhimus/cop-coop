@@ -6,6 +6,15 @@
 --         A client without the new DLL: the call returns false, nothing else happens.
 -- Late joiners get the current place with the spawn packet, no message is needed.
 -- tick() is called from coop_actor_binder:update (every frame, nothing to do after the first success).
+--
+-- COOP (furnnet1): pickup (hold of the use key) and placing (the use of the furniture item in the inventory, with the preview of the editor) by a CLIENT.
+-- A client has no A-Life, so Kord's pickup() / create_placed() cannot run there. The client asks the host ("furnpick", "furnput"), the host runs
+-- the ORIGINAL functions of Kord for the actor of that client: for the time of the call db.actor is a stand-in object that answers with the
+-- data of the client actor (position, id, vertices). The result of a failure goes back to the client ("furnres"). Spawn / destroy of the
+-- furniture and of the item are replicated by the engine (furnpick1 gives the item to a player of a co-op game).
+-- The editor of Kord starts on a client because the function alife() is replaced INSIDE its script namespace only (a client-side stand-in
+-- that knows the objects the editor asks for); the global alife() stays nil on a client. The confirm of the editor sends the request to the host.
+-- Not for clients yet: workbench, stove, editing (R) of a placed object, the copy mode of the editor.
 
 local TAG = "furnpose"
 local done = false
@@ -82,6 +91,285 @@ local function on_pose(payload)
     if not ok then L("[coop-furn] client handler error: " .. tostring(err)) end
 end
 
+-- ================================================================== furnnet1 ==================================================================
+-- Texts of Kord that a client shows for a failure answered by the host (all three exist in the string tables of ~HideoutFurniture)
+local RESULT_TEXT = {
+    pickup_failed = "pf_hf_pickup_failed",
+    not_empty = "pf_hf_pickup_not_empty",
+    place_failed = "pf_rt_create_failed",
+}
+local MAX_PICKUP_DIST = 10 -- the client checks the range itself (3.25 m of Kord); the host only refuses an absurd request
+local MAX_PLACE_DIST = 25 -- the editor of Kord lets the preview go up to 15 m from the player
+
+local function valid_vertex(v)
+    v = tonumber(v)
+    return v ~= nil and v >= 0 and v < 4294967295
+end
+
+local function finite(x)
+    return type(x) == "number" and x == x and x > -1e7 and x < 1e7
+end
+
+-- ---------------------------------------------------------------- HOST: the stand-in of db.actor ----------------------------------------------------------------
+-- Kord's pickup() and create_placed() ask db.actor for position(), id(), level_vertex_id(), game_vertex_id() (and give_game_news() for a failure text).
+-- The stand-in answers for the client actor: everything is forwarded to the real game object of that actor, the two vertices are the ones the host
+-- trusts (the vertex under the actor, then the vertex of the host hero; the game vertex of the host hero, a co-op game is on one level), the texts
+-- are dropped (a failure goes to the client as a code).
+local function make_stand_in(real, lv, gv)
+    local own = {
+        level_vertex_id = function() return lv end,
+        game_vertex_id = function() return gv end,
+        give_game_news = function() end,
+    }
+    return setmetatable({}, {
+        __index = function(_, key)
+            local f = own[key]
+            if f then return f end
+            local v = real[key]
+            local t = type(v)
+            if t == "function" or t == "userdata" then
+                return function(_, ...) return v(real, ...) end
+            end
+            return v
+        end
+    })
+end
+
+local standing_in = false
+
+-- run fn(lv, gv) with db.actor = the stand-in of the actor <actor_id>; returns ok, results of fn (ok is false when the actor is gone or fn raised an error)
+local function with_actor(actor_id, fn)
+    if standing_in then return false, "busy" end
+    if not db.actor then return false, "no_host_actor" end
+    local real = level.object_by_id(actor_id)
+    if real == nil or not real:alive() then return false, "actor_missing" end
+    local lv
+    pcall(function()
+        if level.vertex_id then
+            local v = level.vertex_id(real:position())
+            if valid_vertex(v) then lv = v end
+        end
+    end)
+    if not lv then lv = db.actor:level_vertex_id() end
+    local gv = db.actor:game_vertex_id()
+    local saved = db.actor
+    standing_in = true
+    db.actor = make_stand_in(real, lv, gv)
+    local ok, a, b = xpcall(function() return fn(lv, gv) end, debug.traceback)
+    db.actor = saved
+    standing_in = false
+    if not ok then return false, tostring(a) end
+    return true, a, b
+end
+
+local function reply(actor_id, code)
+    pcall(function() coop_net.send("furnres", tostring(actor_id) .. "," .. code) end)
+end
+
+local last_pick = {}
+local last_put = {}
+
+-- HOST: a client holds the use key at a furniture object (payload: the id of the object)
+local function host_pickup(actor_id, payload)
+    if alife() == nil or not db.actor then return end
+    actor_id = tonumber(actor_id)
+    local id = tonumber(payload)
+    if not actor_id or not id then return end
+    local now = time_global()
+    if last_pick[actor_id] and now - last_pick[actor_id] < 600 then return end
+    last_pick[actor_id] = now
+    local object = level.object_by_id(id)
+    local real = level.object_by_id(actor_id)
+    if not object or not real or not real:alive() then
+        L(string.format("[coop-furn] host: pickup of %s for player %s refused: object or actor is not here", tostring(id), tostring(actor_id)))
+        reply(actor_id, "pickup_failed")
+        return
+    end
+    local section = object:section()
+    local ok_def, entry = pcall(pf_hf_furniture.definition, section)
+    if not ok_def or type(entry) ~= "table" then
+        L(string.format("[coop-furn] host: pickup of %d (%s) for player %d refused: not a furniture object", id, section, actor_id))
+        reply(actor_id, "pickup_failed")
+        return
+    end
+    if entry.kind == "workbench" or entry.kind == "stove" then
+        L(string.format("[coop-furn] host: pickup of %d (%s, %s) for player %d is not supported for clients yet", id, section, entry.kind, actor_id))
+        reply(actor_id, "pickup_failed")
+        return
+    end
+    if real:position():distance_to(object:position()) > MAX_PICKUP_DIST then
+        L(string.format("[coop-furn] host: pickup of %d (%s) for player %d refused: too far", id, section, actor_id))
+        reply(actor_id, "pickup_failed")
+        return
+    end
+    if entry.kind == "stash" and not object:is_inv_box_empty() then
+        reply(actor_id, "not_empty")
+        return
+    end
+    local ok, res = with_actor(actor_id, function() return pf_hf_furniture.pickup(id) end)
+    L(string.format("[coop-furn] host: pickup of %d (%s) for player %d -> ok=%s result=%s", id, section, actor_id, tostring(ok), tostring(res)))
+    if not ok or not res then reply(actor_id, "pickup_failed") end
+end
+
+-- HOST: a client confirmed the preview of a furniture item (payload: item id, world section, position x,y,z, rotation x,y,z)
+local function host_place(actor_id, payload)
+    if alife() == nil or not db.actor then return end
+    actor_id = tonumber(actor_id)
+    if not actor_id then return end
+    local item_s, section, px, py, pz, rx, ry, rz = string.match(payload or "",
+        "^(%d+),([^,]+),([^,]+),([^,]+),([^,]+),([^,]+),([^,]+),([^,]+)$")
+    local item_id = tonumber(item_s)
+    px, py, pz, rx, ry, rz = tonumber(px), tonumber(py), tonumber(pz), tonumber(rx), tonumber(ry), tonumber(rz)
+    if not item_id or not section or not (finite(px) and finite(py) and finite(pz) and finite(rx) and finite(ry) and finite(rz)) then
+        L("[coop-furn] host: bad place request: " .. tostring(payload))
+        return
+    end
+    local now = time_global()
+    if last_put[actor_id] and now - last_put[actor_id] < 1000 then return end
+    last_put[actor_id] = now
+    local real = level.object_by_id(actor_id)
+    if not real or not real:alive() then return end
+    local server = alife():object(item_id, true)
+    if not server or tonumber(server.parent_id) ~= actor_id then
+        L(string.format("[coop-furn] host: place refused: item %d is %s (the item must be in the registry of A-Life and in the inventory of player %d)",
+            item_id, server and ("owned by " .. tostring(server.parent_id)) or "not in the registry", actor_id))
+        reply(actor_id, "place_failed")
+        return
+    end
+    local ok_def, entry = pcall(pf_hf_furniture.definition, section)
+    if (ok_def and type(entry) == "table" and entry.kind == "workbench") or string.find(section, "workbench", 1, true) then
+        L(string.format("[coop-furn] host: place of %s for player %d is not supported for clients yet", section, actor_id))
+        reply(actor_id, "place_failed")
+        return
+    end
+    local position = vector():set(px, py, pz)
+    if real:position():distance_to(position) > MAX_PLACE_DIST then
+        L(string.format("[coop-furn] host: place of %s for player %d refused: too far (%.1f m)", section, actor_id, real:position():distance_to(position)))
+        reply(actor_id, "place_failed")
+        return
+    end
+    local ok, id, err = with_actor(actor_id, function(lv, gv)
+        local pose = { position = position, rotation = vector():set(rx, ry, rz), level_vertex_id = lv, game_vertex_id = gv }
+        return pf_hf_furniture.create_placed(pose, item_id, section)
+    end)
+    L(string.format("[coop-furn] host: place of %s (item %d) for player %d at (%.2f,%.2f,%.2f) -> ok=%s id=%s err=%s",
+        section, item_id, actor_id, px, py, pz, tostring(ok), tostring(id), tostring(err)))
+    if not ok or not id then reply(actor_id, "place_failed") end
+end
+
+local function install_host()
+    coop_net.register_client("furnpick", host_pickup)
+    coop_net.register_client("furnput", host_place)
+end
+
+-- ---------------------------------------------------------------- CLIENT ----------------------------------------------------------------
+-- CLIENT: the host answered a failure of one of our requests (the actor id of the player is in front, every client reads only its own)
+local function on_result(payload)
+    if alife() ~= nil or not db.actor then return end
+    local who, code = string.match(payload or "", "^(%d+),([%w_]+)$")
+    if not who or tonumber(who) ~= db.actor:id() then return end
+    local text = RESULT_TEXT[code]
+    if text then pcall(function() pf_hf_furniture.notify(text) end) end
+    L(string.format("[coop-furn] client: the host answered %s", tostring(code)))
+end
+
+local client_pick_at = 0
+
+-- CLIENT: replaces pf_hf_furniture.pickup (held use key of pf_hf_interaction)
+local function client_pickup(id)
+    id = tonumber(id)
+    if not id then return false end
+    local now = time_global()
+    if now - client_pick_at < 1000 then return false end
+    client_pick_at = now
+    pcall(function() coop_net.send_host("furnpick", tostring(id)) end)
+    L(string.format("[coop-furn] client: pickup of %d asked from the host", id))
+    return false
+end
+
+-- CLIENT: what the editor of Kord asks A-Life for (source_exists): "is the item still in my inventory / is the object still here". The answers come from the game objects
+-- of this machine; the stand-in has only the method object(), the only one the editor calls.
+local editor_sim = {
+    object = function(self, id, flag)
+        local o = level.object_by_id(tonumber(id) or -1)
+        if not o then return nil end
+        local parent = o:parent()
+        return {
+            id = o:id(),
+            parent_id = parent and parent:id() or 65535,
+            section_name = function() return o:section() end,
+        }
+    end,
+}
+
+local function fmt(x) return string.format("%.5f", x) end
+
+-- CLIENT: the wrapper of pf_runtime_editor.begin: the confirm of a PLACING (spec.source_item_id) goes to the host instead of create_placed
+local function client_begin(orig)
+    return function(spec, ...)
+        if alife() == nil and type(spec) == "table" and spec.source_item_id and not spec.source_object_id and type(spec.on_confirm) == "function" then
+            local kind
+            pcall(function()
+                local e = pf_hf_furniture.definition(spec.section)
+                kind = e and e.kind
+            end)
+            if kind == "workbench" or spec.section == "pf_hf_test_crate" or string.find(tostring(spec.section), "workbench", 1, true) then
+                if spec.on_cancel then pcall(spec.on_cancel, "coop_unsupported") end
+                pcall(function() pf_hf_furniture.notify("pf_rt_create_failed") end)
+                return false, "coop_unsupported"
+            end
+            local world_section = spec.section
+            local on_cancel = spec.on_cancel
+            spec.on_confirm = function(pose, source_id)
+                local item = tonumber(source_id) or tonumber(spec.source_item_id)
+                if not item or not pose or not pose.position or not pose.rotation then return nil, "coop_bad_pose" end
+                local p, r = pose.position, pose.rotation
+                local msg = table.concat({ tostring(item), tostring(world_section), fmt(p.x), fmt(p.y), fmt(p.z), fmt(r.x), fmt(r.y), fmt(r.z) }, ",")
+                pcall(function() coop_net.send_host("furnput", msg) end)
+                L(string.format("[coop-furn] client: place of %s (item %d) asked from the host at (%.2f,%.2f,%.2f)", tostring(world_section), item, p.x, p.y, p.z))
+                -- the original on_cancel only frees the "pending" mark of Kord for this item: the host decides, a failure leaves the item in the inventory
+                if on_cancel then pcall(on_cancel, "coop_sent") end
+                return item -- a number = "confirmed" for the editor; the item and the new object come from the host through the engine
+            end
+        end
+        local ok, err = orig(spec, ...)
+        return ok, err
+    end
+end
+
+local function install_client()
+    local f = pf_hf_furniture
+    local ed = pf_runtime_editor
+    if type(f) ~= "table" or type(f.pickup) ~= "function" or type(f.edit_placed) ~= "function" then error("pf_hf_furniture is not ready") end
+    if type(ed) ~= "table" or type(ed.begin) ~= "function" then error("pf_runtime_editor is not ready") end
+    if not f.coop_furn_client then
+        local orig_pickup = f.pickup
+        f.pickup = function(id, ...)
+            if alife() ~= nil then return orig_pickup(id, ...) end
+            return client_pickup(id)
+        end
+        -- editing a placed object needs the A-Life object (the editor callback of Kord stops silently on a client, a stash raises an error): say it
+        local orig_edit = f.edit_placed
+        f.edit_placed = function(...)
+            if alife() ~= nil then return orig_edit(...) end
+            pcall(function() f.notify("pf_hf_edit_failed") end)
+            return false
+        end
+        f.coop_furn_client = true
+    end
+    if not ed.coop_furn_client then
+        -- Inside the namespace of pf_runtime_editor the name alife is looked up there first (the namespace is the environment of the script),
+        -- so this changes the editor only. The global alife() of a client stays nil.
+        ed.alife = function()
+            local real = alife()
+            if real ~= nil then return real end
+            return editor_sim
+        end
+        ed.begin = client_begin(ed.begin)
+        ed.coop_furn_client = true
+    end
+end
+
 function tick()
     if done then return end
     tries = tries + 1
@@ -91,7 +379,13 @@ function tick()
     end
     local ok, err = pcall(function()
         coop_net.register(TAG, on_pose)
-        if alife() ~= nil and not wrap_begin() then error("pf_runtime_editor is not ready") end
+        coop_net.register("furnres", on_result)
+        if alife() ~= nil then
+            if not wrap_begin() then error("pf_runtime_editor is not ready") end
+            install_host()
+        else
+            install_client()
+        end
     end)
     if ok then
         done = true
