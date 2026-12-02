@@ -19,6 +19,7 @@
 -- debug.getupvalue; when it is not found, a small fallback handles the simple kinds) for the actor of that client, then announces the new place as for an edit
 -- of the host ("furnpose"). The kind-specific work of Kord (campfire zone, stove storage, sliding door recreation, stash must be empty) stays on the host.
 -- Not for clients yet: workbench, the copy mode of the editor.
+-- COOP (furnghost1): the ghost (half transparent model) of the player who places or moves furniture, for the OTHER players (see the block "furnghost1" below).
 
 local TAG = "furnpose"
 local done = false
@@ -264,6 +265,211 @@ local function host_place(actor_id, payload)
     if not ok or not id then reply(actor_id, "place_failed") end
 end
 
+-- ===================== COOP (furnghost1): the ghost of the PLACING player for the other players =====================
+-- The editor of Kord draws the preview (a half transparent model) only on the machine of the player who places / moves the object. Here every machine that has an
+-- editor session sends the pose of its preview (pf_runtime_editor.get_pose, public) to the host (the host to everybody); the host relays it to all ("furnghostr"),
+-- and every other machine draws the same half transparent model with the debug_render API Kord uses for its own preview. Nothing is spawned, there is no physics.
+-- The ghost goes away on "end" (confirm, cancel, death, exit), after GHOST_TIMEOUT_MS without a message, or when the pose is farther than GHOST_RANGE from the viewer.
+local GHOST_SEND_MS = 125 -- at most 8 messages a second from one placing player
+local GHOST_BEAT_MS = 1000 -- a still preview repeats its pose once a second (keeps the ghost alive)
+local GHOST_TIMEOUT_MS = 2500
+local GHOST_RANGE = 80 -- metres from the viewer to the pose of the ghost
+local ghost_section = nil -- world section of the last editor session started on THIS machine
+local ghost_sent_at = 0
+local ghost_last_msg = nil
+local ghost_sending = false
+local ghosts = {} -- id of the placing player -> { section, prefix, model, scale, center, last }
+local ghost_failed = {} -- section -> true: the model of this section cannot be drawn, not tried again
+local ghost_from = {} -- host: id of the player -> time of the last relayed message
+local ghost_err_logged = false
+
+local function ghost_guard(ok, err)
+    if not ok and not ghost_err_logged then
+        ghost_err_logged = true
+        L("[coop-furn] ghost error: " .. tostring(err))
+    end
+end
+
+local function ghost_remove(id)
+    local g = ghosts[id]
+    ghosts[id] = nil
+    if g and g.prefix then
+        local dr = rawget(_G, "debug_render")
+        if type(dr) == "table" and type(dr.clear_owner) == "function" then pcall(dr.clear_owner, g.prefix) end
+        L(string.format("[coop-furn] ghost: player %s (%s) removed", tostring(id), tostring(g.section)))
+    end
+end
+
+-- the same model Kord draws for the preview of this section (allocate_preview of pf_runtime_editor)
+local function ghost_make(id, section)
+    if ghost_failed[section] then return nil end
+    local dr = rawget(_G, "debug_render")
+    local ok_def, entry = pcall(pf_hf_furniture.definition, section)
+    if type(dr) ~= "table" or type(dr.add_model) ~= "function" or not ok_def or type(entry) ~= "table" or not entry.item or
+        type(entry.visual) ~= "string" or entry.kind == "workbench" or section == "pf_hf_test_crate" then
+        ghost_failed[section] = true
+        L("[coop-furn] ghost: no model for " .. tostring(section) .. " (not drawn)")
+        return nil
+    end
+    local direct = entry.preview_source == "ogf"
+    local add = direct and dr.add_ogf_model or dr.add_model
+    local prefix = "coop_furn_ghost_" .. tostring(id) .. "_"
+    local g = { section = section, prefix = prefix, last = time_global() }
+    local ok, model = pcall(function()
+        if type(add) ~= "function" then error("add_ogf_model missing") end
+        local path = direct and entry.visual or (string.gsub(entry.visual, "%.ogf$", ".hfpm"))
+        local m = add(prefix .. "model", path)
+        if not m or not m:valid() then error("model missing: " .. tostring(path)) end
+        if direct then
+            local b = pf_hf_furniture.bounds(entry)
+            local geo = pf_runtime_editor_geometry
+            g.scale = math.max(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z)
+            g.center = geo.scale(geo.add(b.min, b.max), 0.5)
+        end
+        return m
+    end)
+    if not ok then
+        pcall(function() dr.clear_owner(prefix) end)
+        ghost_failed[section] = true
+        L("[coop-furn] ghost: cannot create the model of " .. tostring(section) .. ": " .. tostring(model))
+        return nil
+    end
+    g.model = model
+    ghosts[id] = g
+    L(string.format("[coop-furn] ghost: model of player %s (%s) created", tostring(id), tostring(section)))
+    return g
+end
+
+-- payload: "end" or "section,px,py,pz,rx,ry,rz" (rotation = Euler angles as in pf_runtime_editor.get_pose)
+local function ghost_show(id, payload)
+    if payload == "end" then
+        ghost_remove(id)
+        return
+    end
+    local section, px, py, pz, rx, ry, rz = string.match(payload or "", "^([%w_]+),([^,]+),([^,]+),([^,]+),([^,]+),([^,]+),([^,]+)$")
+    px, py, pz, rx, ry, rz = tonumber(px), tonumber(py), tonumber(pz), tonumber(rx), tonumber(ry), tonumber(rz)
+    if not section or not (finite(px) and finite(py) and finite(pz) and finite(rx) and finite(ry) and finite(rz)) then return end
+    if not db.actor then return end
+    local position = vector():set(px, py, pz)
+    if position:distance_to(db.actor:position()) > GHOST_RANGE then
+        if ghosts[id] then ghost_remove(id) end
+        return
+    end
+    local g = ghosts[id]
+    if g and g.section ~= section then
+        ghost_remove(id)
+        g = nil
+    end
+    if not g then g = ghost_make(id, section) end
+    if not g then return end
+    -- the same matrix as render_preview of Kord
+    local geo = pf_runtime_editor_geometry
+    local q = pf_runtime_editor_math.RuntimeEditorQuaternion(vector():set(rx, ry, rz))
+    local transform = matrix():identity()
+    transform.i = q:rotate_vector(vector():set(1, 0, 0))
+    transform.j = q:rotate_vector(vector():set(0, 1, 0))
+    transform.k = q:rotate_vector(vector():set(0, 0, 1))
+    transform.c = position
+    if g.scale then
+        transform.i = geo.scale(transform.i, g.scale)
+        transform.j = geo.scale(transform.j, g.scale)
+        transform.k = geo.scale(transform.k, g.scale)
+        transform.c = geo.add(position, q:rotate_vector(g.center))
+    end
+    g.model.matrix = transform
+    g.model.color = fcolor():set(0.6, 0.85, 1.0, 0.42)
+    g.model.visible = true
+    g.last = time_global()
+end
+
+-- every machine: the message of the host to all ("<id of the placing player>,<payload>")
+local function on_ghost(payload)
+    local id_s, rest = string.match(payload or "", "^(%d+),(.*)$")
+    local id = tonumber(id_s)
+    if not id or not db.actor or id == db.actor:id() then return end
+    ghost_guard(pcall(ghost_show, id, rest))
+end
+
+-- host: a client sends the pose of its preview; the host checks the form, relays it to everybody and draws it itself
+local function host_ghost(actor_id, payload)
+    if alife() == nil or not db.actor then return end
+    actor_id = tonumber(actor_id)
+    if not actor_id then return end
+    local now = time_global()
+    if payload ~= "end" then
+        if ghost_from[actor_id] and now - ghost_from[actor_id] < 60 then return end
+        local sec, a, b, c, d, e, f = string.match(payload or "", "^([%w_]+),([^,]+),([^,]+),([^,]+),([^,]+),([^,]+),([^,]+)$")
+        if not sec or not (finite(tonumber(a)) and finite(tonumber(b)) and finite(tonumber(c)) and finite(tonumber(d)) and finite(tonumber(e)) and finite(tonumber(f))) then return end
+        local real = level.object_by_id(actor_id)
+        if not real or not real:alive() then payload = "end" end
+    end
+    ghost_from[actor_id] = now
+    coop_net.send("furnghostr", tostring(actor_id) .. "," .. payload)
+    ghost_guard(pcall(ghost_show, actor_id, payload))
+end
+
+-- this machine: send the pose of the own editor session (host: to everybody, client: to the host)
+local function ghost_send(payload)
+    if alife() ~= nil then
+        if db.actor then coop_net.send("furnghostr", tostring(db.actor:id()) .. "," .. payload) end
+    else
+        coop_net.send_host("furnghost", payload)
+    end
+end
+
+local function ghost_sample()
+    local ed = pf_runtime_editor
+    local pose = nil
+    if ghost_section and type(ed) == "table" and type(ed.get_pose) == "function" then
+        local ok, p = pcall(ed.get_pose)
+        if ok then pose = p end
+    end
+    local now = time_global()
+    if pose and pose.position and pose.rotation then
+        local payload = table.concat({ ghost_section, num(pose.position.x), num(pose.position.y), num(pose.position.z),
+            num(pose.rotation.x), num(pose.rotation.y), num(pose.rotation.z) }, ",")
+        if now - ghost_sent_at >= GHOST_SEND_MS and (payload ~= ghost_last_msg or now - ghost_sent_at >= GHOST_BEAT_MS) then
+            ghost_sent_at = now
+            ghost_last_msg = payload
+            ghost_sending = true
+            ghost_send(payload)
+        end
+    elseif ghost_sending then
+        ghost_sending = false
+        ghost_last_msg = nil
+        ghost_send("end")
+    end
+end
+
+-- every frame (after the install): send the own preview, remove the ghosts that have not been refreshed
+local function ghost_tick()
+    local ok, err = pcall(function()
+        ghost_sample()
+        if next(ghosts) ~= nil then
+            local now = time_global()
+            for id, g in pairs(ghosts) do
+                if not db.actor or now - g.last > GHOST_TIMEOUT_MS then ghost_remove(id) end
+            end
+        end
+    end)
+    ghost_guard(ok, err)
+end
+
+-- remember the world section of an editor session started on this machine (the editor does not give it out)
+local function wrap_begin_ghost()
+    local ed = pf_runtime_editor
+    if type(ed) ~= "table" or type(ed.begin) ~= "function" then return false end
+    if ed.coop_ghost_wrapped then return true end
+    local orig = ed.begin
+    ed.begin = function(spec, ...)
+        local ok, err = orig(spec, ...)
+        if ok and type(spec) == "table" and type(spec.section) == "string" then ghost_section = spec.section end
+        return ok, err
+    end
+    ed.coop_ghost_wrapped = true
+    return true
+end
+
 -- HOST: apply_edit of Kord is a local function of pf_hf_furniture, reachable only as an upvalue of edit_placed (the editor callback uses it)
 local apply_edit_fn = nil
 local apply_edit_tried = false
@@ -372,6 +578,7 @@ local function install_host()
     coop_net.register_client("furnpick", host_pickup)
     coop_net.register_client("furnput", host_place)
     coop_net.register_client("furnedit", host_edit)
+    coop_net.register_client("furnghost", host_ghost)
 end
 
 -- ---------------------------------------------------------------- CLIENT ----------------------------------------------------------------
@@ -541,7 +748,10 @@ local function install_client()
 end
 
 function tick()
-    if done then return end
+    if done then
+        ghost_tick()
+        return
+    end
     tries = tries + 1
     if tries > 600 then -- about 10 s of frames: give up for this session (no furniture addon on this machine?)
         done = true
@@ -550,12 +760,14 @@ function tick()
     local ok, err = pcall(function()
         coop_net.register(TAG, on_pose)
         coop_net.register("furnres", on_result)
+        coop_net.register("furnghostr", on_ghost)
         if alife() ~= nil then
             if not wrap_begin() then error("pf_runtime_editor is not ready") end
             install_host()
         else
             install_client()
         end
+        wrap_begin_ghost()
     end)
     if ok then
         done = true
