@@ -269,8 +269,11 @@ end
 -- The editor of Kord draws the preview (a half transparent model) only on the machine of the player who places / moves the object. Here every machine that has an
 -- editor session sends the pose of its preview (pf_runtime_editor.get_pose, public) to the host (the host to everybody); the host relays it to all ("furnghostr"),
 -- and every other machine draws the same half transparent model with the debug_render API Kord uses for its own preview. Nothing is spawned, there is no physics.
+-- (furnghost2) The viewer moves the model toward the last received pose every frame (exponential smoothing), so 20 messages a second look smooth.
 -- The ghost goes away on "end" (confirm, cancel, death, exit), after GHOST_TIMEOUT_MS without a message, or when the pose is farther than GHOST_RANGE from the viewer.
-local GHOST_SEND_MS = 125 -- at most 8 messages a second from one placing player
+local GHOST_SEND_MS = 50 -- at most 20 messages a second from one placing player (the viewer smooths between them)
+local GHOST_SMOOTH_MS = 60 -- time constant of the smoothing on the viewer
+local GHOST_SNAP_DIST = 5 -- a jump farther than this (metres) is not smoothed
 local GHOST_BEAT_MS = 1000 -- a still preview repeats its pose once a second (keeps the ghost alive)
 local GHOST_TIMEOUT_MS = 2500
 local GHOST_RANGE = 80 -- metres from the viewer to the pose of the ghost
@@ -340,6 +343,47 @@ local function ghost_make(id, section)
     return g
 end
 
+-- put the model at g.cur = { px, py, pz, rx, ry, rz }: the same matrix as render_preview of Kord
+local function ghost_apply(g)
+    local c = g.cur
+    local geo = pf_runtime_editor_geometry
+    local position = vector():set(c[1], c[2], c[3])
+    local q = pf_runtime_editor_math.RuntimeEditorQuaternion(vector():set(c[4], c[5], c[6]))
+    local transform = matrix():identity()
+    transform.i = q:rotate_vector(vector():set(1, 0, 0))
+    transform.j = q:rotate_vector(vector():set(0, 1, 0))
+    transform.k = q:rotate_vector(vector():set(0, 0, 1))
+    transform.c = position
+    if g.scale then
+        transform.i = geo.scale(transform.i, g.scale)
+        transform.j = geo.scale(transform.j, g.scale)
+        transform.k = geo.scale(transform.k, g.scale)
+        transform.c = geo.add(position, q:rotate_vector(g.center))
+    end
+    g.model.matrix = transform
+end
+
+-- every frame: move g.cur toward g.target (angles by the shortest way)
+local function ghost_smooth(g, now)
+    local dt = now - g.smooth_at
+    g.smooth_at = now
+    if dt <= 0 then return end
+    local k = 1 - math.exp(-dt / GHOST_SMOOTH_MS)
+    local c, t = g.cur, g.target
+    local moved = false
+    for i = 1, 6 do
+        local d = t[i] - c[i]
+        if i > 3 then d = (d + math.pi) % (2 * math.pi) - math.pi end
+        if math.abs(d) < 1e-5 then
+            if c[i] ~= t[i] then c[i] = t[i] moved = true end
+        else
+            c[i] = c[i] + d * k
+            moved = true
+        end
+    end
+    if moved then ghost_apply(g) end
+end
+
 -- payload: "end" or "section,px,py,pz,rx,ry,rz" (rotation = Euler angles as in pf_runtime_editor.get_pose)
 local function ghost_show(id, payload)
     if payload == "end" then
@@ -362,24 +406,23 @@ local function ghost_show(id, payload)
     end
     if not g then g = ghost_make(id, section) end
     if not g then return end
-    -- the same matrix as render_preview of Kord
-    local geo = pf_runtime_editor_geometry
-    local q = pf_runtime_editor_math.RuntimeEditorQuaternion(vector():set(rx, ry, rz))
-    local transform = matrix():identity()
-    transform.i = q:rotate_vector(vector():set(1, 0, 0))
-    transform.j = q:rotate_vector(vector():set(0, 1, 0))
-    transform.k = q:rotate_vector(vector():set(0, 0, 1))
-    transform.c = position
-    if g.scale then
-        transform.i = geo.scale(transform.i, g.scale)
-        transform.j = geo.scale(transform.j, g.scale)
-        transform.k = geo.scale(transform.k, g.scale)
-        transform.c = geo.add(position, q:rotate_vector(g.center))
+    local now = time_global()
+    g.target = { px, py, pz, rx, ry, rz }
+    if not g.cur then
+        g.cur = { px, py, pz, rx, ry, rz }
+        g.smooth_at = now
+        ghost_apply(g)
+        g.model.color = fcolor():set(0.6, 0.85, 1.0, 0.42)
+        g.model.visible = true
+    else
+        local c = g.cur
+        local dx, dy, dz = px - c[1], py - c[2], pz - c[3]
+        if dx * dx + dy * dy + dz * dz > GHOST_SNAP_DIST * GHOST_SNAP_DIST then
+            g.cur = { px, py, pz, rx, ry, rz }
+            ghost_apply(g)
+        end
     end
-    g.model.matrix = transform
-    g.model.color = fcolor():set(0.6, 0.85, 1.0, 0.42)
-    g.model.visible = true
-    g.last = time_global()
+    g.last = now
 end
 
 -- every machine: the message of the host to all ("<id of the placing player>,<payload>")
@@ -397,7 +440,7 @@ local function host_ghost(actor_id, payload)
     if not actor_id then return end
     local now = time_global()
     if payload ~= "end" then
-        if ghost_from[actor_id] and now - ghost_from[actor_id] < 60 then return end
+        if ghost_from[actor_id] and now - ghost_from[actor_id] < GHOST_SEND_MS / 2 then return end
         local sec, a, b, c, d, e, f = string.match(payload or "", "^([%w_]+),([^,]+),([^,]+),([^,]+),([^,]+),([^,]+),([^,]+)$")
         if not sec or not (finite(tonumber(a)) and finite(tonumber(b)) and finite(tonumber(c)) and finite(tonumber(d)) and finite(tonumber(e)) and finite(tonumber(f))) then return end
         local real = level.object_by_id(actor_id)
@@ -448,7 +491,7 @@ local function ghost_tick()
         if next(ghosts) ~= nil then
             local now = time_global()
             for id, g in pairs(ghosts) do
-                if not db.actor or now - g.last > GHOST_TIMEOUT_MS then ghost_remove(id) end
+                if not db.actor or now - g.last > GHOST_TIMEOUT_MS then ghost_remove(id) else ghost_smooth(g, now) end
             end
         end
     end)
