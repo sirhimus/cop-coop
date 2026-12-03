@@ -104,7 +104,7 @@ void _BCL CUIGameFMP::OnFrame()
 	inherited::OnFrame();
 	//g_cl_draw_mp_statistic &&
 
-	if ( Level().game->local_player)
+	if (g_cl_draw_mp_statistic && Level().game->local_player) // COOP: network statistics plate, hidden by default (console: cl_draw_mp_statistic 1)
 	{
 		IClientStatistic& stats = Level().GetStatistic();
 
