@@ -117,6 +117,7 @@ bool SteamNetClient::CreateConnection(ClientConnectionOptions & connectOpt)
 	SteamNetworkingConfigValue_t opt;
 	opt.SetPtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged, (void*)ClSteamNetConnectionStatusChangedCallback);
 
+	GClientCallback = this; // COOP: netjoin1 - callback target before the connection exists: the host server thread may dispatch our Connected callback before our own thread has started, it was dropped and the local client never connected
 	m_hConnection = m_pInterface->ConnectByIPAddress(serverAddr, 1, &opt);
 	if (m_hConnection == k_HSteamNetConnection_Invalid)
 	{

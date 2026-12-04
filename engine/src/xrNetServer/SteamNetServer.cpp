@@ -91,6 +91,7 @@ bool SteamNetServer::CreateConnection(GameDescriptionData & game_descr, ServerCo
 	opt.SetPtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged, (void*)SvSteamNetConnectionStatusChangedCallback);
 
 	// CREATE LISTENER
+	GServerCallback = this; // COOP: netjoin1 - callback target before the listen socket exists
 	m_hListenSock = m_pInterface->CreateListenSocketIP(bindServerAddress, 1, &opt);
 
 	if (m_hListenSock == k_HSteamListenSocket_Invalid)
