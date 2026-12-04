@@ -63,6 +63,10 @@ public:
 	bool UsesInventoryAmmo() const { return m_inventory_ammo; }
 	u32 InventoryAmmoCount() const;
 	LPCSTR InventoryAmmoName() const;
+	// COOP: carwpn1 - a shot of a gunner on ANOTHER machine: flash and sound here, the host takes the round and corrects the shooter's count
+	void CoopRemoteShot();
+	void CoopOnShotEvent(CActor* shooter, u16 item, u16 cnt);
+	void CoopOnAmmoFix(u16 item, u16 cnt);
 
 			float			_height				() const	{return m_weapon_h;};
 			const Fvector&	ViewCameraPos		();
@@ -94,5 +98,10 @@ private:
 	shared_str m_inventory_ammo_section;
 	CActor* AmmoUser() const;
 	bool TakeCartridge();
+	// COOP: carwpn1
+	u32 m_coop_fx_until = 0; // ms (Device.dwTimeGlobal): the effects of a remote shot are alive until then
+	u16 m_coop_last_item = 0xFFFF; // ammo item of the last TakeCartridge (0xFFFF = none or unlimited)
+	u16 m_coop_last_cnt = 0; // rounds left in it
+	void CoopSendShot(u16 shooter_id);
 
 };

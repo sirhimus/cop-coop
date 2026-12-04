@@ -131,6 +131,22 @@ void CCarWeapon::Load(LPCSTR section)
 
 void CCarWeapon::UpdateCL()
 {
+	// COOP: carwpn1 - flash, smoke and light of a shot that the gunner of ANOTHER machine fired (the weapon is not active here)
+	if (!m_bActive && m_coop_fx_until)
+	{
+		IKinematics* coop_K = smart_cast<IKinematics*>(m_object->Visual());
+		coop_K->CalculateBones_Invalidate();
+		coop_K->CalculateBones(TRUE);
+		UpdateFireTransform();
+		inheritedShooting::UpdateFlameParticles();
+		inheritedShooting::UpdateLight();
+		if (Device.dwTimeGlobal > m_coop_fx_until)
+		{
+			StopFlameParticles();
+			m_coop_fx_until = 0;
+		}
+		return;
+	}
 	if(!m_bActive)				return;
 	if (m_physical_aim)
 	{
@@ -313,6 +329,7 @@ void CCarWeapon::OnShot()
 	// COP_ENGINE_PATCH: COP-ENG-206 - consume before emitting a bullet/effects.
 	// Native ammo items own the remaining rounds and invalidate inventory weight.
 	// Existing vehicle ballistics stay configured by its original weapon section.
+	m_coop_last_item = 0xFFFF; // COOP: carwpn1
 	if (m_inventory_ammo && !TakeCartridge())
 	{
 		FireEnd();
@@ -321,7 +338,7 @@ void CCarWeapon::OnShot()
 	CActor* gunner = m_inventory_ammo ? AmmoUser() : nullptr;
 	const u16 parent = gunner ? gunner->ID() : (holder->Engaged() ? 0 : m_object->ID());
 	FireBullet(m_fire_pos, m_fire_dir, fireDispersionBase, *m_Ammo, parent,
-		m_object->ID(), SendHitAllowed(m_object));
+		m_object->ID(), SendHitAllowed(gunner ? static_cast<CObject*>(gunner) : static_cast<CObject*>(m_object))); // COOP: carwpn1 - the gunner is the shooter; with the car as the user a client never sent the hits of its bullets to the host
 
 	StartShotParticles();
 
@@ -332,6 +349,10 @@ void CCarWeapon::OnShot()
 	StartSmokeParticles(m_fire_pos, zero_vel);
 
     SoundsLayered.PlaySound("m_sndShot", m_fire_pos, m_object, false);
+
+	// COOP: carwpn1 - tell the other machines (flash, sound) and the host (the round of this shot)
+	if (gunner && m_profile_input && !IsGameTypeSingle())
+		CoopSendShot(gunner->ID());
 }
 
 void CCarWeapon::Action				(u16 id, u32 flags)
@@ -514,6 +535,8 @@ bool CCarWeapon::TakeCartridge()
 	CWeaponAmmo* ammo = item ? item->cast_weapon_ammo() : nullptr;
 	CCartridge cartridge = *m_Ammo;
 	if (!ammo || !ammo->Get(cartridge)) return false;
+	m_coop_last_item = ammo->ID(); // COOP: carwpn1 - the host corrects the count of this item (the engine does not synchronise ammo counts)
+	m_coop_last_cnt = ammo->m_boxCurr;
 	if (!ammo->m_boxCurr && OnServer())
 		ammo->SetDropManual(TRUE); // same deferred empty-box cleanup as CWeaponMagazined.
 	return true;
@@ -533,4 +556,77 @@ u32 CCarWeapon::InventoryAmmoCount() const
 LPCSTR CCarWeapon::InventoryAmmoName() const
 {
 	return m_Ammo->GetInventoryName();
+}
+
+// COOP: carwpn1 - the gunner of THIS machine fired: tell everybody. The other machines show the flash and play the sound,
+// the host takes the round from the ammo item and corrects the count of the shooter (the engine does not synchronise ammo counts).
+void CCarWeapon::CoopSendShot(u16 shooter_id)
+{
+	NET_Packet P;
+	CGameObject::u_EventGen(P, GEG_COOP_PASSENGER, m_object->ID());
+	P.w_u16(shooter_id);
+	P.w_u8(3); // mode 3 = shot
+	P.w_u16(m_coop_last_item);
+	P.w_u16(m_coop_last_cnt);
+	CGameObject::u_EventSend(P);
+}
+
+// COOP: carwpn1 - effects of a shot fired on another machine (bullet, hit and ammo stay with the shooter and the host)
+void CCarWeapon::CoopRemoteShot()
+{
+	if (m_bActive)
+		return; // the gunner of this machine fires by himself
+	IKinematics* K = smart_cast<IKinematics*>(m_object->Visual());
+	K->CalculateBones_Invalidate();
+	K->CalculateBones(TRUE);
+	UpdateFireTransform();
+	StartShotParticles();
+	if (m_bLightShotEnabled)
+		Light_Start();
+	StartFlameParticles();
+	StartSmokeParticles(m_fire_pos, zero_vel);
+	SoundsLayered.PlaySound("m_sndShot", m_fire_pos, m_object, false);
+	m_coop_fx_until = Device.dwTimeGlobal + 400;
+}
+
+// COOP: carwpn1 - event of a shot (mode 3) on every machine: effects everywhere except at the shooter;
+// the host also takes the round from its copy of the ammo item and, if the shooter believes in more rounds, corrects him (mode 4).
+void CCarWeapon::CoopOnShotEvent(CActor* shooter, u16 item, u16 cnt)
+{
+	if (!shooter || shooter == Actor())
+		return; // my own shot: the effects and the round were handled where it was fired
+	CoopRemoteShot();
+	if (!OnServer() || item == 0xFFFF)
+		return; // only the host keeps the reference count
+	CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(Level().Objects.net_Find(item));
+	if (!ammo || ammo->getDestroy())
+		return;
+	if (ammo->m_boxCurr)
+		--ammo->m_boxCurr;
+	if (!ammo->m_boxCurr)
+		ammo->SetDropManual(TRUE); // the empty box goes away for everybody (the server rejects it from the owner)
+	if (ammo->m_boxCurr < cnt)
+	{
+		NET_Packet P;
+		CGameObject::u_EventGen(P, GEG_COOP_PASSENGER, m_object->ID());
+		P.w_u16(shooter->ID());
+		P.w_u8(4); // mode 4 = the right count of the ammo item
+		P.w_u16(item);
+		P.w_u16(ammo->m_boxCurr);
+		CGameObject::u_EventSend(P);
+	}
+}
+
+// COOP: carwpn1 - the host says how many rounds the item really has: a copy that believes in more is lowered, never raised
+void CCarWeapon::CoopOnAmmoFix(u16 item, u16 cnt)
+{
+	if (OnServer())
+		return;
+	CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(Level().Objects.net_Find(item));
+	if (!ammo || ammo->getDestroy())
+		return;
+	if (ammo->m_boxCurr > cnt)
+	{
+		ammo->m_boxCurr = cnt;
+	}
 }

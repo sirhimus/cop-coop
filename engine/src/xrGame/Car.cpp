@@ -4172,6 +4172,7 @@ void CCar::OnEvent(NET_Packet& P, u16 type)
 			const u16 coop_aid = P.r_u16();
 			const u8 coop_sit = P.r_u8();
 			u8 coop_hy = 0, coop_hp = 0; // COOP: head angles of the passenger (coop_sit == 2, carfix21)
+			u16 coop_item = 0xFFFF, coop_cnt = 0; // COOP: carwpn1 - mode 3 (shot) and 4 (ammo count) of the mounted weapon
 			u8 coop_sp = 1; // COOP (carfix33): the seat id (mode 1)
 			if (coop_sit == 2)
 			{
@@ -4180,9 +4181,25 @@ void CCar::OnEvent(NET_Packet& P, u16 type)
 			}
 			else if (coop_sit == 1)
 				coop_sp = P.r_u8();
+			else if (coop_sit >= 3)
+			{
+				coop_item = P.r_u16();
+				coop_cnt = P.r_u16();
+			}
 			if (IsGameTypeSingle())
 				break;
 			CActor* coop_a = smart_cast<CActor*>(Level().Objects.net_Find(coop_aid));
+			if (coop_sit >= 3) // COOP: carwpn1 - a shot (3) / the right ammo count (4) of the gunner of the mounted weapon
+			{
+				if (m_car_weapon)
+				{
+					if (coop_sit == 3)
+						m_car_weapon->CoopOnShotEvent(coop_a, coop_item, coop_cnt);
+					else
+						m_car_weapon->CoopOnAmmoFix(coop_item, coop_cnt);
+				}
+				break;
+			}
 			if (!coop_a || coop_a == Actor()) // the machine of that player did it locally already
 				break;
 			if (coop_sit == 2) // head only (carfix21)

@@ -473,7 +473,7 @@ WEAPON_STATS_it	Player_Statistic::FindPlayersWeapon	(LPCSTR WeaponName)
 	{
 		aWeaponStats.push_back(Weapon_Statistic(WeaponName));		
 		pWeaponI = aWeaponStats.end()-1;
-		pWeaponI->InvName = pSettings->r_string_wb(WeaponName, "inv_name");
+		pWeaponI->InvName = pSettings->line_exist(WeaponName, "inv_name") ? pSettings->r_string_wb(WeaponName, "inv_name") : shared_str(WeaponName); // COOP: carwpn1 (statinv1) - a vehicle weapon names the car section (no inv_name there, was a fatal at the first shot)
 #ifdef DEBUG
 		Msg("--- Just added weapon %s to statistics", WeaponName);
 #endif // #ifdef DEBUG
