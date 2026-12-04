@@ -32,6 +32,13 @@ void CUICarPanel::Init()
     UIWeaponAmmo->SetWndSize(Fvector2().set(360.f, 24.f));
     UIWeaponAmmo->SetTextAlignment(CGameFont::alRight);
     UIWeaponAmmo->Show(false);
+    // COOP: gunpass2 - the same line for a passenger gunner: its own window, a child of the panel itself (the panel of the car is its sibling and can be hidden)
+    UIGunnerAmmo = UIHelper::CreateTextWnd(uiXml, "car_panel:car_fuel_text", this);
+    UIGunnerAmmo->SetAutoDelete(true);
+    UIGunnerAmmo->SetWndPos(Fvector2().set(UIStaticCarHealth->GetWndPos().x + UIStaticCarHealth->GetWidth() - 360.f, UIStaticCarHealth->GetWndPos().y - 26.f));
+    UIGunnerAmmo->SetWndSize(Fvector2().set(360.f, 24.f));
+    UIGunnerAmmo->SetTextAlignment(CGameFont::alRight);
+    UIGunnerAmmo->Show(false);
     UIFuelUnit = g_pStringTable->translate("pf_vehicle_hud_fuel_unit").c_str();
 
     UIEngineLamp = UIHelper::CreateStatic(uiXml, "car_panel:car_engine_lamp:on", UIStaticCarHealth);
@@ -161,4 +168,20 @@ void CUICarPanel::SetWeaponAmmo(bool visible, LPCSTR name, u32 count)
     string256 text;
     xr_sprintf(text, "%s: %u", name, count);
     UIWeaponAmmo->SetText(text);
+}
+
+// COOP: gunpass2 - the ammunition line of a passenger gunner
+void CUICarPanel::SetGunnerAmmo(bool visible, LPCSTR name, u32 count)
+{
+    UIGunnerAmmo->Show(visible);
+    if (!visible) return;
+    string256 text;
+    xr_sprintf(text, "%s: %u", name, count);
+    UIGunnerAmmo->SetText(text);
+}
+
+// COOP: gunpass2 - only = true hides the panel of the car (and all its lamps and bars) but not the ammunition line of a passenger gunner
+void CUICarPanel::SetAmmoOnly(bool only)
+{
+    UIStaticCarHealth->Show(!only);
 }

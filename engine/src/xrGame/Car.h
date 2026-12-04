@@ -734,7 +734,7 @@ public:
 	// COP_ENGINE_PATCH: COP-ENG-203 - local driver/gunner context, no save migration.
 	bool IsWeaponMode() const;
 	// COP_ENGINE_PATCH: COP-ENG-206 - ammunition belongs to the current gunner.
-	CActor* WeaponOwner() { return IsWeaponMode() ? OwnerActor() : nullptr; }
+	CActor* WeaponOwner() { return IsWeaponMode() ? (CoopSeatMe() ? CoopSeatMe()->actor : OwnerActor()) : nullptr; } // COOP: gunpass1 - the holder of the gun can be a passenger
 	u32 WeaponInventoryAmmo() const;
 
 	bool IsWeaponExternalView() const;
@@ -921,6 +921,18 @@ public:
 	u8 CoopRearSeatForDoor(u16 bone) const; // COOP (carfix33): seat id (2 left, 3 right) that a rear door leads to, 0 = not a rear seat door
 	u8 m_coop_enter_seat = 0; // set by Enter(): 0 = driver, 1.. = passenger seat id
 	bool CoopIsPassengerMe() const;
+	// COOP: gunpass1 - the gun of the car can be held by the driver or by a passenger (key 2 takes it, key 1 gives it back). m_coop_gunner = actor id of the holder, 0xFFFF = free.
+	u16 m_coop_gunner = 0xFFFF;
+	int m_coop_pass_cam_type = ectFirst; // the camera of a passenger before he took the gun
+	Fvector m_coop_aim_sent = { 0.f, 0.f, 0.f }; // the last aim direction this machine sent (passenger gunner)
+	u32 m_coop_aim_sent_t = 0;
+	void CoopGunKey(bool take);
+	void CoopGunCheckStale();
+	void CoopGunSend(u8 mode);
+	void CoopOnGunEvent(CActor* a, u8 mode, const Fvector& dir);
+	void CoopPassengerGunOn();
+	void CoopPassengerGunOff();
+	void CoopSendAim();
 	bool CoopAttachPassenger(CGameObject* actor, u8 seat);
 	void CoopDetachPassenger(u8 seat);
 	Fvector CoopDeadExitPosition(const CActor* actor) const; // COOP: carfix30 - where a player who died on a seat is put (outside, on his side)

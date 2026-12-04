@@ -82,7 +82,7 @@ void CActor::IR_OnKeyboardPress(int cmd)
 
 	if(m_holder && kUSE != cmd)
 	{
-		if (this == Actor() || CoopSeat() == 0) m_holder->OnKeyboardPress(cmd); // COOP: passkeys1 - a replayed key of another machine's passenger must not drive the car of the host
+		if (this == Actor() || (CoopSeat() == 0 && !(Actor() && Actor()->CoopSeat() != 0))) m_holder->OnKeyboardPress(cmd); /* COOP: gunpass1 - the local passenger ignores the replayed keys of the driver */ // COOP: passkeys1 - a replayed key of another machine's passenger must not drive the car of the host
 		if(m_holder->allowWeapon() && inventory().Action((u16)cmd, CMD_START))		return;
 		return;
 	}else
@@ -295,7 +295,7 @@ void CActor::IR_OnKeyboardRelease(int cmd)
 	{
 		if(m_holder)
 		{
-			if (this == Actor() || CoopSeat() == 0) m_holder->OnKeyboardRelease(cmd); // COOP: passkeys1
+			if (this == Actor() || (CoopSeat() == 0 && !(Actor() && Actor()->CoopSeat() != 0))) m_holder->OnKeyboardRelease(cmd); /* COOP: gunpass1 */ // COOP: passkeys1
 			
 			if(m_holder->allowWeapon() && inventory().Action((u16)cmd, CMD_STOP))		return;
 			return;

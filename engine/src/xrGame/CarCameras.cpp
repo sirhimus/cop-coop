@@ -245,13 +245,23 @@ void	CCar::cam_Update			(float dt, float fov)
 	// interpolation coefficients. COP-ENG-052 adds only a bounded local offset,
 	// so the camera anchor remains attached to the configured seat point.
 
+	const bool coop_head_lock = !IsGameTypeSingle() && gunner; // COOP: gunpass2 - at the gun the head of the player is locked straight ahead (it used to follow the turret and twist backwards for the others); free again when the gun is given back
+	if (coop_head_lock)
+	{
+		CActor* coop_gh = CoopSeatMe() ? CoopSeatMe()->actor : OwnerActor();
+		if (coop_gh)
+		{
+			coop_gh->Orientation().yaw = 0.f;
+			coop_gh->Orientation().pitch = 0.f;
+		}
+	}
 	switch(active_camera->tag) {
 	case ectFirst:
 		// rotate head
 		{ // COOP: the passenger turns his own head
 			CActor* coop_va = CoopSeatMe() ? CoopSeatMe()->actor : OwnerActor();
-			if (coop_va) coop_va->Orientation().yaw = -active_camera->yaw;
-			if (coop_va) coop_va->Orientation().pitch = -active_camera->pitch;
+			if (coop_va && !coop_head_lock) coop_va->Orientation().yaw = -active_camera->yaw;
+			if (coop_va && !coop_head_lock) coop_va->Orientation().pitch = -active_camera->pitch;
 		}
 		break;
 	case ectChase:						break;

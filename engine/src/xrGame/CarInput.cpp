@@ -127,6 +127,24 @@ void CCar::OnKeyboardPress(int cmd)
 {
 	if (CoopIsPassengerMe() && !IsMyCar() && !g_dedicated_server) // COOP: the passenger switches his own camera (carfix24); the other keys are the driver's
 	{
+		if (m_car_weapon && m_car_weapon->UsesProfileInput()) // COOP: gunpass1 - the passenger can hold the gun: 2 takes it, 1 gives it back, view and fire keys work like the driver ones
+		{
+			if (cmd == kWPN_1 || cmd == kWPN_2)
+			{
+				CoopGunKey(cmd == kWPN_2);
+				return;
+			}
+			if (IsWeaponMode() && (cmd == kCAM_1 || cmd == kCAM_2 || cmd == kCAM_3))
+			{
+				SwitchWeaponView(cmd == kCAM_3 || (cmd == kCAM_2 && !IsWeaponExternalView()));
+				return;
+			}
+			if (IsWeaponMode() && cmd == kWPN_FIRE)
+			{
+				m_car_weapon->Action(CCarWeapon::eWpnFire, 1);
+				return;
+			}
+		}
 		if (cmd == kCAM_1)
 			OnCameraChange(ectFirst);
 		else if (cmd == kCAM_2)
@@ -140,7 +158,10 @@ void CCar::OnKeyboardPress(int cmd)
 	// COP_ENGINE_PATCH: COP-ENG-203 - reuse the user's native slot bindings.
 	if (cmd == kWPN_1 || cmd == kWPN_2)
 	{
-		SwitchVehicleRole(cmd == kWPN_2);
+		if (!IsGameTypeSingle() && m_car_weapon && m_car_weapon->UsesProfileInput()) // COOP: gunpass1 - in a network game the gun is taken through the shared lock (the first request wins); 1 gives it back at once
+			CoopGunKey(cmd == kWPN_2);
+		else
+			SwitchVehicleRole(cmd == kWPN_2);
 		return;
 	}
 	// COP_ENGINE_PATCH: COP-ENG-205 - native view bindings work inside the
@@ -197,6 +218,12 @@ void CCar::OnKeyboardPress(int cmd)
 
 void CCar::OnKeyboardRelease(int cmd)
 {
+	if (CoopIsPassengerMe() && !IsMyCar() && !g_dedicated_server) // COOP: gunpass1 - the passenger gunner stops firing
+	{
+		if (cmd == kWPN_FIRE && m_car_weapon && m_car_weapon->UsesProfileInput())
+			m_car_weapon->Action(CCarWeapon::eWpnFire, 0);
+		return;
+	}
 	if (!IsMyCar() && !g_dedicated_server)
 		return;
 	// COP_ENGINE_PATCH: COP-ENG-203 - a key held before role switching must
@@ -302,6 +329,7 @@ bool CCar::SwitchVehicleRole(bool gunner)
 		OnCameraChange(m_driver_camera_type);
 		Owner()->setVisible(m_driver_camera_type != ectFirst);
 		ReleaseHandBreak();
+		CoopGunSend(6); // COOP: gunpass1 - the gun is free again for the others
 	}
 	ResetVehicleCameraDynamics();
 	return true;

@@ -132,18 +132,32 @@ void CCarWeapon::Load(LPCSTR section)
 void CCarWeapon::UpdateCL()
 {
 	// COOP: carwpn1 - flash, smoke and light of a shot that the gunner of ANOTHER machine fired (the weapon is not active here)
-	if (!m_bActive && m_coop_fx_until)
+	if (!m_bActive && (m_coop_fx_until || m_coop_aim_until)) // COOP: gunpass1 - or a passenger of another machine aims the turret
 	{
 		IKinematics* coop_K = smart_cast<IKinematics*>(m_object->Visual());
 		coop_K->CalculateBones_Invalidate();
 		coop_K->CalculateBones(TRUE);
 		UpdateFireTransform();
-		inheritedShooting::UpdateFlameParticles();
-		inheritedShooting::UpdateLight();
-		if (Device.dwTimeGlobal > m_coop_fx_until)
+		if (m_coop_aim_until) // COOP: gunpass1
 		{
-			StopFlameParticles();
-			m_coop_fx_until = 0;
+			if (Device.dwTimeGlobal > m_coop_aim_until)
+			{
+				m_coop_aim_until = 0;
+				if (m_physical_aim)
+					HoldPhysicalAim();
+			}
+			else if (m_physical_aim)
+				UpdatePhysicalAim();
+		}
+		if (m_coop_fx_until)
+		{
+			inheritedShooting::UpdateFlameParticles();
+			inheritedShooting::UpdateLight();
+			if (Device.dwTimeGlobal > m_coop_fx_until)
+			{
+				StopFlameParticles();
+				m_coop_fx_until = 0;
+			}
 		}
 		return;
 	}
@@ -156,7 +170,10 @@ void CCarWeapon::UpdateCL()
 		K->CalculateBones_Invalidate();
 		K->CalculateBones(TRUE);
 		UpdateFireTransform();
-		UpdatePhysicalAim();
+		if (CoopAimRemote()) // COOP: gunpass1 - the car is simulated on another machine (the hinges come with its packets): only the permission to fire is judged here
+			m_allow_fire = m_fire_dir.dotproduct(m_destEnemyDir) >= cosf(deg2rad(5.f));
+		else
+			UpdatePhysicalAim();
 		UpdateFire();
 		return;
 	}
@@ -556,6 +573,34 @@ u32 CCarWeapon::InventoryAmmoCount() const
 LPCSTR CCarWeapon::InventoryAmmoName() const
 {
 	return m_Ammo->GetInventoryName();
+}
+
+// COOP: gunpass1 - the machine that simulates the car got the direction of a passenger gunner: the hinges of the turret follow it
+void CCarWeapon::CoopSetRemoteAim(const Fvector& dir)
+{
+	if (!m_physical_aim || dir.square_magnitude() < EPS_S)
+		return;
+	m_destEnemyDir.set(dir).normalize();
+	m_coop_aim_until = Device.dwTimeGlobal + 1000;
+}
+
+// COOP: gunpass1 - the passenger gunner gave the gun back or left: hold the turret where it is
+void CCarWeapon::CoopAimStop()
+{
+	if (!m_coop_aim_until)
+		return;
+	m_coop_aim_until = 0;
+	if (m_physical_aim)
+		HoldPhysicalAim();
+}
+
+// COOP: gunpass1 - true when the physics of this car is simulated on ANOTHER machine (the hinges of the turret come with its packets)
+bool CCarWeapon::CoopAimRemote() const
+{
+	if (IsGameTypeSingle())
+		return false;
+	CCar* car = smart_cast<CCar*>(m_object);
+	return car && !car->CoopPhysOwner();
 }
 
 // COOP: carwpn1 - the gunner of THIS machine fired: tell everybody. The other machines show the flash and play the sound,

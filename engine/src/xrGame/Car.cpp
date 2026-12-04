@@ -396,6 +396,25 @@ void CCar::CoopDetachPassenger(u8 seat)
 	SCoopSeat& coop_s = m_coop_seats[seat - 1];
 	if (!coop_s.obj)
 		return;
+	if (coop_s.actor && m_coop_gunner == coop_s.actor->ID()) // COOP: gunpass1 - the gunner leaves the seat: the gun is free again
+	{
+		m_coop_gunner = 0xFFFF;
+		if (m_car_weapon)
+			m_car_weapon->CoopAimStop();
+	}
+	if (coop_s.actor && coop_s.actor == Actor() && IsWeaponMode()) // COOP: gunpass1 - my own view of the gun ends with the seat
+	{
+		m_car_weapon->Action(CCarWeapon::eWpnActivate, 0);
+		active_camera = camera[ectFirst];
+		ResetVehicleCameraDynamics();
+	}
+	if (coop_s.actor && coop_s.actor == Actor() && !g_dedicated_server && CurrentGameUI() && CurrentGameUI()->UIMainIngameWnd) // COOP: gunpass2 - the ammunition line of the gunner goes away with his seat
+	{
+		CUICarPanel& coop_gp = CurrentGameUI()->UIMainIngameWnd->CarPanel();
+		coop_gp.SetGunnerAmmo(false, "", 0);
+		coop_gp.SetAmmoOnly(false);
+		coop_gp.Show(false);
+	}
 	coop_s.obj->setVisible(TRUE);
 	coop_s = SCoopSeat();
 	if (!Owner() && !CoopAnyPassenger())
@@ -1107,7 +1126,8 @@ void CCar::UpdateCL()
     UpdateGrassSpheres();
 	if (m_car_weapon)
 	{
-		if (m_car_weapon->UsesProfileInput() && m_car_weapon->IsActive() && OwnerActor() && IsMyCar())
+		const bool coop_gun_pass = !IsGameTypeSingle() && CoopIsPassengerMe() && IsWeaponMode(); // COOP: gunpass1 - a passenger holds the gun
+		if (m_car_weapon->UsesProfileInput() && m_car_weapon->IsActive() && ((OwnerActor() && IsMyCar()) || coop_gun_pass))
 		{
 			if (IsWeaponExternalView())
 			{
@@ -1122,6 +1142,8 @@ void CCar::UpdateCL()
 				m_car_weapon->SetParam(CCarWeapon::eWpnDesiredPos, target);
 			}
 			else m_car_weapon->SetParam(CCarWeapon::eWpnDesiredDir, active_camera->vDirection);
+			if (coop_gun_pass && !CoopPhysOwner()) // COOP: gunpass1 - the machine that simulates the car turns the turret
+				CoopSendAim();
 		}
 		m_car_weapon->UpdateCL();
 		if (m_memory)
@@ -1162,6 +1184,15 @@ void CCar::UpdateCL()
 			coop_pr.yaw = angle_lerp(coop_pr.yaw, coop_head_dq(coop_s.head_yaw), coop_pk);
 			coop_pr.pitch = angle_lerp(coop_pr.pitch, coop_head_dq(coop_s.head_pitch), coop_pk);
 		}
+	}
+	// COOP: gunpass2 - a passenger who holds the gun sees only the ammunition line of the car (the panel of the car belongs to the driver)
+	if (!IsGameTypeSingle() && !g_dedicated_server && CoopIsPassengerMe() && CurrentGameUI() && CurrentGameUI()->UIMainIngameWnd)
+	{
+		CUICarPanel& coop_gpanel = CurrentGameUI()->UIMainIngameWnd->CarPanel();
+		const bool coop_gshow = IsWeaponMode() && m_car_weapon && m_car_weapon->UsesInventoryAmmo();
+		coop_gpanel.SetAmmoOnly(true);
+		coop_gpanel.SetGunnerAmmo(coop_gshow, coop_gshow ? m_car_weapon->InventoryAmmoName() : "", coop_gshow ? m_car_weapon->InventoryAmmoCount() : 0);
+		coop_gpanel.Show(coop_gshow);
 	}
 	// COOP: the head of a remote driver follows the angles that his machine sent (his actor is not exported while he sits in a car)
 	if (!IsGameTypeSingle() && OwnerActor() && !IsMyCar())
@@ -1257,6 +1288,8 @@ void CCar::VisualUpdate(float fov)
 			Panel.SetWeaponAmmo(show_ammo, show_ammo ? m_car_weapon->InventoryAmmoName() : "",
 				show_ammo ? m_car_weapon->InventoryAmmoCount() : 0);
 
+			Panel.SetAmmoOnly(false); // COOP: gunpass2 - the driver sees the whole panel (it may have been hidden while he was a passenger gunner)
+			Panel.SetGunnerAmmo(false, "", 0);
 			Panel.SetSpeed(lin_vel.magnitude() / 1000.f * 3600.f / 100.f);
 			Panel.SetRPM(m_current_rpm / m_max_rpm / 2.f);
 			Panel.SetSpeedMode(xr_string::ToString((int)m_current_transmission_num));
@@ -1881,7 +1914,13 @@ void CCar::detach_Actor()
 {
 	if (!Owner()) return;
 	// COP_ENGINE_PATCH: COP-ENG-205 - either operator view returns to the driver on detach.
-	if (active_camera == m_weapon_camera || active_camera == m_weapon_external_camera) SwitchVehicleRole(false);
+	if (active_camera == m_weapon_camera || active_camera == m_weapon_external_camera)
+	{
+		if (CoopIsPassengerMe()) // COOP: gunpass1 - the driver leaves while the player of THIS machine holds the gun as a passenger: only his own view returns (no hand brake, no driver hidden)
+			CoopPassengerGunOff();
+		else
+			SwitchVehicleRole(false);
+	}
 	// COP_ENGINE_PATCH: COP-ENG-201 - leaving the holder cannot leave a firing motor running.
 	if (m_car_weapon && m_car_weapon->UsesProfileInput())
 		m_car_weapon->Action(CCarWeapon::eWpnActivate, 0);
@@ -4174,6 +4213,7 @@ void CCar::OnEvent(NET_Packet& P, u16 type)
 			u8 coop_hy = 0, coop_hp = 0; // COOP: head angles of the passenger (coop_sit == 2, carfix21)
 			u16 coop_item = 0xFFFF, coop_cnt = 0; // COOP: carwpn1 - mode 3 (shot) and 4 (ammo count) of the mounted weapon
 			u8 coop_sp = 1; // COOP (carfix33): the seat id (mode 1)
+			Fvector coop_dir = { 0.f, 0.f, 0.f }; // COOP: gunpass1 - mode 7 (aim of a passenger gunner)
 			if (coop_sit == 2)
 			{
 				coop_hy = P.r_u8();
@@ -4181,14 +4221,21 @@ void CCar::OnEvent(NET_Packet& P, u16 type)
 			}
 			else if (coop_sit == 1)
 				coop_sp = P.r_u8();
-			else if (coop_sit >= 3)
+			else if (coop_sit == 3 || coop_sit == 4)
 			{
 				coop_item = P.r_u16();
 				coop_cnt = P.r_u16();
 			}
+			else if (coop_sit == 7) // COOP: gunpass1 - aim of a passenger gunner (modes 5 and 6 carry nothing more)
+				P.r_vec3(coop_dir);
 			if (IsGameTypeSingle())
 				break;
 			CActor* coop_a = smart_cast<CActor*>(Level().Objects.net_Find(coop_aid));
+			if (coop_sit >= 5) // COOP: gunpass1 - take (5) or give back (6) the gun, aim of a passenger gunner (7)
+			{
+				CoopOnGunEvent(coop_a, coop_sit, coop_dir);
+				break;
+			}
 			if (coop_sit >= 3) // COOP: carwpn1 - a shot (3) / the right ammo count (4) of the gunner of the mounted weapon
 			{
 				if (m_car_weapon)
@@ -4249,6 +4296,135 @@ void CCar::OnEvent(NET_Packet& P, u16 type)
 			break;
 		}
 	}
+}
+
+// COOP: gunpass1 - the actor id of the holder of the gun is stale (he died, left the car or the game): the gun is free again
+void CCar::CoopGunCheckStale()
+{
+	if (m_coop_gunner == 0xFFFF)
+		return;
+	CActor* g = smart_cast<CActor*>(Level().Objects.net_Find(m_coop_gunner));
+	if (!g || !g->g_Alive() || (g != OwnerActor() && !CoopSeatOf(g)))
+		m_coop_gunner = 0xFFFF;
+}
+
+// COOP: gunpass1 - tell every machine (the sender too) what the player of THIS machine does with the gun: 5 = takes it, 6 = gives it back, 7 = aim (see CoopSendAim)
+void CCar::CoopGunSend(u8 mode)
+{
+	if (IsGameTypeSingle() || !Actor())
+		return;
+	NET_Packet P;
+	CGameObject::u_EventGen(P, GEG_COOP_PASSENGER, ID());
+	P.w_u16(Actor()->ID());
+	P.w_u8(mode);
+	CGameObject::u_EventSend(P);
+}
+
+// COOP: gunpass1 - key 2 (take) or key 1 (give back) of the driver or of a passenger in a network game.
+// Taking goes through the events: the server hands them out in one order, so on every machine the first request wins and the player switches the camera only when his own request comes back accepted.
+void CCar::CoopGunKey(bool take)
+{
+	if (IsGameTypeSingle() || !Actor() || !m_car_weapon || !m_car_weapon->UsesProfileInput())
+		return;
+	if (!take)
+	{
+		if (!IsWeaponMode())
+			return;
+		if (CoopIsPassengerMe())
+			CoopPassengerGunOff();
+		else
+			SwitchVehicleRole(false); // sends the "gun is free" event itself
+		return;
+	}
+	if (IsWeaponMode())
+		return;
+	CoopGunCheckStale();
+	if (m_coop_gunner != 0xFFFF && m_coop_gunner != Actor()->ID())
+	{
+		Msg("* [coop-gun] the gun of car %u is held by player %u", u32(ID()), u32(m_coop_gunner));
+		return;
+	}
+	CoopGunSend(5);
+}
+
+// COOP: gunpass1 - the passenger of THIS machine takes the gun: his camera goes to the turret, the car (driver) keeps driving
+void CCar::CoopPassengerGunOn()
+{
+	if (!CoopIsPassengerMe() || !m_car_weapon || !m_car_weapon->UsesProfileInput() || IsWeaponMode())
+		return;
+	m_coop_pass_cam_type = active_camera->tag;
+	m_car_weapon->ConfigureOperatorCamera(*m_weapon_camera);
+	m_car_weapon->Action(CCarWeapon::eWpnActivate, 1);
+	active_camera = m_weapon_camera;
+	ResetVehicleCameraDynamics();
+}
+
+// COOP: gunpass1 - the passenger of THIS machine gives the gun back: his own camera returns, the others get the "gun is free" event
+void CCar::CoopPassengerGunOff()
+{
+	if (!CoopIsPassengerMe() || !m_car_weapon || !IsWeaponMode())
+		return;
+	m_car_weapon->Action(CCarWeapon::eWpnActivate, 0);
+	active_camera = camera[m_coop_pass_cam_type];
+	OnCameraChange(m_coop_pass_cam_type);
+	ResetVehicleCameraDynamics();
+	CoopGunSend(6);
+}
+
+// COOP: gunpass1 - an event of the gun (modes 5, 6, 7) on EVERY machine
+void CCar::CoopOnGunEvent(CActor* a, u8 mode, const Fvector& dir)
+{
+	if (!a || IsGameTypeSingle())
+		return;
+	CoopGunCheckStale();
+	switch (mode)
+	{
+	case 5: // takes the gun
+		if (m_coop_gunner != 0xFFFF && m_coop_gunner != a->ID())
+			return; // somebody was first: the same decision on every machine
+		m_coop_gunner = a->ID();
+		if (a == Actor() && !IsWeaponMode())
+		{
+			if (a == OwnerActor())
+				SwitchVehicleRole(true);
+			else if (CoopIsPassengerMe())
+				CoopPassengerGunOn();
+		}
+		break;
+	case 6: // gives it back
+		if (m_coop_gunner == a->ID())
+		{
+			m_coop_gunner = 0xFFFF;
+			if (m_car_weapon)
+				m_car_weapon->CoopAimStop();
+		}
+		break;
+	case 7: // aim of a passenger gunner: only the machine that simulates the car needs it
+		if (a != Actor() && m_coop_gunner == a->ID() && CoopPhysOwner() && m_car_weapon)
+			m_car_weapon->CoopSetRemoteAim(dir);
+		break;
+	}
+}
+
+// COOP: gunpass1 - the passenger gunner sends the direction he aims at (up to 10 per second, only when it changes, every 400 ms at least) to the machine that simulates the car
+void CCar::CoopSendAim()
+{
+	if (!Actor() || !m_car_weapon)
+		return;
+	const Fvector& d = m_car_weapon->DesiredDir();
+	const u32 now = Device.dwTimeGlobal;
+	if (now - m_coop_aim_sent_t < 100)
+		return;
+	if (d.dotproduct(m_coop_aim_sent) > 0.99998f && now - m_coop_aim_sent_t < 400)
+		return;
+	m_coop_aim_sent = d;
+	m_coop_aim_sent_t = now;
+	NET_Packet P;
+	CGameObject::u_EventGen(P, GEG_COOP_PASSENGER, ID());
+	P.w_u16(Actor()->ID());
+	P.w_u8(7);
+	P.w_vec3(d);
+	CGameObject::u_EventSend(P);
 }
 
 void CCar::ResetScriptData(void* P)

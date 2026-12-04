@@ -67,6 +67,10 @@ public:
 	void CoopRemoteShot();
 	void CoopOnShotEvent(CActor* shooter, u16 item, u16 cnt);
 	void CoopOnAmmoFix(u16 item, u16 cnt);
+	// COOP: gunpass1 - the gun is held by a passenger: the machine that simulates the car turns the turret to the direction he sends, the other machines get the turret with the car packets
+	const Fvector& DesiredDir() const { return m_destEnemyDir; }
+	void CoopSetRemoteAim(const Fvector& dir);
+	void CoopAimStop();
 
 			float			_height				() const	{return m_weapon_h;};
 			const Fvector&	ViewCameraPos		();
@@ -103,5 +107,7 @@ private:
 	u16 m_coop_last_item = 0xFFFF; // ammo item of the last TakeCartridge (0xFFFF = none or unlimited)
 	u16 m_coop_last_cnt = 0; // rounds left in it
 	void CoopSendShot(u16 shooter_id);
+	u32 m_coop_aim_until = 0; // COOP: gunpass1 - ms (Device.dwTimeGlobal): a passenger of another machine aims this turret until then (his packets refresh it)
+	bool CoopAimRemote() const;
 
 };
