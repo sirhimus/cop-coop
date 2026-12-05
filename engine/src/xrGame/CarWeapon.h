@@ -64,13 +64,15 @@ public:
 	u32 InventoryAmmoCount() const;
 	LPCSTR InventoryAmmoName() const;
 	// COOP: carwpn1 - a shot of a gunner on ANOTHER machine: flash and sound here, the host takes the round and corrects the shooter's count
-	void CoopRemoteShot();
+	void CoopRemoteShot(CActor* shooter = nullptr); // COOP: hitfx1 - the gunner of the other machine is the parent of the bullet that is simulated here only for its marks, dust and sounds
 	void CoopOnShotEvent(CActor* shooter, u16 item, u16 cnt);
 	void CoopOnAmmoFix(u16 item, u16 cnt);
 	// COOP: gunpass1 - the gun is held by a passenger: the machine that simulates the car turns the turret to the direction he sends, the other machines get the turret with the car packets
 	const Fvector& DesiredDir() const { return m_destEnemyDir; }
 	void CoopSetRemoteAim(const Fvector& dir);
 	void CoopAimStop();
+	bool IsPhysicalAim() const { return m_physical_aim; } // COOP: gunsync1 - false = the turret has only a VISUAL joint (the PAZ): nothing but the direction of the gunner can tell the other machines where it looks
+	void CoopUpdateVisualAim(); // COOP: gunsync1 - a machine that does not hold the gun turns the visual joint to the direction the gunner sends
 
 			float			_height				() const	{return m_weapon_h;};
 			const Fvector&	ViewCameraPos		();

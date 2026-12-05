@@ -301,36 +301,239 @@ CActor* CCar::CoopFirstPassengerActor() const
 	return nullptr;
 }
 
-// COOP (carfix31): first free passenger seat id (1..CoopSeatCount()), 0 = all taken
+// COOP (carfix31, seats3): first free passenger seat id, 0 = all taken. A model with coop_seats_any_door = true (a van, a bus, an APC) offers all its seats (keys coop_seatN) at EVERY door;
+// any other model offers here only the front seat (its rear seats are entered through the rear doors, see CoopRearSeatForDoor).
 u8 CCar::CoopFreePassengerSeat() const
 {
-	for (u8 id = 1; id <= CoopSeatCount() && id <= COOP_PASS_SEATS; ++id)
-		if (!m_coop_seats[id - 1].obj)
-			return id;
+	const bool coop_any = CoopSeatsAnyDoor();
+	for (u8 id = 1; id <= COOP_PASS_SEATS && (coop_any || id <= CoopSeatCount()); ++id)
+	{
+		if (m_coop_seats[id - 1].obj)
+			continue;
+		Fvector coop_off;
+		float coop_yaw = 0.f;
+		if (coop_any && !CoopSeatKey(id, coop_off, coop_yaw))
+			continue; // the model has no such seat
+		return id;
+	}
 	return 0;
 }
 
-// COOP (carfix33): the rear seat of this model = the front passenger seat bone + this offset (metres, model space); no keys = no rear seats
+bool CCar::CoopSeatsAnyDoor() const
+{
+	if (IsGameTypeSingle())
+		return false;
+	const char* sect = cNameSect().c_str();
+	return pSettings->line_exist(sect, "coop_seats_any_door") && pSettings->r_bool(sect, "coop_seats_any_door");
+}
+
+// COOP: seats4 - a door of a van / bus / APC (coop_seats_any_door = true) may lead only to some of the seats: key coop_door_<door bone name> = id[,id...] in the vehicle section.
+// The door leads to the first FREE seat of the list; '-' (no digit) = the door is not an entrance at all; no key = the door leads to the first free seat of the model.
+u8 CCar::CoopSeatForDoor(u16 bone, bool& mapped, bool& listed, bool& front) const
+{
+	mapped = false;
+	listed = false;
+	front = false; // COOP: seats6 - true when the list of the door contains seat 1 (the front seat: without a driver such a door leads to the driver seat)
+	if (IsGameTypeSingle() || !CoopSeatsAnyDoor())
+		return 0;
+	IKinematics* K = smart_cast<IKinematics*>(Visual());
+	if (!K || bone == BI_NONE)
+		return 0;
+	string128 key;
+	xr_sprintf(key, sizeof(key), "coop_door_%s", K->LL_BoneName_dbg(bone));
+	const char* sect = cNameSect().c_str();
+	if (!pSettings->line_exist(sect, key))
+		return 0;
+	mapped = true;
+	u8 found = 0;
+	for (const char* p = pSettings->r_string(sect, key); *p; ++p)
+	{
+		if (*p < '1' || *p > '9')
+			continue;
+		const u8 id = u8(*p - '0');
+		if (id > COOP_PASS_SEATS)
+			continue;
+		listed = true;
+		if (id == 1)
+			front = true;
+		Fvector coop_off;
+		float coop_yaw = 0.f;
+		if (!found && !m_coop_seats[id - 1].obj && CoopSeatKey(id, coop_off, coop_yaw))
+			found = id;
+	}
+	return found;
+}
+
+// COOP: seats5 (feature, stays in the release): console commands coop_seat_next / coop_seat_prev (keys: bind_console coop_seat_prev kLBRACKET, bind_console coop_seat_next kRBRACKET). The player who sits as a passenger moves to the next / previous free seat of the same car
+// (the seats that the model has: 1..5, round the circle). The request goes to everybody as the event GEG_COOP_PASSENGER mode 8 (the sender too), so every machine moves him at once.
+void CCar::CoopSeatGo(int dir)
+{
+	const SCoopSeat* coop_me = CoopSeatMe();
+	if (!coop_me || !Actor() || (dir != 1 && dir != -1))
+		return;
+	const int coop_cur = int(coop_me - m_coop_seats) + 1;
+	for (int k = 1; k < COOP_PASS_SEATS; ++k)
+	{
+		const int coop_id = ((coop_cur - 1 + dir * k) % COOP_PASS_SEATS + COOP_PASS_SEATS) % COOP_PASS_SEATS + 1;
+		Fvector coop_off;
+		float coop_yaw = 0.f;
+		if (m_coop_seats[coop_id - 1].obj || !CoopSeatKey(u8(coop_id), coop_off, coop_yaw))
+			continue;
+		NET_Packet P;
+		CGameObject::u_EventGen(P, GEG_COOP_PASSENGER, ID());
+		P.w_u16(Actor()->ID());
+		P.w_u8(8);
+		P.w_u8(u8(coop_id));
+		CGameObject::u_EventSend(P);
+		Msg("[coop-seat-go] seat %d -> %d", coop_cur, coop_id);
+		return;
+	}
+	Msg("[coop-seat-go] no other free seat of this car (you sit on %d)", coop_cur);
+}
+
+void CCar::CoopMoveSeat(CActor* a, u8 to)
+{
+	if (!a || to < 1 || to > COOP_PASS_SEATS || m_coop_gunner == a->ID())
+		return;
+	SCoopSeat* coop_from = CoopSeatOf(a);
+	if (!coop_from || coop_from == &m_coop_seats[to - 1])
+		return;
+	SCoopSeat& coop_to = m_coop_seats[to - 1];
+	if (coop_to.obj)
+		return; // taken (the same answer on every machine: the events come in one order)
+	if (!CoopSeatSetup(to, coop_to)) // the transform, the turn and the eye shift of the new seat
+		return;
+	coop_to.obj = coop_from->obj;
+	coop_to.actor = coop_from->actor;
+	coop_to.head_yaw = coop_from->head_yaw;
+	coop_to.head_pitch = coop_from->head_pitch;
+	coop_to.sent = 0xFFFF; // send the head angles right away
+	coop_to.sent_t = 0;
+	*coop_from = SCoopSeat();
+	a->m_coop_seat = to;
+	if (a == Actor() && camera[ectFirst])
+	{
+		CCameraBase* coop_c = camera[ectFirst]; // look along the new seat: cam_Update shifts the limits and this angle by the difference of the turns
+		coop_c->yaw = coop_c->bClampYaw ? (coop_c->lim_yaw.x + coop_c->lim_yaw.y) * 0.5f : m_coop_cam_shift;
+	}
+}
+
+void coop_seat_go_cmd(int dir)
+{
+	if (IsGameTypeSingle() || !g_pGameLevel || !Actor())
+	{
+		Msg("[coop-seat-go] only in a network game");
+		return;
+	}
+	for (u32 i = 0; i < Level().Objects.o_count(); ++i)
+	{
+		CCar* c = smart_cast<CCar*>(Level().Objects.o_get_by_iterator(i));
+		if (c && c->CoopIsPassengerMe())
+		{
+			c->CoopSeatGo(dir);
+			return;
+		}
+	}
+	Msg("[coop-seat-go] you do not sit as a passenger of a car");
+}
+
+// COOP: seats2 - offset and turn of a passenger seat from the vehicle section (file mod_system_coop_seats.ltx). Keys:
+//   coop_seat1 / coop_seat2 / coop_seat3 = dx,dy,dz[,yaw_deg]: seat 1 = front passenger, 2 = rear left, 3 = rear right; offset from the base bone (metres, model space), turn about the vertical axis (degrees, positive = to the right)
+//   coop_rear_left / coop_rear_right = dx,dy,dz: the old keys of the seats 2 and 3 (carfix33), no turn
+// Seat 1 exists in every model (no key = the base bone itself); the seats 2 and 3 exist only with a key.
+bool CCar::CoopSeatKey(u8 seat, Fvector& off, float& yaw_deg) const
+{
+	off.set(0.f, 0.f, 0.f);
+	yaw_deg = 0.f;
+	if (seat < 1 || seat > COOP_PASS_SEATS)
+		return false;
+	const char* sect = cNameSect().c_str();
+	char key[24];
+	xr_sprintf(key, "coop_seat%u", (u32)seat);
+	if (pSettings->line_exist(sect, key))
+	{
+		float v[4] = { 0.f, 0.f, 0.f, 0.f };
+		const int n = sscanf(pSettings->r_string(sect, key), "%f , %f , %f , %f", &v[0], &v[1], &v[2], &v[3]);
+		if (n < 3)
+			return false;
+		off.set(v[0], v[1], v[2]);
+		yaw_deg = n >= 4 ? v[3] : 0.f;
+		return true;
+	}
+	if (seat == 2 || seat == 3)
+	{
+		const char* old_key = seat == 2 ? "coop_rear_left" : "coop_rear_right";
+		if (!pSettings->line_exist(sect, old_key))
+			return false;
+		off = pSettings->r_fvector3(sect, old_key);
+		return true;
+	}
+	return seat == 1; // seat 1: the base bone itself; the seats 4 and 5 exist only with a key
+}
+
+// COOP (carfix33, seats2): the rear seat of this model (a key of the section, see CoopSeatKey); no key = no such seat
 bool CCar::CoopRearSeatOffset(u8 seat, Fvector& off) const
 {
 	if (seat != 2 && seat != 3)
 		return false;
-	const char* key = seat == 2 ? "coop_rear_left" : "coop_rear_right";
-	const char* sect = cNameSect().c_str();
-	if (!pSettings->line_exist(sect, key))
-		return false;
-	off = pSettings->r_fvector3(sect, key);
-	return true;
+	float coop_yaw = 0.f;
+	return CoopSeatKey(seat, off, coop_yaw);
 }
 
 bool CCar::CoopRearSeatsEnabled() const
 {
 	Fvector t;
-	return !IsGameTypeSingle() && CoopRearSeatOffset(2, t) && CoopRearSeatOffset(3, t);
+	return !IsGameTypeSingle() && (CoopRearSeatOffset(2, t) || CoopRearSeatOffset(3, t)); // COOP: seats2 - one rear seat is enough (a bus)
+}
+
+// COOP: seats2 - transform of a passenger seat = base bone (key coop_seat_base of the section, default seat_right; a bus has only the driver seat: seat_left) + the offset,
+// turned about the vertical axis; the eye shift is the shift against the driver seat. false = the model has no such seat.
+bool CCar::CoopSeatSetup(u8 seat, SCoopSeat& s) const
+{
+	Fvector off = { 0.f, 0.f, 0.f };
+	float yaw_deg = 0.f;
+	if (!CoopSeatKey(seat, off, yaw_deg))
+		return false;
+	IKinematics* K = smart_cast<IKinematics*>(Visual());
+	if (!K)
+		return false;
+	const char* sect = cNameSect().c_str();
+	const char* base = pSettings->line_exist(sect, "coop_seat_base") ? pSettings->r_string(sect, "coop_seat_base") : "seat_right";
+	const u16 base_id = K->LL_BoneID(base);
+	if (base_id == BI_NONE)
+		return false;
+	Fmatrix xf;
+	xf.set(K->LL_GetBoneInstance(base_id).mTransform);
+	xf.c.add(off);
+	const float yaw = angle_normalize_signed(deg2rad(yaw_deg)); // COOP: seats3 - 270 degrees = -90 (the limits of the camera are shifted by it)
+	if (!fis_zero(yaw))
+	{
+		const Fvector keep_c = xf.c;
+		Fmatrix rot;
+		rot.rotateY(yaw);
+		Fmatrix turned;
+		turned.mul_43(rot, xf);
+		turned.c = keep_c; // the seat stays where it is, only its look direction turns
+		xf.set(turned);
+	}
+	Fvector eye = { 0.f, 0.f, 0.f };
+	CInifile* ini = K->LL_UserData();
+	if (ini && ini->line_exist("car_definition", "driver_place"))
+	{
+		const u16 drv = K->LL_BoneID(ini->r_string("car_definition", "driver_place"));
+		if (drv != BI_NONE)
+			eye.sub(xf.c, K->LL_GetBoneInstance(drv).mTransform.c); // eye of the passenger = eye of the driver + the shift between the seats
+	}
+	s.xform.set(xf);
+	s.yaw = yaw;
+	s.eye_shift.set(eye);
+	return true;
 }
 
 u8 CCar::CoopRearSeatForDoor(u16 bone) const
 {
+	if (CoopSeatsAnyDoor())
+		return 0; // COOP: seats3 - such a model has no door-bound seats: every door leads to the first free seat
 	if (!CoopRearSeatsEnabled())
 		return 0;
 	IKinematics* K = smart_cast<IKinematics*>(Visual());
@@ -343,7 +546,9 @@ u8 CCar::CoopRearSeatForDoor(u16 bone) const
 		return 0;
 	const float door_x = K->LL_GetData(bone).bind_transform.c.x;
 	const float seat_x = K->LL_GetBoneInstance(sl).mTransform.c.x;
-	return door_x * seat_x > 0.f ? 2 : 3; // the rear door on the side of the driver leads to the rear left seat
+	const u8 coop_side_seat = door_x * seat_x > 0.f ? 2 : 3; // the rear door on the side of the driver leads to the rear left seat
+	Fvector coop_t;
+	return CoopRearSeatOffset(coop_side_seat, coop_t) ? coop_side_seat : 0; // COOP: seats2 - a model with one rear seat (a bus): the door of the other side leads nowhere
 }
 
 bool CCar::CoopIsPassengerMe() const
@@ -359,24 +564,8 @@ bool CCar::CoopAttachPassenger(CGameObject* actor, u8 seat)
 	SCoopSeat& coop_s = m_coop_seats[seat - 1];
 	if (coop_s.obj)
 		return false;
-	Fvector coop_off = { 0.f, 0.f, 0.f }; // COOP (carfix33): every passenger seat = the front passenger seat bone + an offset
-	if (seat >= 2 && !CoopRearSeatOffset(seat, coop_off))
+	if (!CoopSeatSetup(seat, coop_s)) // COOP: seats2 - transform, turn and eye shift of the seat (the code of carfix31/33 moved into CoopSeatSetup)
 		return false;
-	const char* coop_bone = "seat_right";
-	IKinematics* K = smart_cast<IKinematics*>(Visual());
-	const u16 seat_id = K->LL_BoneID(coop_bone);
-	if (seat_id == BI_NONE)
-		return false;
-	coop_s.xform.set(K->LL_GetBoneInstance(seat_id).mTransform);
-	coop_s.xform.c.add(coop_off);
-	coop_s.eye_shift.set(0.f, 0.f, 0.f);
-	CInifile* ini = K->LL_UserData();
-	if (ini && ini->line_exist("car_definition", "driver_place"))
-	{
-		const u16 drv = K->LL_BoneID(ini->r_string("car_definition", "driver_place"));
-		if (drv != BI_NONE)
-			coop_s.eye_shift.sub(coop_s.xform.c, K->LL_GetBoneInstance(drv).mTransform.c); // eye of the passenger = eye of the driver + the shift between the seats
-	}
 	coop_s.obj = actor;
 	coop_s.actor = smart_cast<CActor*>(actor);
 	coop_s.head_yaw = 0;
@@ -1145,7 +1334,7 @@ void CCar::UpdateCL()
 				m_car_weapon->SetParam(CCarWeapon::eWpnDesiredPos, target);
 			}
 			else m_car_weapon->SetParam(CCarWeapon::eWpnDesiredDir, active_camera->vDirection);
-			if (coop_gun_pass && !CoopPhysOwner()) // COOP: gunpass1 - the machine that simulates the car turns the turret
+			if (!IsGameTypeSingle() && ((coop_gun_pass && !CoopPhysOwner()) || !m_car_weapon->IsPhysicalAim())) // COOP: gunpass1 - the machine that simulates the car turns the turret; gunsync1 - a turret with a visual joint (the PAZ) is turned by EVERY machine from the aim of the gunner (the driver too)
 				CoopSendAim();
 		}
 		m_car_weapon->UpdateCL();
@@ -1184,7 +1373,7 @@ void CCar::UpdateCL()
 		{
 			SRotation& coop_pr = coop_s.actor->Orientation();
 			const float coop_pk = 1.f - expf(-Device.fTimeDelta * 14.f);
-			coop_pr.yaw = angle_lerp(coop_pr.yaw, coop_head_dq(coop_s.head_yaw), coop_pk);
+			coop_pr.yaw = angle_lerp(coop_pr.yaw, angle_normalize_signed(coop_head_dq(coop_s.head_yaw) + coop_s.yaw), coop_pk); // COOP: seats3 - the head angle arrives relative to the car (positive = to the left), the seat is turned by yaw to the right: relative to the body it is received + yaw (seats2 had the sign reversed)
 			coop_pr.pitch = angle_lerp(coop_pr.pitch, coop_head_dq(coop_s.head_pitch), coop_pk);
 		}
 	}
@@ -2050,6 +2239,8 @@ bool CCar::Enter(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos
 		coop_front_full = coop_seat == 0;
 	}
 	m_coop_enter_seat = 0;
+	const bool coop_any_door = !IsGameTypeSingle() && Owner() && CoopSeatsAnyDoor(); // COOP: seats3 - with a driver every door of such a model is an entrance to the first free seat (an empty car: as before)
+	const bool coop_door_map = !IsGameTypeSingle() && CoopSeatsAnyDoor(); // COOP: seats6 - the door keys (coop_door_<bone>) are read also when nobody drives: the side door of an EMPTY van lets a passenger into the cargo area
 	Fvector enter_pos;
 	enter_pos.add(pos, foot_pos);
 	enter_pos.mul(0.5f);
@@ -2057,13 +2248,31 @@ bool CCar::Enter(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos
 	for (auto& [ID, CarObj] : m_doors)
 	{
 		const u8 coop_rear = IsGameTypeSingle() ? 0 : CoopRearSeatForDoor(ID);
+		bool coop_mapped = false, coop_listed = false, coop_front = false;
+		u8 coop_door_seat = coop_door_map ? CoopSeatForDoor(ID, coop_mapped, coop_listed, coop_front) : 0; // COOP: seats4 - the seats of this door (key coop_door_<bone>)
+		if (!Owner() && coop_mapped && (coop_front || !coop_listed))
+		{
+			// COOP: seats6 - nobody drives: a door that leads to the driver seat (a front door) or is not an entrance stays as in the original game (the first player becomes the driver)
+			coop_mapped = false;
+			coop_listed = false;
+			coop_door_seat = 0;
+		}
+		if (coop_mapped && !coop_listed)
+			continue; // COOP: seats4 - this door of a van / bus / APC is not an entrance
 		const bool coop_saved_ne = CarObj.non_enterable;
-		if (coop_rear)
-			CarObj.non_enterable = false; // COOP (carfix33): this rear door is an entrance for its rear seat
+		if (coop_rear || coop_any_door || (coop_mapped && coop_listed))
+			CarObj.non_enterable = false; // COOP (carfix33, seats3): this door is an entrance for a passenger seat
 		const bool coop_can = CarObj.CanEnter(pos, dir, enter_pos);
 		CarObj.non_enterable = coop_saved_ne;
 		if (!coop_can)
 			continue;
+		if (coop_mapped)
+		{
+			if (!coop_door_seat)
+				return false; // COOP: seats4 - all seats of this door are taken
+			m_coop_enter_seat = coop_door_seat;
+			return true;
+		}
 		if (coop_rear)
 		{
 			if (m_coop_seats[coop_rear - 1].obj)
@@ -2096,7 +2305,7 @@ bool CCar::Exit(const Fvector& pos, const Fvector& dir)
 				continue;
 		}
 		// COOP (carfix35): a rear-seat passenger may leave through the rear door of his own side if it is open (no aim test)
-		const bool coop_rear_exit = coop_me && !IsGameTypeSingle() && CoopRearSeatForDoor(ID) == u8(coop_me - m_coop_seats + 1);
+		const bool coop_rear_exit = coop_me && !IsGameTypeSingle() && (CoopSeatsAnyDoor() || CoopRearSeatForDoor(ID) == u8(coop_me - m_coop_seats + 1)); // COOP: seats3 - a passenger of a van / bus / APC leaves through any open door without aiming at it
 		CarObj.coop_no_aim = coop_rear_exit;
 		const bool coop_can_exit = CarObj.CanExit(pos, dir);
 		CarObj.coop_no_aim = false;
@@ -4198,7 +4407,7 @@ void CCar::OnEvent(NET_Packet& P, u16 type)
 				coop_hy = P.r_u8();
 				coop_hp = P.r_u8();
 			}
-			else if (coop_sit == 1)
+			else if (coop_sit == 1 || coop_sit == 8) // COOP: seats5 (feature): mode 8 = the passenger moves to another seat (the seat id follows)
 				coop_sp = P.r_u8();
 			else if (coop_sit == 3 || coop_sit == 4)
 			{
@@ -4210,6 +4419,11 @@ void CCar::OnEvent(NET_Packet& P, u16 type)
 			if (IsGameTypeSingle())
 				break;
 			CActor* coop_a = smart_cast<CActor*>(Level().Objects.net_Find(coop_aid));
+			if (coop_sit == 8) // COOP: seats5 (feature): every machine, the sender too
+			{
+				CoopMoveSeat(coop_a, coop_sp);
+				break;
+			}
 			if (coop_sit >= 5) // COOP: gunpass1 - take (5) or give back (6) the gun, aim of a passenger gunner (7)
 			{
 				CoopOnGunEvent(coop_a, coop_sit, coop_dir);
@@ -4379,7 +4593,7 @@ void CCar::CoopOnGunEvent(CActor* a, u8 mode, const Fvector& dir)
 		}
 		break;
 	case 7: // aim of a passenger gunner: only the machine that simulates the car needs it
-		if (a != Actor() && m_coop_gunner == a->ID() && CoopPhysOwner() && m_car_weapon)
+		if (a != Actor() && m_coop_gunner == a->ID() && m_car_weapon && (CoopPhysOwner() || !m_car_weapon->IsPhysicalAim())) // COOP: gunsync1 - a visual joint is turned on every machine
 			m_car_weapon->CoopSetRemoteAim(dir);
 		break;
 	}

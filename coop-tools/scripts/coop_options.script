@@ -5,11 +5,13 @@
 --   coop_nametags   on/off   nicks above the heads of the other players (default on)
 --   furnghost       on/off   ghost of the furniture another player is placing (default on); NOT a console variable: a line of userdata\coop_settings.txt
 --                            (coop_settings.script), so it needs no rebuild of xrGame.dll (furnghost3)
+--   coop_car_fov    on/off   the field of view is locked at 60 degrees in any vehicle (default on); console variable of xrGame.dll (seats6)
 -- The script is loaded LAST of the add-on scripts (configs\mod_script_zz_coop_options.ltx), so the tabs of the add-ons are in their places already.
 local installed = false
 local tab_id = "coop"
 local cmd_nametags = "coop_nametags"
 local key_furnghost = "furnghost" -- COOP: furnghost3
+local cmd_carfov = "coop_car_fov" -- COOP: seats6
 
 local function nametags_on()
 	return get_console():get_bool(cmd_nametags) == true
@@ -22,6 +24,11 @@ local function furnghost_on()
 	return on == true
 end
 
+-- COOP: seats6: the third tick box (console variable of the engine, default on)
+local function carfov_on()
+	return get_console():get_bool(cmd_carfov) == true
+end
+
 class "coop_page" (CUIWindow)
 function coop_page:__init(xml) super()
 	self:SetAutoDelete(true)
@@ -31,17 +38,24 @@ function coop_page:__init(xml) super()
 	xml:InitStatic("furnghost:label", self) -- COOP: furnghost3
 	self.furnghost = xml:InitCheck("furnghost:check", self)
 	xml:InitStatic("hint_furnghost", self)
+	xml:InitStatic("carfov:label", self) -- COOP: seats6
+	self.carfov = xml:InitCheck("carfov:check", self)
+	xml:InitStatic("hint_carfov", self)
 end
 function coop_page:__finalize() end
-function coop_page:SetValues(on_nametags, on_furnghost)
+function coop_page:SetValues(on_nametags, on_furnghost, on_carfov)
 	self.nametags:SetCheck(on_nametags == true)
 	self.furnghost:SetCheck(on_furnghost ~= false) -- COOP: furnghost3 (default on)
+	self.carfov:SetCheck(on_carfov ~= false) -- COOP: seats6 (default on)
 end
 function coop_page:GetNametags()
 	return self.nametags:GetCheck() == true
 end
 function coop_page:GetFurnGhost()
 	return self.furnghost:GetCheck() == true
+end
+function coop_page:GetCarFov() -- COOP: seats6
+	return self.carfov:GetCheck() == true
 end
 
 local function close_dialog(self)
@@ -85,7 +99,7 @@ function install()
 		self:AddCallback("coop_tab", ui_events.TAB_CHANGED, function()
 			if self.coop_tab:GetActiveId() == tab_id then self.tab:SetActiveTab(tab_id) end
 		end, self)
-		self.dlg_coop:SetValues(nametags_on(), furnghost_on())
+		self.dlg_coop:SetValues(nametags_on(), furnghost_on(), carfov_on())
 	end
 
 	local changed = options.OnTabChange
@@ -104,13 +118,13 @@ function install()
 	local values = options.SetCurrentValues
 	function options:SetCurrentValues(...)
 		values(self, ...)
-		if self.dlg_coop then self.dlg_coop:SetValues(nametags_on(), furnghost_on()) end
+		if self.dlg_coop then self.dlg_coop:SetValues(nametags_on(), furnghost_on(), carfov_on()) end
 	end
 
 	local reset = options.OnBtnKeybDefault
 	function options:OnBtnKeybDefault(...)
 		if self.tab:GetActiveId() ~= tab_id then return reset(self, ...) end
-		self.dlg_coop:SetValues(true, true)
+		self.dlg_coop:SetValues(true, true, true)
 	end
 
 	local accept = options.OnBtnAccept
@@ -118,6 +132,7 @@ function install()
 		if self.tab:GetActiveId() ~= tab_id then return accept(self, ...) end
 		local console = get_console()
 		console:execute(cmd_nametags .. (self.dlg_coop:GetNametags() and " 1" or " 0"))
+		console:execute(cmd_carfov .. (self.dlg_coop:GetCarFov() and " 1" or " 0")) -- COOP: seats6
 		console:execute("cfg_save")
 		pcall(function() coop_settings.set_bool(key_furnghost, self.dlg_coop:GetFurnGhost()) end) -- COOP: furnghost3: one error must not keep the window open
 		close_dialog(self)
@@ -126,7 +141,7 @@ function install()
 	local cancel = options.OnBtnCancel
 	function options:OnBtnCancel(...)
 		if self.tab:GetActiveId() ~= tab_id then return cancel(self, ...) end
-		self.dlg_coop:SetValues(nametags_on(), furnghost_on())
+		self.dlg_coop:SetValues(nametags_on(), furnghost_on(), carfov_on())
 		close_dialog(self)
 	end
 

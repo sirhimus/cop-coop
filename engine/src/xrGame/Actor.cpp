@@ -102,7 +102,7 @@ static Fbox		bbCrouchBox;
 static Fvector	vFootCenter;
 static Fvector	vFootExt;
 
-Flags32			psActorFlags={AF_DISABLE_CONDITION_TEST|AF_AUTOPICKUP|AF_RUN_BACKWARD|AF_IMPORTANT_SAVE|AF_DISPLAY_VOICE_ICON| AF_HIT_SLOWMO| AF_COOP_NAMETAGS /* COOP: nicktags1, on by default */ };
+Flags32			psActorFlags={AF_DISABLE_CONDITION_TEST|AF_AUTOPICKUP|AF_RUN_BACKWARD|AF_IMPORTANT_SAVE|AF_DISPLAY_VOICE_ICON| AF_HIT_SLOWMO| AF_COOP_NAMETAGS /* COOP: nicktags1, on by default */ | AF_COOP_CAR_FOV /* COOP: seats6, on by default */ };
 
 ENGINE_API extern float		psHUD_FOV;
 ENGINE_API extern bool g_3d_scopes;

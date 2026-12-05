@@ -901,12 +901,13 @@ public:
 		CActor* actor = nullptr;
 		Fmatrix xform;
 		Fvector eye_shift = { 0.f, 0.f, 0.f };
+		float yaw = 0.f; // COOP: seats2 - turn of the seat about the vertical axis (radians, positive = to the right); the head of the passenger turns back by it
 		u8 head_yaw = 0; // COOP: head angles of this passenger, received from his machine (carfix21)
 		u8 head_pitch = 0;
 		u16 sent = 0xFFFF; // COOP: the angles this machine sent last (passenger = me)
 		u32 sent_t = 0;
 	};
-	enum { COOP_PASS_SEATS = 3 };
+	enum { COOP_PASS_SEATS = 5 }; // COOP: seats3 - 5 passenger seats (an APC: the front one, 4 behind; a bus: 4 in the salon)
 	SCoopSeat m_coop_seats[COOP_PASS_SEATS]; // index = seat id - 1
 	const SCoopSeat* CoopSeatOf(const CActor* a) const;
 	SCoopSeat* CoopSeatOf(const CActor* a) { return const_cast<SCoopSeat*>(static_cast<const CCar*>(this)->CoopSeatOf(a)); }
@@ -918,6 +919,13 @@ public:
 	u8 CoopFreePassengerSeat() const;
 	bool CoopRearSeatOffset(u8 seat, Fvector& off) const; // COOP (carfix33): rear seats: offset from the front passenger seat, keys coop_rear_left / coop_rear_right in the vehicle section
 	bool CoopRearSeatsEnabled() const;
+	bool CoopSeatKey(u8 seat, Fvector& off, float& yaw_deg) const; // COOP: seats2 - offset and turn of a passenger seat from the vehicle section; false = the model has no such seat
+	bool CoopSeatSetup(u8 seat, SCoopSeat& s) const; // COOP: seats2 - fills the transform, the turn and the eye shift of a seat (base bone + offset); false = no such seat
+	bool CoopSeatsAnyDoor() const; // COOP: seats3 - key coop_seats_any_door of the vehicle section: every door leads to the first free seat of the model
+	u8 CoopSeatForDoor(u16 bone, bool& mapped, bool& listed, bool& front) const; // COOP: seats4 - key coop_door_<door bone> = seat ids of a door of a model with coop_seats_any_door: first free seat of the list (0 = none free); mapped = the door has the key, listed = the key names at least one seat
+	void CoopSeatGo(int dir); // COOP: seats5 (feature) - the passenger of THIS machine asks for the next (+1) / previous (-1) free seat (console commands coop_seat_next / coop_seat_prev)
+	void CoopMoveSeat(CActor* a, u8 to); // COOP: seats5 (feature) - runs on EVERY machine (event mode 8): the passenger a moves to the free seat id to
+	float m_coop_cam_shift = 0.f; // COOP: seats3 - the turn of the seat (radians) that the limits of the first person camera of the local passenger are shifted by
 	u8 CoopRearSeatForDoor(u16 bone) const; // COOP (carfix33): seat id (2 left, 3 right) that a rear door leads to, 0 = not a rear seat door
 	u8 m_coop_enter_seat = 0; // set by Enter(): 0 = driver, 1.. = passenger seat id
 	bool CoopIsPassengerMe() const;

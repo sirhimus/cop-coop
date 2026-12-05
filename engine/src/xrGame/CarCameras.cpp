@@ -218,6 +218,21 @@ void CCar::ApplyVehicleCameraMotion()
 	RotateCameraBasis(active_camera, right, m_camera_local_angles.x);
 }
 
+// COOP: seats7 - the field of view of a vehicle camera while coop_car_fov is on: 60 degrees. The zoom of the empty hands (right mouse button, the add-on pf-focus) changes the console variable fov,
+// so the lock keeps the RATIO of the current fov to the biggest fov seen while the camera works: the zoom still narrows the view (60 -> 36 at the factor 0.6) and goes back with the player.
+static float coop_car_fov_locked(float fov)
+{
+	static u32 coop_last = 0;
+	static float coop_ref = 0.f;
+	const u32 coop_now = Device.dwTimeGlobal;
+	if (coop_now - coop_last > 1000) // the camera was not updated for a second (the player was outside): a new start
+		coop_ref = 0.f;
+	coop_last = coop_now;
+	if (fov > coop_ref)
+		coop_ref = fov;
+	return coop_ref > 1.f ? 60.f * (fov / coop_ref) : 60.f;
+}
+
 void	CCar::cam_Update			(float dt, float fov)
 {
 	VERIFY(!physics_world()->Processing());
@@ -255,6 +270,23 @@ void	CCar::cam_Update			(float dt, float fov)
 			coop_gh->Orientation().pitch = 0.f;
 		}
 	}
+	// COOP: seats3 - the passenger of a turned seat (a bench along the wall, a rear seat that faces back) has the limits of his head turn around the direction of his SEAT, not around the heading of the car;
+	// the camera yaw is relative to the car and positive = to the right (as the turn of the seat). Without a turned seat the shift is 0 and nothing changes (the driver, the front seats, a gunner).
+	if (!IsGameTypeSingle() && camera[ectFirst])
+	{
+		const float coop_want = (CoopIsPassengerMe() && !gunner) ? CoopSeatMe()->yaw : 0.f;
+		const float coop_d = coop_want - m_coop_cam_shift;
+		if (!fis_zero(coop_d))
+		{
+			camera[ectFirst]->lim_yaw.x += coop_d;
+			camera[ectFirst]->lim_yaw.y += coop_d;
+			camera[ectFirst]->yaw += coop_d;
+			m_coop_cam_shift = coop_want;
+		}
+		CCameraBase* coop_c1 = camera[ectFirst];
+		if (!fis_zero(coop_want) && coop_c1->bClampYaw && (coop_c1->yaw < coop_c1->lim_yaw.x || coop_c1->yaw > coop_c1->lim_yaw.y))
+			coop_c1->yaw = (coop_c1->lim_yaw.x + coop_c1->lim_yaw.y) * 0.5f; // a stale look direction (the previous user of the camera) is outside the shifted limits: look along the seat
+	}
 	switch(active_camera->tag) {
 	case ectFirst:
 		// rotate head
@@ -268,6 +300,8 @@ void	CCar::cam_Update			(float dt, float fov)
 	case ectFree:						break;
 	}
 	active_camera->f_fov				= fov;
+	if (!IsGameTypeSingle() && psActorFlags.test(AF_COOP_CAR_FOV)) // COOP: seats6 - the local occupant (driver, passenger, gunner) sees the world at 60 degrees, so the camera does not pass through the body of the car. g_fov is not touched: the own value of the player is back at once when he leaves
+		active_camera->f_fov = coop_car_fov_locked(fov); // COOP: seats7 - 60 degrees in proportion to the zoom of the empty hands
 	active_camera->Update				(P,Da);
 	if (!gunner)
 	{

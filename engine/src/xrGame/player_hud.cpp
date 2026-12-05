@@ -909,7 +909,7 @@ u32 attachable_hud_item::anim_play(const shared_str& anm_name_b, EHudMixType bMi
 	//R_ASSERT2		(parent_object, "object has no parent actor");
 	//CObject*		parent_object = static_cast_checked<CObject*>(&m_parent_hud_item->object());
 
-	if (IsGameTypeSingle() && parent_object.H_Parent() == Level().CurrentControlEntity())
+	if ((IsGameTypeSingle() || smart_cast<CActor*>(Level().CurrentControlEntity()) != nullptr) && parent_object.H_Parent() == Level().CurrentControlEntity()) // COOP: camfx1 - the camera animation of a weapon motion (shake of a shot, draw, hide) was for the single game only; the player of THIS machine gets it in the co-op too
 	{
 		CActor* current_actor = static_cast<CActor*>(Level().CurrentControlEntity());
 		VERIFY(current_actor);

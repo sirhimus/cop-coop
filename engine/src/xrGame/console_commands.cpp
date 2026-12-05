@@ -2462,12 +2462,29 @@ class CCC_CoopSpawnInv : public CCC_GSpawnToInventory {
 public:
         CCC_CoopSpawnInv(LPCSTR N) : CCC_GSpawnToInventory(N) {}
 };
+extern void coop_seat_go_cmd(int dir); // COOP: seats5 (feature, stays in the release)
+class CCC_CoopSeatNext : public IConsole_Command {
+public:
+	CCC_CoopSeatNext(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+	virtual void Execute(LPCSTR args) { coop_seat_go_cmd(1); }
+	virtual void Save(IWriter* F) {}
+	virtual void Info(TInfo& I) { xr_strcpy(I, "the passenger of a car moves to the next free seat (key: bind_console coop_seat_next kRBRACKET)"); }
+};
+class CCC_CoopSeatPrev : public IConsole_Command {
+public:
+	CCC_CoopSeatPrev(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+	virtual void Execute(LPCSTR args) { coop_seat_go_cmd(-1); }
+	virtual void Save(IWriter* F) {}
+	virtual void Info(TInfo& I) { xr_strcpy(I, "the passenger of a car moves to the previous free seat (key: bind_console coop_seat_prev kLBRACKET)"); }
+};
 void CCC_RegisterCommands()
 {
 	// options
 	g_OptConCom.Init();
 	CMD1(CCC_ChangeLanguage, "language");
         CMD1(CCC_CoopSpawnInv, "coop_spawn_inv"); // COOP: available in Release too
+	CMD1(CCC_CoopSeatNext, "coop_seat_next"); // COOP: seats5 (feature)
+	CMD1(CCC_CoopSeatPrev, "coop_seat_prev"); // COOP: seats5 (feature)
 	// COP_ENGINE_PATCH: COP-ENG-212 - client setting is available in MASTER_GOLD too.
 	CMD3(CCC_Mask, "g_3d_pda", &psPda3D, 1);
     CMD4(CCC_Float, "g_pda_zoom", &psPdaReadZoom, 1.f, 2.f); // COP_ENGINE_PATCH: COP-ENG-215
@@ -2695,6 +2712,7 @@ void CCC_RegisterCommands()
 	CMD3(CCC_Mask, "g_important_save", &psActorFlags, AF_IMPORTANT_SAVE);
 	CMD3(CCC_Mask, "g_hit_slowmo", &psActorFlags, AF_HIT_SLOWMO);
 	CMD3(CCC_Mask, "coop_nametags", &psActorFlags, AF_COOP_NAMETAGS); // COOP: nicktags1
+	CMD3(CCC_Mask, "coop_car_fov", &psActorFlags, AF_COOP_CAR_FOV); // COOP: seats6 - 1 = the field of view is locked at 60 degrees in any vehicle (the tick box of the tab "Cooperative"), saved in user.ltx
 
 #ifdef DEBUG
 	CMD1(CCC_LuaHelp, "lua_help");

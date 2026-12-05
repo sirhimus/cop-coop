@@ -134,6 +134,8 @@ void CCarWeapon::UpdateCL()
 	// COOP: carwpn1 - flash, smoke and light of a shot that the gunner of ANOTHER machine fired (the weapon is not active here)
 	if (!m_bActive && (m_coop_fx_until || m_coop_aim_until)) // COOP: gunpass1 - or a passenger of another machine aims the turret
 	{
+		if (m_coop_aim_until && !m_physical_aim && Device.dwTimeGlobal <= m_coop_aim_until) // COOP: gunsync1 - the gunner of another machine aims a turret with a visual joint
+			CoopUpdateVisualAim();
 		IKinematics* coop_K = smart_cast<IKinematics*>(m_object->Visual());
 		coop_K->CalculateBones_Invalidate();
 		coop_K->CalculateBones(TRUE);
@@ -578,7 +580,7 @@ LPCSTR CCarWeapon::InventoryAmmoName() const
 // COOP: gunpass1 - the machine that simulates the car got the direction of a passenger gunner: the hinges of the turret follow it
 void CCarWeapon::CoopSetRemoteAim(const Fvector& dir)
 {
-	if (!m_physical_aim || dir.square_magnitude() < EPS_S)
+	if ((!m_physical_aim && !m_profile_input) || dir.square_magnitude() < EPS_S) // COOP: gunsync1 - also a turret with a visual joint (the PAZ)
 		return;
 	m_destEnemyDir.set(dir).normalize();
 	m_coop_aim_until = Device.dwTimeGlobal + 1000;
@@ -592,6 +594,21 @@ void CCarWeapon::CoopAimStop()
 	m_coop_aim_until = 0;
 	if (m_physical_aim)
 		HoldPhysicalAim();
+}
+
+// COOP: gunsync1 - the same turning of the visual joint as in UpdateCL (m_profile_input branch), for a machine where the gun is NOT active: the target comes from the packets of the gunner
+void CCarWeapon::CoopUpdateVisualAim()
+{
+	Fmatrix inverse;
+	inverse.invert(m_object->XFORM());
+	Fvector local, pitch, yaw;
+	inverse.transform_dir(local, m_destEnemyDir);
+	m_i_bind_x_xform.transform_dir(pitch, local);
+	m_i_bind_y_xform.transform_dir(yaw, local);
+	m_tgt_x_rot = clampr(-pitch.getP(), -m_lim_x_rot.y, -m_lim_x_rot.x);
+	m_tgt_y_rot = clampr(angle_normalize_signed(-yaw.getH()), -m_lim_y_rot.y, -m_lim_y_rot.x);
+	m_cur_x_rot = angle_inertion_var(m_cur_x_rot, m_tgt_x_rot, m_min_gun_speed, m_max_gun_speed, PI, Device.fTimeDelta);
+	m_cur_y_rot = angle_inertion_var(m_cur_y_rot, m_tgt_y_rot, m_min_gun_speed, m_max_gun_speed, PI, Device.fTimeDelta);
 }
 
 // COOP: gunpass1 - true when the physics of this car is simulated on ANOTHER machine (the hinges of the turret come with its packets)
@@ -617,7 +634,7 @@ void CCarWeapon::CoopSendShot(u16 shooter_id)
 }
 
 // COOP: carwpn1 - effects of a shot fired on another machine (bullet, hit and ammo stay with the shooter and the host)
-void CCarWeapon::CoopRemoteShot()
+void CCarWeapon::CoopRemoteShot(CActor* shooter) // COOP: hitfx1
 {
 	if (m_bActive)
 		return; // the gunner of this machine fires by himself
@@ -631,6 +648,10 @@ void CCarWeapon::CoopRemoteShot()
 	StartFlameParticles();
 	StartSmokeParticles(m_fire_pos, zero_vel);
 	SoundsLayered.PlaySound("m_sndShot", m_fire_pos, m_object, false);
+	// COOP: hitfx1 - the bullet of a shot fired on another machine: it flies here only to draw the marks, dust and sounds of its hits.
+	// The damage is sent by the machine of the shooter (SendHitAllowed is false for an actor of another machine), the round stays with the shooter and the host.
+	FireBullet(m_fire_pos, m_fire_dir, fireDispersionBase, *m_Ammo, shooter ? shooter->ID() : m_object->ID(), m_object->ID(),
+		shooter ? SendHitAllowed(static_cast<CObject*>(shooter)) : false);
 	m_coop_fx_until = Device.dwTimeGlobal + 400;
 }
 
@@ -640,7 +661,7 @@ void CCarWeapon::CoopOnShotEvent(CActor* shooter, u16 item, u16 cnt)
 {
 	if (!shooter || shooter == Actor())
 		return; // my own shot: the effects and the round were handled where it was fired
-	CoopRemoteShot();
+	CoopRemoteShot(shooter); // COOP: hitfx1 - the shooter is the parent of the visual bullet
 	if (!OnServer() || item == 0xFFFF)
 		return; // only the host keeps the reference count
 	CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(Level().Objects.net_Find(item));
