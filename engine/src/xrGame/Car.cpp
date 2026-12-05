@@ -880,9 +880,9 @@ BOOL CCar::net_Spawn(CSE_Abstract* DC)
 	PKinematics(Visual())->CalculateBones_Invalidate();
 	PKinematics(Visual())->CalculateBones(TRUE);
 
-	SetfHealth(co->health);
+	SetfHealth(UsesServiceProfile() ? _max(0.f, co->health) : co->health);
 
-	if (!g_Alive())					b_exploded = true;
+	if (!UsesServiceProfile() && !g_Alive())					b_exploded = true;
 	else							b_exploded = false;
 
 	// COP_ENGINE_PATCH: COP-ENG-057 - ParseDefinitions/Init must run before a
@@ -893,7 +893,7 @@ BOOL CCar::net_Spawn(CSE_Abstract* DC)
 	if (m_dcp_white_niva_profile && restore_dcp_runtime)
 	{
 		m_fuel = clampr(saved_vehicle_fuel, 0.f, m_fuel_tank);
-		if ((saved_vehicle_runtime_flags & 0x01) && m_fuel > EPS && g_Alive())
+		if ((saved_vehicle_runtime_flags & 0x01) && m_fuel > EPS && g_Alive() && CanRunServiceEngine())
 		{
 			b_engine_on = true;
 			b_starting = false;
@@ -995,6 +995,7 @@ void CCar::SpawnInitPhysics(CSE_Abstract* D)
 
 void CCar::net_Destroy()
 {
+	EndAutodrive(); // COP_ENGINE_PATCH: COP-ENG-295
     ClearGrassSpheres();
 	// COP_ENGINE_PATCH: COP-ENG-076 - remove the physics-holder address before
 	// any shell, sound or game-object state can be torn down. A collision task
@@ -1121,7 +1122,8 @@ void CCar::SaveNetState(NET_Packet& P)
 		P.w_u8(SVehiclePoseSnapshot::runtime_version);
 	else
 		P.w_u8(1);
-	P.w_u8(b_engine_on ? 0x01 : 0x00);
+	// COP_ENGINE_PATCH: COP-ENG-295 - autonomous ignition is transient.
+	P.w_u8(b_engine_on && !HasAutodriver() ? 0x01 : 0x00);
 	if (exact_pose)
 		pose.write(P);
 }
@@ -1298,7 +1300,7 @@ void CCar::UpdateEx(float fov)
 
 BOOL CCar::AlwaysTheCrow()
 {
-	return (m_car_weapon && m_car_weapon->IsActive());
+	return HasAutodriver() || (m_car_weapon && m_car_weapon->IsActive()); // COP_ENGINE_PATCH: COP-ENG-295
 }
 
 // COOP: head angle <-> signed byte (1/256 of a turn, zero is exact)
@@ -1315,6 +1317,8 @@ void CCar::UpdateCL()
 {
 	inherited::UpdateCL();
 	CExplosive::UpdateCL();
+	if (UsesServiceProfile())
+		UpdateService();
     UpdateGrassSpheres();
 	if (m_car_weapon)
 	{
@@ -1341,6 +1345,7 @@ void CCar::UpdateCL()
 		if (m_memory)
 			m_memory->set_camera(m_car_weapon->ViewCameraPos(), m_car_weapon->ViewCameraDir(), m_car_weapon->ViewCameraNorm());
 	}
+	UpdateAutodrive(); // COP_ENGINE_PATCH: COP-ENG-295
 	ASCUpdate();
 	// COOP: heads of the passengers (carfix21, per seat since carfix31): the machine of each passenger sends his angles (up to 10 per second, only when they change), the other machines turn his head
 	if (!IsGameTypeSingle())
@@ -1678,8 +1683,10 @@ void CCar::SyncRead(NET_Packet& P)
 	{
 		bool e = !!engine;
 
-		if (e != b_engine_on)
-			SwitchEngine();
+		if (e && !b_engine_on)
+			StartEngine(true);
+		else if (!e && b_engine_on)
+			StopEngine();
 
 		bool l = !!light;
 
@@ -1814,8 +1821,14 @@ void	CCar::Hit(SHit* pHDS)
 		HDS.power /= m_durability_factor;
 	}
 
+	const float health_before = GetfHealth();
 	inherited::Hit(&HDS);
-	if (!CDelayedActionFuse::isActive())
+	if (UsesServiceProfile())
+	{
+		SetfHealth(_max(0.f, GetfHealth()));
+		ApplyServiceHit(health_before - GetfHealth());
+	}
+	if (!UsesServiceProfile() && !CDelayedActionFuse::isActive())
 	{
 		CDelayedActionFuse::CheckCondition(GetfHealth());
 	}
@@ -1825,7 +1838,10 @@ void	CCar::Hit(SHit* pHDS)
 void CCar::ChangeCondition(float fDeltaCondition)
 {
 
-	CEntity::CalcCondition(-fDeltaCondition);
+	if (UsesServiceProfile())
+		SetfHealth(clampr(GetfHealth() + fDeltaCondition, 0.f, CDamagableItem::MaxHealth()));
+	else
+		CEntity::CalcCondition(-fDeltaCondition);
 	CDamagableItem::HitEffect();
 	if (Local() && !g_Alive() && !AlreadyDie())
 		KillEntity(Initiator());
@@ -1835,6 +1851,15 @@ bool CCar::BuildProfileTrunkInteractionObb(u16 bone_id, Fobb& interaction_obb)
 {
 	if (!UsesProfileTrunkInteraction() || Visual() == nullptr)
 		return false;
+
+	// COP_ENGINE_PATCH: COP-ENG-266 - explicit cargo bounds replace the donor's aim volume.
+	if (m_trunk_use_box.m_halfsize.x > 0.f)
+	{
+		if (bone_id != m_bone_trunk)
+			return false;
+		interaction_obb.transform(m_trunk_use_box, XFORM());
+		return true;
+	}
 
 	IKinematics* kinematics = PKinematics(Visual());
 	if (kinematics == nullptr || bone_id == BI_NONE || bone_id >= kinematics->LL_BoneCount())
@@ -1903,8 +1928,17 @@ bool CCar::BuildProfileTrunkInteractionObb(u16 bone_id, Fobb& interaction_obb)
 
 bool CCar::TryProfileTrunk(const Fvector& ray_start, const Fvector& ray_direction, float* hit_distance)
 {
-	if (ray_direction.square_magnitude() <= EPS_S)
+	if (!UsesProfileTrunkInteraction() || ray_direction.square_magnitude() <= EPS_S)
 		return false;
+
+	if (m_trunk_use_box.m_halfsize.x > 0.f)
+	{
+		Fvector relative;
+		relative.sub(ray_start, XFORM().c);
+		if (relative.dotproduct(XFORM().k) > m_trunk_use_box.m_translate.z ||
+			ray_direction.dotproduct(XFORM().k) <= EPS_S)
+			return false;
+	}
 
 	// COP_ENGINE_PATCH: COP-ENG-081 - every physical leaf of a compound DCP
 	// trunk owns an equivalent interaction volume. Aiming at either rear door
@@ -1969,10 +2003,10 @@ bool CCar::IsProfileTrunkInRange(const Fvector& world_position)
 
 bool CCar::TryTrunk()
 {
-	if (m_bone_trunk == BI_NONE)
-		return false;
 	if (UsesProfileTrunkInteraction())
 		return TryProfileTrunk(Device.vCameraPosition, Device.vCameraDirection);
+	if (m_bone_trunk == BI_NONE)
+		return false;
 
 	RQR.r_clear();
 	const float trunk_query_distance = m_dcp_white_niva_profile ? m_trunk_use_distance : 3.f;
@@ -2092,6 +2126,7 @@ void CCar::detach_Actor()
 		m_car_weapon->Action(CCarWeapon::eWpnActivate, 0);
 	Owner()->setVisible(1);
 	CHolderCustom::detach_Actor();
+	m_car_sound->RefreshEngineSoundOwner();
 	PPhysicsShell()->remove_ObjectContactCallback(ActorObstacleCallback);
 	NeutralDrive();
 	Unclutch();
@@ -2116,6 +2151,8 @@ void CCar::detach_Actor()
 bool CCar::attach_Actor(CGameObject* actor)
 {
 	if (Owner() || CPHDestroyable::Destroyed()) return false;
+	// COP_ENGINE_PATCH: COP-ENG-298 - release scripted controls before taking the driver seat.
+	EndAutodrive(true);
 	CHolderCustom::attach_Actor(actor);
 
 	IKinematics* K = smart_cast<IKinematics*>(Visual());
@@ -2157,6 +2194,7 @@ bool CCar::attach_Actor(CGameObject* actor)
 	OnCameraChange(ectFirst);
 	PPhysicsShell()->Enable();
 	PPhysicsShell()->add_ObjectContactCallback(ActorObstacleCallback);
+	m_car_sound->RefreshEngineSoundOwner();
 
 	processing_activate();
 	ReleaseHandBreak();
@@ -2777,6 +2815,7 @@ void CCar::ParseDefinitions()
 	}
 
 	InitLinkedDoorGroups(ini);
+	InitServiceProfile(*pKinematics);
 	if (m_dcp_white_niva_profile && ini->line_exist("car_definition", "doors_use_recursive"))
 		fill_bone_vector(ini->r_string("car_definition", "doors_use_recursive"), m_recursive_door_bones);
 
@@ -3206,14 +3245,18 @@ void CCar::Drive()
 
 }
 
-void CCar::StartEngine()
+void CCar::StartEngine(bool restoring_running_state)
 {
-	if (m_fuel < EPS || b_engine_on)
+	// COP_ENGINE_PATCH: COP-ENG-273 - restored engine state does not spend a start.
+	if (m_fuel < EPS || b_engine_on ||
+		!(restoring_running_state ? CanRunServiceEngine() : CanStartServiceEngine()))
 		return;
 
 	PlayExhausts();
 	m_car_sound->Start();
 	b_engine_on = true;
+	if (!restoring_running_state)
+		WearServiceSparkPlugs();
 	m_current_rpm = 0.f;
 	b_starting = true;
 	if (m_dcp_white_niva_profile)
@@ -3735,25 +3778,19 @@ void CCar::DoExit()
 
 bool CCar::Use(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos)
 {
-	if (UsableBonesActive != BI_NONE)
+	const UseArea area = PickUseArea(pos, dir);
+	if (area == UseArea::Service)
 	{
-		luabind::functor<bool> Callback;
-		ai().script_engine().functor(UsableBones[UsableBonesActive].c_str(), Callback);
-		bool CheckComplete = Callback(this);
-
-		if (CheckComplete)
-		{
-			// FX: Если скрипт вернул true, то будем считать, 
-			// что Use был выполнен и посадка в машину не требуется 
-
-			return false;
-		}
+		luabind::functor<void> open;
+		if (ai().script_engine().functor("pf_vehicle_service.show", open))
+			open(ID());
+		return false;
 	}
 
 	// COP_ENGINE_PATCH: COP-ENG-051 - the prompt and F use the exact same
 	// bone-attached interaction volume. This prevents a visible prompt from
 	// dispatching the legacy enter-car path and avoids duplicate trunk sounds.
-	if (UsesProfileTrunkInteraction() && TryProfileTrunk(pos, dir))
+	if (area == UseArea::Trunk)
 	{
 		// COP_ENGINE_PATCH: COP-ENG-073 - compound donor trunks open every
 		// registered auxiliary panel with the primary inventory hatch.
@@ -3768,6 +3805,13 @@ bool CCar::Use(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos)
 			{ if (!CoopDoorRoute(m_bone_trunk, 1)) trunk->second.Open(); } // COOP: trunk lid opens where the physics is
 		CurrentGameUI()->StartCarBody(Actor(), this);
 		return false;
+	}
+
+	if (const auto action = UsableBones.find(UsableBonesActive); action != UsableBones.end())
+	{
+		luabind::functor<bool> callback;
+		if (ai().script_engine().functor(action->second.c_str(), callback) && callback(this))
+			return false;
 	}
 
 	// COP_ENGINE_PATCH: COP-ENG-060 - explicit panel use has priority in every
@@ -3798,7 +3842,7 @@ bool CCar::Use(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos)
 			if (IsGameTypeSingleCompatible() && m_bone_trunk == (u16)I->element)
 			{
 				bool IsDoorBone = is_Door((u16)I->element, i);
-				if (m_dcp_white_niva_profile && m_trunk_open_inventory)
+				if (UsesProfileTrunkInteraction())
 				{
 					// The profile path was handled above by the shared volume. A direct
 					// collision hit outside that volume must not fall through to entry.
@@ -3865,46 +3909,60 @@ void CCar::cb_DcpSuspension(CBoneInstance* bone)
 {
 	SDcpSuspensionVisual* visual = static_cast<SDcpSuspensionVisual*>(bone->callback_param());
 	CCar* car = visual->car;
-	IKinematics* kinematics = PKinematics(car->Visual());
-	float vertical_offset = 0.f;
-	float steer_angle = 0.f;
-	u32 wheel_count = 0;
+	Fmatrix& pose = bone->mTransform;
 
-	auto sample_wheel = [&](u16 wheel_id)
-	{
-		if (wheel_id == BI_NONE || !car->m_wheels_map.contains(wheel_id))
-			return;
-		const Fmatrix& current = kinematics->LL_GetBoneInstance(wheel_id).mTransform;
-		const Fmatrix& bind = kinematics->LL_GetData(wheel_id).bind_transform;
-		vertical_offset += current.c.y - bind.c.y;
-		for (SWheelSteer& steering : car->m_steering_wheels)
-		{
-			if (steering.pwheel->bone_id == wheel_id)
-			{
-				steer_angle += steering.GetSteerAngle();
-				break;
-			}
-		}
-		++wheel_count;
-	};
-
-	sample_wheel(visual->first_wheel);
-	sample_wheel(visual->second_wheel);
-	if (wheel_count == 0)
-		return;
-
-	vertical_offset = vertical_offset / float(wheel_count) + visual->offset;
-	steer_angle /= float(wheel_count);
-	Fmatrix transform;
-	transform.identity();
-	if (visual->steer)
-		transform.rotateY(steer_angle);
 	if (visual->move)
 	{
+		// COP_ENGINE_PATCH: COP-ENG-304 - use the same physics pose as the wheel
+		// callback, even when the visual bone is visited before the wheel.
+		CPhysicsShell* shell = car->m_pPhysicsShell;
+		const Fmatrix& model_to_world = shell->XFORM();
+		const auto wheel_travel = [shell, &model_to_world](u16 wheel_id, float bind_height)
+		{
+			const CPhysicsElement* wheel_element = shell->get_Element(wheel_id);
+			if (!wheel_element)
+				return 0.f;
+
+			Fvector from_origin;
+			from_origin.sub(wheel_element->XFORM().c, model_to_world.c);
+			return from_origin.dotproduct(model_to_world.j) - bind_height;
+		};
+		float travel = wheel_travel(visual->first_wheel, visual->first_bind_height);
+		if (visual->second_wheel != BI_NONE)
+			travel = (travel + wheel_travel(visual->second_wheel, visual->second_bind_height)) * 0.5f;
 		const SWheel& wheel = car->m_wheels_map.find(visual->first_wheel)->second;
-		transform.c.y = clampr(vertical_offset, -wheel.suspension_distance, wheel.suspension_distance);
+		visual->travel = clampr(travel + visual->offset, -wheel.suspension_distance, wheel.suspension_distance);
+
+		// The pose already includes any travel applied by a moving ancestor.
+		const float inherited_travel = visual->move_parent ? visual->move_parent->travel : 0.f;
+		pose.c.y += visual->travel - inherited_travel;
 	}
-	bone->mTransform.mulB_43(transform);
+
+	if (!visual->steer)
+		return;
+
+	// COP_ENGINE_PATCH: COP-ENG-293 - hinge2 reports the parent relative to the
+	// wheel. Apply the wheel's yaw in vehicle space, independently of the bone axes.
+	float yaw = 0.f;
+	for (SWheelSteer& steering : car->m_steering_wheels)
+	{
+		if (steering.pwheel->bone_id == visual->first_wheel)
+		{
+			yaw = -steering.GetSteerAngle();
+			break;
+		}
+	}
+	visual->steering_yaw = yaw;
+	const float inherited_yaw = visual->steering_parent ? visual->steering_parent->steering_yaw : 0.f;
+	const float local_yaw = yaw - inherited_yaw;
+	if (fis_zero(local_yaw))
+		return;
+
+	Fmatrix rotation;
+	rotation.rotateY(local_yaw);
+	const Fvector pivot = pose.c;
+	pose.mulA_43(rotation);
+	pose.c.set(pivot);
 }
 
 void CCar::InitDcpSuspensionVisuals(CInifile* ini)
@@ -3913,6 +3971,8 @@ void CCar::InitDcpSuspensionVisuals(CInifile* ini)
 		return;
 
 	IKinematics* kinematics = PKinematics(Visual());
+	xr_vector<Fmatrix> bind_transforms;
+	kinematics->LL_GetBindTransform(bind_transforms);
 	for (const CInifile::Sect* section : ini->sections())
 	{
 		LPCSTR section_name = section->Name.c_str();
@@ -3923,21 +3983,63 @@ void CCar::InitDcpSuspensionVisuals(CInifile* ini)
 		const u16 first_wheel = kinematics->LL_BoneID(ini->r_string(section_name, "first_wheel"));
 		const u16 second_wheel = ini->line_exist(section_name, "second_wheel") ?
 			kinematics->LL_BoneID(ini->r_string(section_name, "second_wheel")) : BI_NONE;
-		if (bone_id == BI_NONE || first_wheel == BI_NONE || !m_wheels_map.contains(first_wheel))
+		if (bone_id == BI_NONE || m_wheels_map.contains(bone_id) ||
+			first_wheel == BI_NONE || !m_wheels_map.contains(first_wheel))
+			continue;
+
+		const bool has_second_wheel = second_wheel != first_wheel && m_wheels_map.contains(second_wheel);
+		const bool move = !!READ_IF_EXISTS(ini, r_bool, section_name, "move", false);
+		// A beam spans two wheels. A self-reference describes the inboard end
+		// of an arm. Neither should turn with the knuckle.
+		const bool steer = !has_second_wheel && second_wheel != bone_id &&
+			!!READ_IF_EXISTS(ini, r_bool, section_name, "steer", false);
+		if (!move && !steer)
 			continue;
 
 		SDcpSuspensionVisual* visual = new SDcpSuspensionVisual();
 		visual->car = this;
 		visual->bone_id = bone_id;
 		visual->first_wheel = first_wheel;
-		visual->second_wheel = m_wheels_map.contains(second_wheel) ? second_wheel : BI_NONE;
-		visual->move = !!READ_IF_EXISTS(ini, r_bool, section_name, "move", false);
-		visual->steer = !!READ_IF_EXISTS(ini, r_bool, section_name, "steer", false);
+		visual->second_wheel = has_second_wheel ? second_wheel : BI_NONE;
+		visual->first_bind_height = bind_transforms[first_wheel].c.y;
+		if (has_second_wheel)
+			visual->second_bind_height = bind_transforms[second_wheel].c.y;
+		visual->move = move;
+		visual->steer = steer;
 		visual->offset = READ_IF_EXISTS(ini, r_float, section_name, "suspension_offset", 0.f);
 		m_dcp_suspension_visuals.push_back(visual);
 		// COP_ENGINE_PATCH: COP-ENG-090 - this callback stores visual animation
 		// data, not a CPhysicsElement. Physics hits must not cast it as one.
 		kinematics->LL_GetBoneInstance(bone_id).set_callback(bctCustom, cb_DcpSuspension, visual);
+	}
+
+	// Parent callbacks run before their children. Stop at a physics callback
+	// that replaces the transform instead of inheriting it.
+	for (SDcpSuspensionVisual* visual : m_dcp_suspension_visuals)
+	{
+		bool find_move_parent = visual->move;
+		bool find_steering_parent = visual->steer;
+		for (u16 parent = kinematics->LL_GetData(visual->bone_id).GetParentID();
+			parent != BI_NONE && (find_move_parent || find_steering_parent);
+			parent = kinematics->LL_GetData(parent).GetParentID())
+		{
+			CBoneInstance& instance = kinematics->LL_GetBoneInstance(parent);
+			if (instance.callback_overwrite())
+				break;
+			if (instance.callback() != cb_DcpSuspension)
+				continue;
+			const auto* parent_visual = static_cast<const SDcpSuspensionVisual*>(instance.callback_param());
+			if (find_move_parent && parent_visual->move)
+			{
+				visual->move_parent = parent_visual;
+				find_move_parent = false;
+			}
+			if (find_steering_parent && parent_visual->steer)
+			{
+				visual->steering_parent = parent_visual;
+				find_steering_parent = false;
+			}
+		}
 	}
 }
 
@@ -4872,7 +4974,7 @@ void CCar::OnBeforeExplosion()
 
 void CCar::CarExplode()
 {
-	if (b_exploded) 
+	if (UsesServiceProfile() || b_exploded)
 		return;
 
 	CPHSkeleton::SetNotNeedSave();
@@ -5023,7 +5125,14 @@ u16 CCar::Initiator()
 
 float CCar::RefWheelMaxSpeed()
 {
-	return m_max_rpm / m_current_gear_ratio;
+	const float speed = m_max_rpm / m_current_gear_ratio;
+    // COP_ENGINE_PATCH: COP-ENG-295 - limit the wheel motors, never the body velocity.
+    if (HasAutodriver())
+    {
+        const float limit = _abs(m_autodrive_speed) / _max(m_ref_radius, EPS);
+        return clampr(speed, -limit, limit);
+    }
+    return speed;
 }
 
 float CCar::EngineCurTorque()
@@ -5109,6 +5218,11 @@ u32 CCar::ExplodeTime()
 
 void CCar::Die(CObject* who)
 {
+	if (UsesServiceProfile())
+	{
+		SetfHealth(0.f);
+		return;
+	}
 	inherited::Die(who);
 	CarExplode();
 }

@@ -3,6 +3,7 @@
 
 // COP_ENGINE_PATCH: COP-ENG-212 - render-to-texture bridge without changing shared vtables.
 Fvector4 pf_pda_params = {0.f, 1.f, 0.f, 0.f};
+int ps_r4_pda_brightness = 100;
 namespace
 {
     ID3DRenderTargetView* savedRT[4] = {};
@@ -17,7 +18,8 @@ namespace
 // The ordinary world transform is still used for lights and all other world-space effects.
 namespace
 {
-    struct PdaHudPose
+    // COP_ENGINE_PATCH: COP-ENG-307 - the first-person rig can supply a precise weapon pose too.
+    struct HudViewPose
     {
         u32 frame = u32(-1);
         IKinematics* hands = nullptr;
@@ -32,7 +34,7 @@ namespace
             return model == hands || model == watch ? &handView : nullptr;
         }
     };
-    PdaHudPose readPoses[2];
+    HudViewPose hudViewPoses[2];
 
     void setViewPose(const Fmatrix& pose, const Fmatrix* bone, bool previous)
     {
@@ -47,10 +49,10 @@ namespace
     }
 }
 
-extern "C" __declspec(dllexport) void __cdecl xrSetPdaHudPose(IKinematics* hands, IKinematics* item, IKinematics* watch,
+extern "C" __declspec(dllexport) void __cdecl xrSetHudViewPose(IKinematics* hands, IKinematics* item, IKinematics* watch,
     const Fmatrix* handView, const Fmatrix* itemView)
 {
-    auto& pose = readPoses[Device.dwFrame & 1];
+    auto& pose = hudViewPoses[Device.dwFrame & 1];
     pose.frame = Device.dwFrame;
     pose.hands = hands;
     pose.item = item;
@@ -59,14 +61,20 @@ extern "C" __declspec(dllexport) void __cdecl xrSetPdaHudPose(IKinematics* hands
     pose.itemView = *itemView;
 }
 
-void ApplyPdaHudPose(IKinematics* model, const Fmatrix* bone, const Fmatrix* oldBone)
+extern "C" __declspec(dllexport) void __cdecl xrSetPdaHudPose(IKinematics* hands, IKinematics* item, IKinematics* watch,
+    const Fmatrix* handView, const Fmatrix* itemView)
+{
+    xrSetHudViewPose(hands, item, watch, handView, itemView);
+}
+
+void ApplyHudViewPose(IKinematics* model, const Fmatrix* bone, const Fmatrix* oldBone)
 {
     if (!Device.hudViewportData.isRenderProcess) return;
     const u32 frame = Device.dwFrame;
-    const auto* pose = readPoses[frame & 1].find(frame, model);
+    const auto* pose = hudViewPoses[frame & 1].find(frame, model);
     if (!pose) return;
     setViewPose(*pose, bone, false);
-    if (const auto* old = readPoses[(frame - 1) & 1].find(frame - 1, model))
+    if (const auto* old = hudViewPoses[(frame - 1) & 1].find(frame - 1, model))
         setViewPose(*old, oldBone, true);
 }
 
@@ -74,15 +82,19 @@ void ApplyPdaHudPose(IKinematics* model, const Fmatrix* bone, const Fmatrix* old
 extern "C" __declspec(dllexport) void __cdecl xrSetPdaBrightness(float brightness)
 {
     pf_pda_params.x = _valid(brightness) ? clampr(brightness, 0.f, 1.f) : 0.f;
+    // COP_ENGINE_PATCH: COP-ENG-292 - apply the client brightness separately from the power fade.
+    pf_pda_params.y = static_cast<float>(ps_r4_pda_brightness) / 100.f;
 }
 
-extern "C" __declspec(dllexport) BOOL __cdecl xrPdaBegin(float alpha)
+// COP_ENGINE_PATCH: COP-ENG-279 - keep the original renderer entry point for existing callers.
+static BOOL BeginPda(float alpha, u32 width, u32 height, bool physical)
 {
     auto* target = RImplementation.Target;
     if (!target || drawing || !RContext) return FALSE;
     xrSetPdaBrightness(alpha);
+    pf_pda_params.z = physical ? 1.f : 0.f;
     auto& texture = target->rt_pf_pda;
-    if (texture && (texture->dwWidth != Device.TargetWidth || texture->dwHeight != Device.TargetHeight)) texture.destroy();
+    if (texture && (texture->dwWidth != width || texture->dwHeight != height)) texture.destroy();
     // COP_ENGINE_PATCH: COP-ENG-216 - regenerate filtered levels for the live UI every frame.
     // CRT's generic reset recreates a single level; repair only this opt-in texture after reset.
     if (texture && texture->pSurface) {
@@ -90,7 +102,7 @@ extern "C" __declspec(dllexport) BOOL __cdecl xrPdaBegin(float alpha)
         texture->pSurface->GetDesc(&desc);
         if (!(desc.MiscFlags & D3D11_RESOURCE_MISC_GENERATE_MIPS)) texture.destroy();
     }
-    if (!texture) texture.create("$user$pf_pda", Device.TargetWidth, Device.TargetHeight,
+    if (!texture) texture.create("$user$pf_pda", width, height,
         DxgiFormat::DXGI_FORMAT_R8G8B8A8_UNORM, 1, CRT::AUTOGEN_MIPS_RT_FLAG);
     if (!texture) return FALSE;
     savedWidth = target->get_width(); savedHeight = target->get_height();
@@ -105,6 +117,21 @@ extern "C" __declspec(dllexport) BOOL __cdecl xrPdaBegin(float alpha)
     const FLOAT clear[4] = {0.f, 0.f, 0.f, 1.f};
     RContext->ClearRenderTargetView(texture->pRT, clear);
     return TRUE;
+}
+
+extern "C" __declspec(dllexport) BOOL __cdecl xrPdaBegin(float alpha)
+{
+    return BeginPda(alpha, Device.TargetWidth, Device.TargetHeight, false);
+}
+
+extern "C" __declspec(dllexport) BOOL __cdecl xrPdaBeginCanvas(float alpha, u32 width, u32 height)
+{
+    return BeginPda(alpha, width, height, true);
+}
+
+bool IsRenderingPhysicalPdaCanvas()
+{
+    return drawing && pf_pda_params.z > 0.f;
 }
 
 extern "C" __declspec(dllexport) void __cdecl xrPdaEnd()

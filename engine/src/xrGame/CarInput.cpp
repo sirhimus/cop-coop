@@ -153,7 +153,7 @@ void CCar::OnKeyboardPress(int cmd)
 			OnCameraChange(ectFree);
 		return;
 	}
-	if (!IsMyCar() && !g_dedicated_server)
+	if (ServiceDisabled() || (!IsMyCar() && !g_dedicated_server))
 		return;
 	// COP_ENGINE_PATCH: COP-ENG-203 - reuse the user's native slot bindings.
 	if (cmd == kWPN_1 || cmd == kWPN_2)
@@ -224,7 +224,7 @@ void CCar::OnKeyboardRelease(int cmd)
 			m_car_weapon->Action(CCarWeapon::eWpnFire, 0);
 		return;
 	}
-	if (!IsMyCar() && !g_dedicated_server)
+	if (ServiceDisabled() || (!IsMyCar() && !g_dedicated_server))
 		return;
 	// COP_ENGINE_PATCH: COP-ENG-203 - a key held before role switching must
 	// not release the operator's parking brake after its press was discarded.

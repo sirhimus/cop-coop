@@ -24,6 +24,7 @@
 
 #include <luabind/iterator_policy.hpp>
 #include "alife_iterator_policy.h"
+#include "level_graph.h"
 
 using namespace luabind;
 
@@ -62,10 +63,40 @@ CSE_ALifeDynamicObject *alife_object		(const CALifeSimulator *self_, ALife::_OBJ
 	return			(coop_obj);
 }
 
+// COP_ENGINE_PATCH: COP-ENG-272 - Lua receives generic ALife handles for native cars.
+static bool seed_vehicle_service(CALifeSimulator* self, ALife::_OBJECT_ID id, bool active)
+{
+    auto* car = smart_cast<CSE_ALifeCar*>(self->objects().object(id, true));
+    if (!car)
+        return false;
+    car->seed_vehicle_service(active);
+    return true;
+}
+
 const CALifeObjectRegistry::OBJECT_REGISTRY& alife_objects(const CALifeSimulator* self)
 {
 	VERIFY(self);
 	return self->objects().objects();
+}
+
+// COP_ENGINE_PATCH: COP-ENG-257 - filter vertex repair candidates without a registry copy.
+luabind::object alife_vertex_guard_candidates(const CALifeSimulator* self)
+{
+    luabind::object result = luabind::newtable(ai().script_engine().lua());
+    const auto* graph = ai().get_level_graph();
+    if (!self || !graph)
+        return result;
+
+    u32 index = 1;
+    // No Lua callbacks or object mutations occur while the registry is traversed.
+    for (const auto& entry : self->objects().objects())
+    {
+        const auto* object = entry.second;
+        if (object && object->m_bOnline && object->ID_Parent == ALife::_OBJECT_ID(-1) &&
+            !graph->valid_vertex_id(object->m_tNodeID))
+            result[index++] = u32(entry.first);
+    }
+    return result;
 }
 
 bool valid_object_id						(const CALifeSimulator *self_, ALife::_OBJECT_ID object_id)
@@ -589,8 +620,10 @@ void CALifeSimulator::script_register			(lua_State *L)
 			.def("disable_info",			&AlifeRemoveInfo)										   
 			.def("switch_distance",			&CALifeSimulator::switch_distance)
 			.def("set_switch_distance",		&CALifeSimulator::set_switch_distance)
+			.def("vertex_guard_candidates", &alife_vertex_guard_candidates)
 			// COP_ENGINE_PATCH: COP-ENG-158 - collect the owned registry snapshot.
 			.def("objects",					&alife_objects, return_alife_pair_iterator)
+			.def("seed_vehicle_service", &seed_vehicle_service)
 			.def("jump_to_level",			(void (CALifeSimulator::*) (LPCSTR))(&CALifeSimulator::jump_to_level))
 
 			.def("teleport_object", &::teleport_object)
