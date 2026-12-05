@@ -50,17 +50,18 @@ $rel = @(
     'gamedata\configs\mod_script_zz_coop_options.ltx',
     # COOP: icon of the other players on the mini-map (patch_minimap2.ps1)
     'gamedata\configs\ui\mod_map_spots_16_coop.xml',
-    # COOP: addon script with game_object == fixed (compare by id)
-    'ixr_addons\zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz_pf-guardian-compass-buffs\scripts\pf_guardian_compass_buffs.script',
+    # COOP: pf_guardian_compass_buffs.script (game_object == fixed, compare by id) is NOT shipped any more: since dev.138 it is Cord's file in ixr_addons\zz_main, patched by apply_coop_patch.ps1 (edit 46)
+    # COOP: own addon folder (dev.138): the launcher deletes old addon folders including addon.init, and a folder without addon.init is not loaded by the engine
+    'ixr_addons\zzzz_coop\addon.init',
     # COOP: main menu coop window (the button itself is added by apply_coop_patch.ps1, edit 8)
-    'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu\scripts\ui_coop_menu.script',
-    'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu\configs\ui\ui_mm_coop.xml',
-    'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu\configs\ui\ui_mm_coop_16.xml',
-    'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu\configs\text\rus\zz_pf_coop_menu.xml',
-    'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu\configs\text\eng\zz_pf_coop_menu.xml',
+    'ixr_addons\zzzz_coop\scripts\ui_coop_menu.script',
+    'ixr_addons\zzzz_coop\configs\ui\ui_mm_coop.xml',
+    'ixr_addons\zzzz_coop\configs\ui\ui_mm_coop_16.xml',
+    'ixr_addons\zzzz_coop\configs\text\rus\zz_pf_coop_menu.xml',
+    'ixr_addons\zzzz_coop\configs\text\eng\zz_pf_coop_menu.xml',
     # COOP: texts of the group journey (ids coop_pf_*, apply_coop_patch.ps1 edit 42 puts the ids into the scripts of Cord)
-    'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu\configs\text\rus\zz_pf_coop_messages.xml',
-    'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu\configs\text\eng\zz_pf_coop_messages.xml'
+    'ixr_addons\zzzz_coop\configs\text\rus\zz_pf_coop_messages.xml',
+    'ixr_addons\zzzz_coop\configs\text\eng\zz_pf_coop_messages.xml'
 )
 
 $miss = @($rel | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Fork $_)) })

@@ -16,7 +16,7 @@
 #   10   lz_nm_equipment.script: helmet animation waits out the start-kit batch in coop
 #   11   lz_new_mechanics.script: a client without alife() runs only the helmet step of the update chain
 #   12   se_zones.script: anomaly zones go online/offline by the distance to the nearest living player (engine alife():coop_player_distance_sqr), not to the solo hero
-#   13   lz_orders.script (the active copy in zzzzzzzzz_lz-nlc-art-cooking-dev): PERSONAL ORDERS. The board stays one for the world, the accepted orders and the payments
+#   13   lz_orders.script (the active copy in ixr_addons\zz_main since dev.132): PERSONAL ORDERS. The board stays one for the world, the accepted orders and the payments
 #        are per player (key = player nick); the host runs the actions of a client; a client shows the board the host sends (coop_net handlers: ordreq, ordacc, ordsnap*, ordmsg)
 #   14   lz_orders.script: a client delivers an order at a dropbox by the use key (coop_net handler ordput); the host takes the items from the inventory of that client
 #        and pays that client after the delay; no host autosave for a delivery of a client; a log line in coop_lua.log
@@ -25,7 +25,7 @@
 #   16   lz_orders.script: the map mark of a dropbox on a client by the coordinates of the point (the engine functions level.map_add_user_spot, map_remove_user_spot,
 #        map_has_user_spot in xrGame.dll; with an older DLL there are no marks and nothing breaks). Additive: one block at the end of the file.
 #   17   lz_orders.script: that mark is made per order and BOUND TO THE TASK (as on the host); replaces the block of edit 16. Needs GameTask.cpp of the engine (patch_taskmark1).
-#   18   lz_nm_beacons.script (the active copy in zzzzzzzzzzzzzzzzzzzzzzzzzzz_pf-vehicle-gps): SHARED RADIO BEACONS, step 1: the list of the host is the list of all players (a client sees it in the
+#   18   lz_nm_beacons.script (the active copy in ixr_addons\zz_main since dev.132): SHARED RADIO BEACONS, step 1: the list of the host is the list of all players (a client sees it in the
 #        Direction Finder tab and on the map, renames and destroys a beacon through the host; coop_net handlers bcnlist, bcnmsg, bcnreq, bcnren, bcndel; coop_actor.script calls lz_nm_beacons.coop_client_update).
 #        Additive: one block at the end of the file.
 #   19   ~pf-travel/pf_travel.script: a client gets a message instead of a script error when it asks for a beacon journey (the group journey is a later step)
@@ -33,6 +33,7 @@
 #   43   coop_enc.script (new), coop_actor.script: the encyclopedia of the group is SHARED, an article that opens for one player opens for all (host carries the story; M75a)
 #   44   coop_enc.script (replaced), pf_dynamic_stashes.script, pf_story_encounter.script, pf_photographer_notes.script: a find is told to the finders and the players near them, mark of the legendary stash for clients, stash rewards of the PDA games for a client, notes of the photographer for a client (M75b)
 #   45   coop_enc.script (replaced), pf_dynamic_stashes.script: the marks of the stashes that are far from a client (hint of a stash, reward of a PDA game) by coordinates (M75c)
+#   46   pf_guardian_compass_buffs.script (ixr_addons\zz_main): game_object has no __eq, compare by id (coop_same); before dev.138 the whole file came with the pack
 #   (13-15 patch one file in a chain; a file already at edit 14 or later is recognised, see Plan-LiteralChain)
 #
 # Usage (PowerShell):
@@ -54,7 +55,7 @@ if (-not (Test-Path -LiteralPath $GameDir)) {
     exit 1
 }
 
-$addon   = Join-Path $GameDir 'ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu'
+$addon   = Join-Path $GameDir 'ixr_addons\zz_main' # COOP: dev.138 layout (was ixr_addons\zzzzzzzzzzzzzzzzzz_pf-field-archive-menu before dev.132)
 $menuScr = Join-Path $addon 'scripts\ui_main_menu.script'
 $xml1    = Join-Path $addon 'configs\ui\ui_mm_main.xml'
 $xml2    = Join-Path $addon 'configs\ui\ui_mm_main_16.xml'
@@ -199,7 +200,7 @@ Plan-XmlQuit $xml2 'ui_mm_main_16.xml: no btn_quit in menu_main_mm'
 
 # ---- Edit 5: no main-menu music in the in-game Esc menu of a coop session ----
 # pf_copyright_music treats "no alife()" as "main menu"; coop has a level but no alife.
-$musicScr = Join-Path $GameDir 'ixr_addons\zzzzzzzzzzzzzzzzzzzz_pf-yanov-radio\scripts\pf_copyright_music.script'
+$musicScr = Join-Path $GameDir 'ixr_addons\zz_radio_yanov\scripts\pf_copyright_music.script'
 Plan-Regex $musicScr 'pf_copyright_music.script: no menu music when a level is loaded' `
     'COOP: no menu music in the in-game Esc menu' `
     'if state\.menu_active and alife\(\) == nil then start_menu_music\(\) end' `
@@ -406,7 +407,7 @@ Plan-Literal $menuScr 'ui_main_menu.script: COOP window handler' `
 # ---- Edits 9-11: Cord scripts that carry coop changes (stashes for every player, helmet quiet window, client update chain) ----
 # The first path of each list is the ACTIVE copy (the addon that sorts last): it must match exactly. Other copies are patched when they match, else skipped.
 
-$files9 = @((Join-Path $GameDir 'ixr_addons\zzzzzzzzz_lz-nlc-art-cooking-dev\scripts\pf_dynamic_stashes.script'),(Join-Path $GameDir 'gamedata\scripts\pf_dynamic_stashes.script'))
+$files9 = @((Join-Path $GameDir 'ixr_addons\zz_main\scripts\pf_dynamic_stashes.script'),(Join-Path $GameDir 'gamedata\scripts\pf_dynamic_stashes.script'))
 $o = @'
 			impl.position_distance_sqr(actor_position, slot.point) > DEMATERIALIZE_DISTANCE_SQR) then
 '@
@@ -658,7 +659,7 @@ end
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMultiAny $files9 'pf_dynamic_stashes.script: hunk 16/16 (orig. line 5946)' @($n, 'impl.coop_discovery_message() -- COOP: edit 44, the finders and the players near them (was: everybody)') $o $n
 
-$files10 = @((Join-Path $GameDir 'ixr_addons\zzzzzzzzz_lz-nlc-art-cooking-dev\scripts\lz_nm_equipment.script'),(Join-Path $GameDir 'ixr_addons\zz_lz-new-mechanics\scripts\lz_nm_equipment.script'))
+$files10 = @((Join-Path $GameDir 'ixr_addons\zz_main\scripts\lz_nm_equipment.script'))
 $o = @'
 	local current_section = helmet and helmet:section() or nil
 	if not state.helmet_slot_initialized then
@@ -690,7 +691,7 @@ $n = @'
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $files10 'lz_nm_equipment.script (helmet): hunk 1/1 (orig. line 1530)' $n $o $n
 
-$files11 = @((Join-Path $GameDir 'ixr_addons\zzzzzzzzzzzzzzzzzzzzzzzzzzzz_pf-anomaly-scanner\scripts\lz_new_mechanics.script'),(Join-Path $GameDir 'ixr_addons\zzzzzzzzz_lz-nlc-art-cooking-dev\scripts\lz_new_mechanics.script'),(Join-Path $GameDir 'ixr_addons\zz_lz-new-mechanics\scripts\lz_new_mechanics.script'))
+$files11 = @((Join-Path $GameDir 'ixr_addons\zz_main\scripts\lz_new_mechanics.script'))
 $o = @'
 	lz_nm_world.update_sleep()
 	if lz_orders and lz_orders.update then lz_orders.update() end
@@ -709,7 +710,7 @@ $n = @'
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $files11 'lz_new_mechanics.script (client chain): hunk 1/1 (orig. line 343)' $n $o $n
 
-$files12 = @((Join-Path $GameDir 'ixr_addons\zzzzzzzzzz_pf-procedural-anomalies-test\scripts\se_zones.script'))
+$files12 = @((Join-Path $GameDir 'ixr_addons\zz_main\scripts\se_zones.script'))
 $o = @'
 local function pf_actor_distance_sqr(zone)
 	local simulator = alife()
@@ -752,7 +753,7 @@ function Plan-LiteralChain17([string[]]$files, [string]$label, [string]$marker, 
 }
 
 # Edit 13: personal orders (lz_orders). Only the ACTIVE copy of the script is patched (the later addon name wins; the client error lz_orders:1350 lands in it).
-$files13 = @((Join-Path $GameDir 'ixr_addons\zzzzzzzzz_lz-nlc-art-cooking-dev\scripts\lz_orders.script'))
+$files13 = @((Join-Path $GameDir 'ixr_addons\zz_main\scripts\lz_orders.script'))
 $script:ordersAt14 = $false
 $ordersFile = $files13[0]
 if (Test-Path -LiteralPath $ordersFile) {
@@ -1951,10 +1952,10 @@ end
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $files17 'lz_orders.script (map mark bound to the task): hunk 1/1 (end block: the mark of an order bound to its task (replaces the block of edit 16))' $n $o $n
 
-# Edit 18: SHARED RADIO BEACONS, step 1 (lz_nm_beacons.script, the active copy in zzzzzzzzzzzzzzzzzzzzzzzzzzz_pf-vehicle-gps). The list of the host is the list of all players: the host sends it
+# Edit 18: SHARED RADIO BEACONS, step 1 (lz_nm_beacons.script, the active copy in ixr_addons\zz_main since dev.132). The list of the host is the list of all players: the host sends it
 # (coop_net tag bcnlist), a client shows it in the Direction Finder tab, puts the map marks by the coordinates and asks the host to rename or destroy a beacon.
 # ADDITIVE: one block at the very end of the file, nothing of the text of the mod is changed (the functions are wrapped).
-$filesBeacons = @((Join-Path $GameDir 'ixr_addons\zzzzzzzzzzzzzzzzzzzzzzzzzzz_pf-vehicle-gps\scripts\lz_nm_beacons.script'))
+$filesBeacons = @((Join-Path $GameDir 'ixr_addons\zz_main\scripts\lz_nm_beacons.script'))
 $o = @'
 		core.message(knife_hits >= 2 and "lz_nm_beacon_deactivated" or
 			"lz_nm_beacon_destroyed")
@@ -6074,8 +6075,8 @@ Plan-LiteralPackFile $fC43 'coop_actor.script (every frame of the shared encyclo
 #     the stash rewards of the PDA games (tab Applications) for a client (the host gives the stash), the notes of the photographer for a client, news of the story for every player.
 # (2) Cord scripts: pf_dynamic_stashes.script (the message of a find, rewards of the PDA games, news of the archive stash), pf_story_encounter.script (mark and news of the legendary stash),
 #     pf_photographer_notes.script (a note of a client). Every edit is marked // COOP: edit 44. Markers are short texts that exist only after the edit.
-$files44s = @((Join-Path $GameDir 'ixr_addons\zzzzzzzzz_lz-nlc-art-cooking-dev\scripts\pf_dynamic_stashes.script'),(Join-Path $GameDir 'gamedata\scripts\pf_dynamic_stashes.script'))
-$files44e = @((Join-Path $GameDir 'ixr_addons\zzzzzzzzz_lz-nlc-art-cooking-dev\scripts\pf_story_encounter.script'),(Join-Path $GameDir 'gamedata\scripts\pf_story_encounter.script'))
+$files44s = @((Join-Path $GameDir 'ixr_addons\zz_main\scripts\pf_dynamic_stashes.script'),(Join-Path $GameDir 'gamedata\scripts\pf_dynamic_stashes.script'))
+$files44e = @((Join-Path $GameDir 'ixr_addons\zz_main\scripts\pf_story_encounter.script'),(Join-Path $GameDir 'gamedata\scripts\pf_story_encounter.script'))
 $files44p = @((Join-Path $GameDir 'ixr_addons\~pf-photo-story\scripts\pf_photographer_notes.script'))
 $o = @'
 -- COOP: replicate the discovered-stash map marks to the clients (host only; channel: coop_net.script).
@@ -6252,7 +6253,7 @@ Plan-LiteralMulti $files44p 'pf_photographer_notes.script: the note of a client'
 # Edit 45 (M75c): the marks of the stashes for the clients by COORDINATES. The old channel marks an OBJECT (a box id), a client has no such object when the stash is far away (the hint of a blue/purple stash,
 #     the reward of a PDA game), so it saw no mark. (1) coop_enc.script (replaced, it is ours): the channel spos (host sends, a client draws the marks on the map by coordinates). (2) pf_dynamic_stashes.script:
 #     one new function coop_stash_marks() (the list for the host; nothing else changed). The edit is marked // COOP: edit 45.
-$files45 = @((Join-Path $GameDir 'ixr_addons\zzzzzzzzz_lz-nlc-art-cooking-dev\scripts\pf_dynamic_stashes.script'),(Join-Path $GameDir 'gamedata\scripts\pf_dynamic_stashes.script'))
+$files45 = @((Join-Path $GameDir 'ixr_addons\zz_main\scripts\pf_dynamic_stashes.script'),(Join-Path $GameDir 'gamedata\scripts\pf_dynamic_stashes.script'))
 $o = @'
 function impl.marker_box(slot)
 '@
@@ -6279,6 +6280,28 @@ function impl.marker_box(slot)
 '@
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $files45 'pf_dynamic_stashes.script: list of the stashes with coordinates for the clients (edit 45)' 'function coop_stash_marks' $o $n
+
+# ---- Edit 46: pf_guardian_compass_buffs.script: game_object has no __eq in this engine, compare by id ----
+# Before dev.138 the whole file came with the pack; since the addons were merged (dev.132) it is Cord's file in ixr_addons\zz_main, so it is patched like the others.
+$files46 = @((Join-Path $GameDir 'ixr_addons\zz_main\scripts\pf_guardian_compass_buffs.script'))
+$o = @'
+-- Keeper's Compass: flat +8 recovery and +5% sprint while worn on the belt.
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+-- COOP: game_object has no __eq in this engine; compare by id
+local function coop_same(a, b)
+    if a == nil or b == nil then return a == nil and b == nil end
+    return a:id() == b:id()
+end
+
+-- Keeper's Compass: flat +8 recovery and +5% sprint while worn on the belt.
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files46 'pf_guardian_compass_buffs.script: coop_same helper (edit 46)' 'local function coop_same(a, b)' $o $n
+Plan-LiteralMulti $files46 'pf_guardian_compass_buffs.script: coop_same in restore_sprint (edit 46)' 'if actor and coop_same(actor, state.actor) and state.sprint_target then' 'if actor and actor == state.actor and state.sprint_target then' 'if actor and coop_same(actor, state.actor) and state.sprint_target then'
+Plan-LiteralMulti $files46 'pf_guardian_compass_buffs.script: coop_same in update (edit 46)' 'if not coop_same(actor, state.actor) then' 'if actor ~= state.actor then' 'if not coop_same(actor, state.actor) then'
+Plan-LiteralMulti $files46 'pf_guardian_compass_buffs.script: coop_same in is_active (edit 46)' 'return state.active and coop_same(state.actor, db.actor)' 'return state.active and state.actor == db.actor' 'return state.active and coop_same(state.actor, db.actor)'
 
 Write-Host ''
 if ($problems -gt 0) {
