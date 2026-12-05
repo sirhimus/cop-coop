@@ -43,6 +43,8 @@ $rel = @(
     # COOP: tab "Cooperative" of the options window + nicks of the players (patch_nametags1.ps1; the texts coop_opt_* are in zz_pf_coop_messages.xml below)
     'gamedata\scripts\coop_options.script',
     'gamedata\scripts\coop_sim.script',
+    # COOP: respawn protection near all players + random respawn_time (respawn1, respawn2)
+    'gamedata\scripts\coop_respawn.script',
     'gamedata\configs\ui\coop_options.xml',
     'gamedata\configs\mod_system_coop_fonts.ltx',
     'gamedata\configs\mod_script_zz_coop_options.ltx',
