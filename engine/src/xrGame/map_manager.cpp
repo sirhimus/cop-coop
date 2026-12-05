@@ -76,7 +76,8 @@ void SLocationKey::load(IReader &stream)
 
 void SLocationKey::destroy()
 {
-	if (location && location->IsUserDefined())
+	// COOP: mapfree1: a pure client has no Server (nullptr); its local marks use ids from a local range and were never taken from the server generator, so there is nothing to free (null deref crashed the client at level teardown)
+	if (location && location->IsUserDefined() && Level().Server)
 		Level().Server->FreeID(object_id, 0);
 
 	delete_data(location);
