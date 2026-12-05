@@ -97,8 +97,6 @@ CSpaceRestrictionManager::CRestrictionPtr CSpaceRestrictionManager::restriction	
 {
 	CLIENT_RESTRICTIONS::iterator	I = m_clients->find(id);
 	if (m_clients->end() == I) { // COOP: no restriction record for this id (host crash 2026-11-25); callers treat null as no restriction
-		static int s_coop_restr_missing = 0; // COOP-DIAG TEMP
-		if (s_coop_restr_missing++ < 8) Msg("! [coop] restriction(): no record for id=%u", (u32)id); // COOP-DIAG TEMP
 		return CRestrictionPtr(); // COOP:
 	}
 	VERIFY							(m_clients->end() != I);
