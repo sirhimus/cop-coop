@@ -1,0 +1,140 @@
+-- COOP: the tab "Cooperative" of the options window (main menu). Settings of the co-op mod that every player sets for himself.
+-- Nothing of Cord's is edited: the options window class is wrapped the same way the add-ons "watch" and "winter" do it (own tab button under the last tab, own page,
+-- own handling of the buttons "Accept", "Cancel", "Default" while this tab is open).
+-- Settings (console variables of xrGame.dll, saved in user.ltx by cfg_save):
+--   coop_nametags   on/off   nicks above the heads of the other players (default on)
+--   furnghost       on/off   ghost of the furniture another player is placing (default on); NOT a console variable: a line of userdata\coop_settings.txt
+--                            (coop_settings.script), so it needs no rebuild of xrGame.dll (furnghost3)
+-- The script is loaded LAST of the add-on scripts (configs\mod_script_zz_coop_options.ltx), so the tabs of the add-ons are in their places already.
+local installed = false
+local tab_id = "coop"
+local cmd_nametags = "coop_nametags"
+local key_furnghost = "furnghost" -- COOP: furnghost3
+
+local function nametags_on()
+	return get_console():get_bool(cmd_nametags) == true
+end
+
+-- COOP: furnghost3: the saved value of the second tick box (default on; if the settings script cannot be read: on)
+local function furnghost_on()
+	local ok, on = pcall(function() return coop_settings.read_bool(key_furnghost, true) end)
+	if not ok then return true end
+	return on == true
+end
+
+class "coop_page" (CUIWindow)
+function coop_page:__init(xml) super()
+	self:SetAutoDelete(true)
+	xml:InitStatic("nametags:label", self)
+	self.nametags = xml:InitCheck("nametags:check", self)
+	xml:InitStatic("hint", self)
+	xml:InitStatic("furnghost:label", self) -- COOP: furnghost3
+	self.furnghost = xml:InitCheck("furnghost:check", self)
+	xml:InitStatic("hint_furnghost", self)
+end
+function coop_page:__finalize() end
+function coop_page:SetValues(on_nametags, on_furnghost)
+	self.nametags:SetCheck(on_nametags == true)
+	self.furnghost:SetCheck(on_furnghost ~= false) -- COOP: furnghost3 (default on)
+end
+function coop_page:GetNametags()
+	return self.nametags:GetCheck() == true
+end
+function coop_page:GetFurnGhost()
+	return self.furnghost:GetCheck() == true
+end
+
+local function close_dialog(self)
+	self.owner:ShowDialog(true)
+	self:HideDialog()
+	self.owner:Show(true)
+end
+
+-- The place of the new tab button: under the lowest tab button that is there (own tabs of the add-ons included).
+local function next_tab_position(self)
+	local base = self.tab:GetWndPos()
+	local y = base.y + self.tab:GetTabsCount() * 42
+	local extra = { self.st_watch_tab, self.winter_tab }
+	for i = 1, 2 do
+		local t = extra[i]
+		if t then
+			local p = t:GetWndPos()
+			if p.y + 42 > y then y = p.y + 42 end
+		end
+	end
+	return vector2():set(base.x, y)
+end
+
+function install()
+	if installed then return end
+	local options = ui_mm_opt_main.options_dialog
+
+	local init = options.InitControls
+	function options:InitControls(...)
+		init(self, ...)
+		local xml = CScriptXmlInit()
+		xml:ParseFile("coop_options.xml")
+		self.dlg_coop = coop_page(xml)
+		self.dialog:AttachChild(self.dlg_coop)
+		self.dlg_coop:SetWndPos(self.dlg_gameplay:GetWndPos())
+		self.dlg_coop:SetWndSize(vector2():set(self.dlg_gameplay:GetWidth(), self.dlg_gameplay:GetHeight()))
+		self.dlg_coop:Show(false)
+		self.coop_tab = xml:InitTab("coop_tab", self.dialog)
+		self.coop_tab:SetWndPos(next_tab_position(self))
+		self:Register(self.coop_tab, "coop_tab")
+		self:AddCallback("coop_tab", ui_events.TAB_CHANGED, function()
+			if self.coop_tab:GetActiveId() == tab_id then self.tab:SetActiveTab(tab_id) end
+		end, self)
+		self.dlg_coop:SetValues(nametags_on(), furnghost_on())
+	end
+
+	local changed = options.OnTabChange
+	function options:OnTabChange(...)
+		changed(self, ...)
+		if not self.dlg_coop then return end
+		local selected = self.tab:GetActiveId() == tab_id
+		self.dlg_coop:Show(selected)
+		if selected then
+			self.btn_default_footer:Show(true)
+		else
+			self.coop_tab:SetActiveTab("")
+		end
+	end
+
+	local values = options.SetCurrentValues
+	function options:SetCurrentValues(...)
+		values(self, ...)
+		if self.dlg_coop then self.dlg_coop:SetValues(nametags_on(), furnghost_on()) end
+	end
+
+	local reset = options.OnBtnKeybDefault
+	function options:OnBtnKeybDefault(...)
+		if self.tab:GetActiveId() ~= tab_id then return reset(self, ...) end
+		self.dlg_coop:SetValues(true, true)
+	end
+
+	local accept = options.OnBtnAccept
+	function options:OnBtnAccept(...)
+		if self.tab:GetActiveId() ~= tab_id then return accept(self, ...) end
+		local console = get_console()
+		console:execute(cmd_nametags .. (self.dlg_coop:GetNametags() and " 1" or " 0"))
+		console:execute("cfg_save")
+		pcall(function() coop_settings.set_bool(key_furnghost, self.dlg_coop:GetFurnGhost()) end) -- COOP: furnghost3: one error must not keep the window open
+		close_dialog(self)
+	end
+
+	local cancel = options.OnBtnCancel
+	function options:OnBtnCancel(...)
+		if self.tab:GetActiveId() ~= tab_id then return cancel(self, ...) end
+		self.dlg_coop:SetValues(nametags_on(), furnghost_on())
+		close_dialog(self)
+	end
+
+	installed = true
+end
+
+function on_game_start()
+	install()
+end
+
+on_game_start()

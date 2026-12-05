@@ -30,6 +30,12 @@ $rel = @(
     'gamedata\scripts\coop_enc.script',
     # COOP: furniture edit sync host -> clients (furnpose1, H4)
     'gamedata\scripts\coop_furn.script',
+    # COOP: settings of the co-op mod kept in userdata\coop_settings.txt (furnghost3)
+    'gamedata\scripts\coop_settings.script',
+    # COOP: furniture state mirror host <-> clients (furnstate1, H4)
+    'gamedata\scripts\coop_furnstate.script',
+    # COOP: shared TV playback (tvsync1)
+    'gamedata\scripts\coop_tvsync.script',
     'gamedata\configs\mod_system_coop_actor.ltx',
     'gamedata\configs\mod_system_coop_seats.ltx',
     # COOP: registers pripyat_full on the PDA map outside single player

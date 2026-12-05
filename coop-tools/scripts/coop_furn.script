@@ -285,6 +285,19 @@ local ghosts = {} -- id of the placing player -> { section, prefix, model, scale
 local ghost_failed = {} -- section -> true: the model of this section cannot be drawn, not tried again
 local ghost_from = {} -- host: id of the player -> time of the last relayed message
 local ghost_err_logged = false
+local ghost_enabled_prev = true -- COOP: furnghost3: the last value of the option (for the log line when it changes)
+
+-- COOP (furnghost3): the viewer can switch the ghosts of the OTHER players off (tab "Cooperative" of the options window; coop_settings.script keeps the value).
+-- Default on. If the settings script cannot be read the ghosts stay on (the behaviour of furnghost2). The own preview of the placing player is not touched.
+local function ghost_enabled()
+    local ok, on = pcall(function() return coop_settings.get_bool("furnghost", true) end)
+    if not ok then on = true end
+    if on ~= ghost_enabled_prev then
+        ghost_enabled_prev = on
+        L("[coop-furn] ghosts of the other players: " .. (on and "shown" or "hidden") .. " (options)")
+    end
+    return on
+end
 
 local function ghost_guard(ok, err)
     if not ok and not ghost_err_logged then
@@ -390,6 +403,10 @@ local function ghost_show(id, payload)
         ghost_remove(id)
         return
     end
+    if not ghost_enabled() then -- COOP: furnghost3: switched off in the options: no model is made, a drawn one goes away
+        if ghosts[id] then ghost_remove(id) end
+        return
+    end
     local section, px, py, pz, rx, ry, rz = string.match(payload or "", "^([%w_]+),([^,]+),([^,]+),([^,]+),([^,]+),([^,]+),([^,]+)$")
     px, py, pz, rx, ry, rz = tonumber(px), tonumber(py), tonumber(pz), tonumber(rx), tonumber(ry), tonumber(rz)
     if not section or not (finite(px) and finite(py) and finite(pz) and finite(rx) and finite(ry) and finite(rz)) then return end
@@ -490,8 +507,9 @@ local function ghost_tick()
         ghost_sample()
         if next(ghosts) ~= nil then
             local now = time_global()
+            local shown = ghost_enabled() -- COOP: furnghost3: switched off while a ghost is drawn: all go away at once
             for id, g in pairs(ghosts) do
-                if not db.actor or now - g.last > GHOST_TIMEOUT_MS then ghost_remove(id) else ghost_smooth(g, now) end
+                if not shown or not db.actor or now - g.last > GHOST_TIMEOUT_MS then ghost_remove(id) else ghost_smooth(g, now) end
             end
         end
     end)
@@ -791,6 +809,14 @@ local function install_client()
 end
 
 function tick()
+    -- COOP: furnstate1: state mirror of lights / fans / TVs / radios (coop_furnstate.script); one error switches it off for the session
+    if not furnstate_failed then
+        local ok_fs, err_fs = pcall(function() coop_furnstate.tick() end)
+        if not ok_fs then
+            furnstate_failed = true
+            L("[coop-furn] coop_furnstate error: " .. tostring(err_fs))
+        end
+    end
     if done then
         ghost_tick()
         return
