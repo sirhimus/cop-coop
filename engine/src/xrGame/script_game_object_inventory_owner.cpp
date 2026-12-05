@@ -1452,6 +1452,27 @@ void CScriptGameObject::activate_slot(u32 slot_id)
 {
 	if (CInventoryOwner* inventory_owner = object().cast_inventory_owner())
 	{
+		// COOP: actslot1: CInventory::Activate() returns at once on a pure client (OnServer() is false), so a script could not holster the weapon there.
+		// The local actor asks the host with the event the inventory window uses; the host runs Activate() on its copy. Host path unchanged.
+		if (!OnServer())
+		{
+			CActor* coop_actor = object().cast_actor();
+			if (coop_actor && coop_actor == Actor() && !coop_actor->Remote())
+			{
+				static u32 s_coop_slot = u32(-1), s_coop_ms = 0; // COOP: actslot1 (rate limit: the same slot at most once per 300 ms)
+				const u32 coop_now = Device.dwTimeGlobal;
+				if (slot_id != s_coop_slot || coop_now - s_coop_ms >= 300)
+				{
+					s_coop_slot = slot_id;
+					s_coop_ms = coop_now;
+					NET_Packet P;
+					CGameObject::u_EventGen(P, GEG_PLAYER_ACTIVATE_SLOT, inventory_owner->object_id());
+					P.w_u16((u16)slot_id);
+					CGameObject::u_EventSend(P);
+				}
+			}
+			return;
+		}
 		inventory_owner->inventory().Activate((u16)slot_id);
 	}
 	else
