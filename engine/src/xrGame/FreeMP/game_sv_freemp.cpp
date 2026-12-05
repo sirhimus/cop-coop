@@ -703,7 +703,10 @@ void game_sv_freemp::OnEvent(NET_Packet& P, u16 type, u32 time, ClientID sender)
 
 		if (CCar* CarPtr = smart_cast<CCar*>(Level().Objects.net_Find(CarID)))
 		{
-			if (IsHold)
+			if (CarPtr->CoopIsPassengerMe()) // COOP: camfix1 - the key of the remote driver (sent by CCar::OnKeyboardPress of his machine) must not act as a key of the host passenger (camera, gun, fire)
+			{
+			}
+			else if (IsHold)
 			{
 				CarPtr->OnKeyboardPress(KeyEvent);
 			}

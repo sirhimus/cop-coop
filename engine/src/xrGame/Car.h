@@ -924,6 +924,9 @@ public:
 	// COOP: gunpass1 - the gun of the car can be held by the driver or by a passenger (key 2 takes it, key 1 gives it back). m_coop_gunner = actor id of the holder, 0xFFFF = free.
 	u16 m_coop_gunner = 0xFFFF;
 	int m_coop_pass_cam_type = ectFirst; // the camera of a passenger before he took the gun
+	float m_coop_speed = 0.f; // COOP: speedfix1 - smoothed speed of a car that this machine does not simulate (dashboard needle)
+	Fvector m_coop_speed_prev; // COOP: speedfix1
+	bool m_coop_speed_has_prev = false; // COOP: speedfix1
 	Fvector m_coop_aim_sent = { 0.f, 0.f, 0.f }; // the last aim direction this machine sent (passenger gunner)
 	u32 m_coop_aim_sent_t = 0;
 	void CoopGunKey(bool take);

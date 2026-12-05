@@ -23,6 +23,7 @@
 #include "FreeMP/game_sv_freemp.h" // COOP: door commands
 #include "ui/UIMainIngameWnd.h"
 #include "CarWeapon.h"
+#include "coop_car_pose.h" // COOP: carsync1
 #include "game_object_space.h"
 #include "../xrEngine/GameMtlLib.h"
 #include "../xrSound/Sound.h"
@@ -586,6 +587,8 @@ void CCar::CoopFollowerUpdate()
 		const bool coop_was_open = (d.state == CCarDoor::opened || d.state == CCarDoor::opening);
 		const bool coop_is_open = coop_was_open ? coop_frac > 0.03f : coop_frac > 0.06f; // COOP: sound when the door leaves / reaches the closed position
 		d.state = coop_is_open ? CCarDoor::opened : CCarDoor::closed;
+		d.Joint->SetForce(d.torque, 0); // COOP: flapfix1 - a light flap (BRDM view slits) of a followed car swung freely between the teleports of the network states and shook on every bump; hold it the way the owner holds an open door (the pose is teleported anyway)
+		d.Joint->SetVelocity(0.f, 0);
 		if (coop_is_open != coop_was_open && !m_CarNetUpdates.empty() && Device.dwTimeGlobal - m_coop_follower_since > 4000 && m_car_sound)
 			m_car_sound->QueueDoorSound(d.bone_id, coop_is_open);
 	}
@@ -1242,6 +1245,22 @@ void CCar::VisualUpdate(float fov)
 			Interpolate();
 		}
 		m_pPhysicsShell->get_LinearVel(lin_vel);
+		// COOP: speedfix1 - the physics shell of a car that this machine does not simulate gets its velocity from the network states and the joints shake it: the dashboard needle uses the speed of the visible motion
+		if (!IsGameTypeSingle() && !CoopPhysOwner())
+		{
+			const float coop_dt = Device.fTimeDelta;
+			if (m_coop_speed_has_prev && coop_dt > 1.0e-4f)
+			{
+				Fvector coop_move;
+				coop_move.sub(XFORM().c, m_coop_speed_prev);
+				const float coop_v = coop_move.magnitude() / coop_dt;
+				m_coop_speed = coop_v < 100.f ? m_coop_speed + (coop_v - m_coop_speed) * (1.f - expf(-coop_dt * 8.f)) : 0.f;
+			}
+			m_coop_speed_prev = XFORM().c;
+			m_coop_speed_has_prev = true;
+		}
+		else
+			m_coop_speed_has_prev = false;
 	}
 
 	// COOP: a remote-driven copy has no throttle input here, so its engine sound idled. Derive rpm from the received speed.
@@ -1479,25 +1498,9 @@ void CCar::SyncRead(NET_Packet& P)
 			m_lights.SwitchHeadLights();
 	}
 
-	u16 cnt;
-	P.r_u16(cnt);
-
-	SCarNetUpdate update;
+	SCarNetUpdate update; // COOP: carsync1 - the count and the elements come from the shared reader (coop_car_pose.h)
 	update.TimeStamp = Device.dwTimeGlobal;
-
-	for (int i = 0; i < cnt; i++)
-	{
-		SPHNetState state{ 0 };
-
-		P.r_vec3(state.position);
-		// COOP: car quaternion 16 bit read (matches SyncWrite)
-		P.r_float_q16(state.quaternion.x, -1.0, 1.0);
-		P.r_float_q16(state.quaternion.y, -1.0, 1.0);
-		P.r_float_q16(state.quaternion.z, -1.0, 1.0);
-		P.r_float_q16(state.quaternion.w, -1.0, 1.0);
-
-		update.StateVec.push_back(state);
-	}
+	coop_car_pose::Read(P, [&update](const SPHNetState& coop_st) { update.StateVec.push_back(coop_st); });
 
 	if (!IsMyCar())
 	{
@@ -1570,39 +1573,13 @@ void CCar::SyncWrite(NET_Packet& P)
 
 	if (OnClient() || m_CarNetUpdates.empty())
 	{
-		P.w_u16(PHGetSyncItemsNumber());
-
-		for (int i = 0; i < PHGetSyncItemsNumber(); i++)
-		{
-			auto item = PHGetSyncItem(i);
-
-			SPHNetState State;
-			item->get_State(State);
-
-			P.w_vec3(State.position);
-			// COOP: car quaternion 16 bit (was 8 bit: parts jittered)
-			P.w_float_q16(State.quaternion.x, -1.0, 1.0);
-			P.w_float_q16(State.quaternion.y, -1.0, 1.0);
-			P.w_float_q16(State.quaternion.z, -1.0, 1.0);
-			P.w_float_q16(State.quaternion.w, -1.0, 1.0);
-		}
+		// COOP: carsync1 - the shared writer (coop_car_pose.h): element 0 in full, the others as offsets, at most 17 elements
+		coop_car_pose::Write(P, (u32)PHGetSyncItemsNumber(), [this](u32 coop_i) { SPHNetState State; PHGetSyncItem((int)coop_i)->get_State(State); return State; });
 	}
 	else
 	{
 		auto& vec = m_CarNetUpdates.back().StateVec;
-		P.w_u16(vec.size());
-
-		for (int i = 0; i < vec.size(); i++)
-		{
-			SPHNetState State = vec[i];
-
-			P.w_vec3(State.position);
-			// COOP: car quaternion 16 bit (was 8 bit: parts jittered)
-			P.w_float_q16(State.quaternion.x, -1.0, 1.0);
-			P.w_float_q16(State.quaternion.y, -1.0, 1.0);
-			P.w_float_q16(State.quaternion.z, -1.0, 1.0);
-			P.w_float_q16(State.quaternion.w, -1.0, 1.0);
-		}
+		coop_car_pose::Write(P, (u32)vec.size(), [&vec](u32 coop_i) -> const SPHNetState& { return vec[coop_i]; }); // COOP: carsync1
 	}
 }
 
@@ -2138,6 +2115,8 @@ void CCar::cb_Speed(CBoneInstance* B)
 {
 	CCar* car = static_cast<CCar*>(B->callback_param()); Fmatrix m;	Fvector Vel;
 	car->m_pPhysicsShell->get_LinearVel(Vel);
+	if (!IsGameTypeSingle() && car->m_coop_speed_has_prev) // COOP: speedfix1 - the speed of the visible motion (see VisualUpdate)
+		Vel.set(0.f, 0.f, car->m_coop_speed);
 	if (car->m_dcp_dashboard)
 	{
 		// COP_ENGINE_PATCH: COP-ENG-062 - donor dashboard factors keep their

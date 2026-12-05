@@ -9,6 +9,7 @@
 #include "stdafx.h"
 #include "xrServer_Objects_ALife.h"
 #include "xrServer_Objects_ALife_Monsters.h"
+#include "coop_car_pose.h" // COOP: carsync1
 #include "game_base_space.h"
 #include "object_broker.h"
 #include "restriction_space.h"
@@ -1879,23 +1880,7 @@ void CSE_ALifeCar::SyncRead(NET_Packet& P)
 	P >> Transmission;
 
 	StateVec.clear();
-
-	u16 cnt;
-	P >> cnt;
-
-	for (u16 i = 0; i < cnt; i++)
-	{
-		SPHNetState State;
-		P.r_vec3(State.position);
-
-		// COOP: server car quaternion 16 bit read (must match CCar::SyncWrite)
-		P.r_float_q16(State.quaternion.x, -1.0, 1.0);
-		P.r_float_q16(State.quaternion.y, -1.0, 1.0);
-		P.r_float_q16(State.quaternion.z, -1.0, 1.0);
-		P.r_float_q16(State.quaternion.w, -1.0, 1.0);
-
-		StateVec.push_back(State);
-	}
+	coop_car_pose::Read(P, [this](const SPHNetState& coop_st) { StateVec.push_back(coop_st); }); // COOP: carsync1 - same reader as CCar::SyncRead
 }
 
 void CSE_ALifeCar::SyncWrite(NET_Packet& P)
@@ -1908,20 +1893,7 @@ void CSE_ALifeCar::SyncWrite(NET_Packet& P)
 	P << Owner;
 	P << Transmission;
 
-	u16 cnt = static_cast<u16>(StateVec.size());
-	P.w_u16(cnt);
-
-	for (u16 i = 0; i < cnt; i++)
-	{
-		const SPHNetState& State = StateVec[i];
-		P.w_vec3(State.position);
-
-		// COOP: server car quaternion 16 bit write (must match CCar::SyncRead)
-		P.w_float_q16(State.quaternion.x, -1.0, 1.0);
-		P.w_float_q16(State.quaternion.y, -1.0, 1.0);
-		P.w_float_q16(State.quaternion.z, -1.0, 1.0);
-		P.w_float_q16(State.quaternion.w, -1.0, 1.0);
-	}
+	coop_car_pose::Write(P, (u32)StateVec.size(), [this](u32 coop_i) -> const SPHNetState& { return StateVec[coop_i]; }); // COOP: carsync1 - same writer as CCar::SyncWrite
 }
 
 

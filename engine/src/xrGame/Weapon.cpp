@@ -3000,7 +3000,7 @@ void CWeapon::OnZoomIn()
 
 	UpdateZoomCrosshairUI();
 
-	GamePersistent().SetPickableEffectorDOF(true);
+	if (IsGameTypeSingle() || H_Parent() == Actor()) GamePersistent().SetPickableEffectorDOF(true); // COOP: zoomdof2 - only the zoom of the player of THIS machine may switch the blur (DOF) of this screen; the zoom of another player is replayed here (on the host his actor is not Remote()) and the pick DOF of the host crosshair (0.7 m inside a car) blurred everything
 
 	if (m_zoom_params.m_sUseBinocularVision.size() && IsScopeAttached() && nullptr == m_zoom_params.m_pVision)
 	{
@@ -3032,7 +3032,7 @@ void CWeapon::OnZoomOut()
 		}
 	}
 
-	GamePersistent().SetPickableEffectorDOF(false);
+	if (IsGameTypeSingle() || H_Parent() == Actor()) GamePersistent().SetPickableEffectorDOF(false); // COOP: zoomdof2 - only the zoom of the player of THIS machine may switch the blur (DOF) of this screen; the zoom of another player is replayed here (on the host his actor is not Remote()) and the pick DOF of the host crosshair (0.7 m inside a car) blurred everything
 
 	ResetSubStateTime					();
 
