@@ -667,6 +667,12 @@ float CCar::ServiceTransferFuel(u16 item_id, float request, bool drain)
         item->service_fuel_litres = canister_after;
     inventory_item->setWeight(canister_after);
     who->inventory().CalcTotalWeight();
+    if (item) // COOP: fuel2 - the host tells every client the new litres of the canister and the fuel of the car (the copy of the item on a client keeps its spawn-time weight)
+    {
+        luabind::functor<void> changed;
+        if (ai().script_engine().functor("coop_carsvc.host_fuel_changed", changed))
+            changed((u32)ID(), (u32)item_id, canister_after, tank_after);
+    }
     return moved;
 }
 

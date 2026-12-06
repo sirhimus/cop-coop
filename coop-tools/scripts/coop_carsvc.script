@@ -226,6 +226,32 @@ local function on_fuel_result(payload)
     end
 end
 
+-- COOP: fuel2 - host: after EVERY successful fuel transfer (the host's own or one done for a client) tell all clients the new litres of the canister and the
+-- fuel of the car. The copy of the canister on a client keeps the weight of its spawn (20 L) and only the client that asked got an answer (svcfuelres).
+local TAG_FITEM = "svcfuelitem"
+function host_fuel_changed(car_id, item_id, litres, fuel)
+    if alife() == nil or not coop_net then return end
+    coop_net.send(TAG_FITEM, string.format("%d;%d;%.3f;%.3f", car_id, item_id, litres, fuel))
+    L(string.format("[coop-carsvc] fuel2 host broadcast car=%d item=%d litres=%.2f fuel=%.2f", car_id, item_id, litres, fuel))
+end
+
+-- COOP: fuel2 - client: the litres of ANY canister and the fuel of ANY car are the numbers of the host
+local function on_fuel_item(payload)
+    if alife() ~= nil or not db.actor then return end
+    local v = {}
+    for s in string.gmatch(payload, "[^;]+") do v[#v + 1] = tonumber(s) end
+    if #v ~= 4 then return end
+    local item = level.object_by_id(v[2])
+    if item and v[3] >= 0 then
+        pcall(function()
+            if math.abs(item:weight() - v[3]) > 0.005 then item:set_weight(v[3]) end
+        end)
+    end
+    local car = get_car(v[1])
+    if car and v[4] >= 0 then pcall(function() car.fuel = v[4] end) end
+    L(string.format("[coop-carsvc] fuel2 client got car=%d item=%d litres=%.2f fuel=%.2f item=%s car=%s", v[1], v[2], v[3], v[4], tostring(item ~= nil), tostring(car ~= nil)))
+end
+
 -- COOP: fuel1 - both sides: Kord's pf_vehicle_fuel.script asks alife():object(id) for the section and the owner of the canister. For an item that is not in the
 -- A-Life registry (host) or for any item (client: no A-Life) the answer comes from the game object. Only the name alife inside THAT script is replaced.
 local function ensure_fuel_hook()
@@ -264,6 +290,7 @@ local function ensure_registered()
     coop_net.register_client(TAG_REQ, on_request)
     coop_net.register_client(TAG_APPLY, on_apply)
     coop_net.register(TAG_FRES, on_fuel_result) -- COOP: fuel1
+    coop_net.register(TAG_FITEM, on_fuel_item) -- COOP: fuel2
     coop_net.register_client(TAG_FUEL, on_fuel) -- COOP: fuel1
 end
 
