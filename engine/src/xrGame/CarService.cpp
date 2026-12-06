@@ -12,6 +12,7 @@
 #include "../xrScripts/script_engine.h"
 #include "script_game_object.h"
 #include "xrServer_Objects_ALife_Items.h"
+#include "xrServer.h" // COOP: fuel1 (Level().Server->ID_to_entity)
 #include "../Include/xrRender/Kinematics.h"
 
 // COP_ENGINE_PATCH: COP-ENG-265 - one native service implementation for configured cars.
@@ -172,12 +173,20 @@ CSE_ALifeDynamicObject* server_object(u16 id)
     return ai().get_alife() ? ai().alife().objects().object(id, true) : nullptr;
 }
 
+// COOP: svc2 (S1 step 2) - the player who services a car: the local actor; on the host, while it does what a CLIENT asked for (CCar::CoopServiceApplyFor), the actor of that client
+CActor* g_coop_svc_actor = nullptr;
+CActor* svc_actor()
+{
+    return g_coop_svc_actor ? g_coop_svc_actor : Actor();
+}
+
 CGameObject* carried_object(u16 id)
 {
-    if (!Actor() || !Actor()->g_Alive() || Actor()->Holder())
+    CActor* const who = svc_actor(); // COOP: svc2 (was Actor())
+    if (!who || !who->g_Alive() || who->Holder())
         return nullptr;
     auto* object = smart_cast<CGameObject*>(Level().Objects.net_Find(id));
-    if (!object || object->H_Parent() != Actor() || object->getDestroy() || object->object_removed())
+    if (!object || object->H_Parent() != who || object->getDestroy() || object->object_removed())
         return nullptr;
     return object;
 }
@@ -191,6 +200,9 @@ bool charge_material(const char* section)
 CSE_ALifeItem* canister(u16 id)
 {
     auto* item = smart_cast<CSE_ALifeItem*>(server_object(id));
+    // COOP: fuel1 - an item that the co-op host gives to a player (F1 spawner, start kit, trader) is a server entity that is NOT in the A-Life registry: look on the server, too
+    if (!item && Level().IsServer() && Level().Server)
+        item = smart_cast<CSE_ALifeItem*>(Level().Server->ID_to_entity(id));
     return item && item->s_name == vehicle_service::canister_section ? item : nullptr;
 }
 
@@ -314,11 +326,12 @@ float CCar::ServiceUseDistance() const
 bool CCar::ServiceApproachable()
 {
     // COP_ENGINE_PATCH: COP-ENG-267 - servicing is allowed while parked with the engine idling.
-    if (!UsesServiceProfile() || !Actor() || !Actor()->g_Alive() ||
-        Actor()->Holder() || Owner() || !m_pPhysicsShell || getDestroy())
+    // COOP: svc2 - svc_actor() instead of Actor() in this function (the host checks the player that asked)
+    if (!UsesServiceProfile() || !svc_actor() || !svc_actor()->g_Alive() ||
+        svc_actor()->Holder() || (IsGameTypeSingle() && Owner()) || !m_pPhysicsShell || getDestroy()) // COOP: fix1 (B2) - in coop another player may sit in the parked car (the driver seat) while this player services it; a moving car is refused by the speed check below
         return false;
     const float reach = ServiceUseDistance() + .7f;
-    if (Actor()->Position().distance_to_sqr(ServiceCameraTarget()) > reach * reach)
+    if (svc_actor()->Position().distance_to_sqr(ServiceCameraTarget()) > reach * reach) // COOP: svc2 (was Actor())
         return false;
     Fvector speed;
     m_pPhysicsShell->get_LinearVel(speed);
@@ -379,6 +392,10 @@ bool CCar::ServiceHasModule(u8 slot) const
 
 float CCar::ServiceCondition(u8 slot) const
 {
+    // COOP: svc1 (S1) - a client has no A-Life and no server record of the car. While the host keeps sending the state of the car (coop_carsvc.script) the
+    // service window reads that mirror (hull, coolant, battery, plugs, belt) instead of zeros; no fresh message for 3 s = the old behaviour.
+    if (!OnServer() && m_coop_svc_mirror.stamp && Device.dwTimeGlobal - m_coop_svc_mirror.stamp < 3000 && slot <= Belt)
+        return (slot == Hull || ServiceHasModule(slot)) ? m_coop_svc_mirror.v[slot] : 0.f;
     if (slot == Hull)
         return vehicle_service::bounded(GetfHealth() / CDamagableItem::MaxHealth(), 1.f);
     if (!ServiceHasModule(slot))
@@ -395,6 +412,17 @@ float CCar::ServiceCondition(u8 slot) const
     case Belt: return state.belt;
     default: return 0.f;
     }
+}
+
+// COOP: svc1 (S1) - called from coop_carsvc.script on a client when the host has sent the state of this car (values 0..1)
+void CCar::CoopServiceMirror(float hull, float coolant, float battery, float plugs, float belt)
+{
+    if (OnServer())
+        return;
+    const float in[5] = { hull, coolant, battery, plugs, belt };
+    for (int i = 0; i < 5; ++i)
+        m_coop_svc_mirror.v[i] = std::isfinite(in[i]) ? vehicle_service::bounded(in[i], 1.f) : 0.f;
+    m_coop_svc_mirror.stamp = Device.dwTimeGlobal ? Device.dwTimeGlobal : 1;
 }
 
 void CCar::ApplyServiceHit(float hull_loss)
@@ -497,6 +525,18 @@ void CCar::ServiceApplyTravelWear(float game_minutes)
 
 bool CCar::ServiceApply(u8 slot, u16 item_id)
 {
+    // COOP: svc2 (S1 step 2) - a client has no server record of the car: the same checks as below, but the work is done by the host (coop_carsvc.script, "svcapply").
+    // The answer is optimistic (true = the request has left); the host's answer corrects the state of the car and of the item, a refusal shows a tip.
+    if (!OnServer() && !ServiceServerCar())
+    {
+        if (!ServiceHasModule(slot) || !ServiceHoodReady() || ServiceCondition(slot) >= 1.f || !carried_object(item_id))
+            return false;
+        luabind::functor<void> send;
+        if (!ai().script_engine().functor("coop_carsvc.client_apply", send))
+            return false;
+        send((u32)ID(), (u32)slot, (u32)item_id);
+        return true;
+    }
     if (!ServiceHasModule(slot) || !ServiceHoodReady() || ServiceCondition(slot) >= 1.f)
         return false;
     auto* car = ServiceServerCar();
@@ -547,6 +587,21 @@ bool CCar::ServiceApply(u8 slot, u16 item_id)
     return true;
 }
 
+// COOP: svc2 (S1 step 2) - the host does the repair that a CLIENT asked for: the original ServiceApply, with the actor of that client instead of the local actor
+bool CCar::CoopServiceApplyFor(u16 actor_id, u8 slot, u16 item_id)
+{
+    if (!OnServer())
+        return false;
+    CActor* const who = smart_cast<CActor*>(Level().Objects.net_Find(actor_id));
+    if (!who)
+        return false;
+    CActor* const saved = g_coop_svc_actor;
+    g_coop_svc_actor = who;
+    const bool ok = ServiceApply(slot, item_id);
+    g_coop_svc_actor = saved;
+    return ok;
+}
+
 float CCar::ServiceCanisterLitres(u16 item_id)
 {
     const auto* item = canister(item_id);
@@ -555,7 +610,12 @@ float CCar::ServiceCanisterLitres(u16 item_id)
 
 float CScriptGameObject::GetFuelCanisterLitres() const
 {
-    return CCar::ServiceCanisterLitres(object().ID());
+    const float litres = CCar::ServiceCanisterLitres(object().ID());
+    // COOP: fuel1 - a client has no server record of an item: its litres are the weight of the item (set from the record at spawn, corrected by the host's answer)
+    if (litres < 0.f && !Level().IsServer() && object().cNameSect() == vehicle_service::canister_section)
+        if (CInventoryItem* coop_item = object().cast_inventory_item())
+            return vehicle_service::bounded(coop_item->Weight(), vehicle_service::canister_capacity);
+    return litres;
 }
 
 float CCar::ServiceTransferFuel(u16 item_id, float request, bool drain)
@@ -569,16 +629,22 @@ float CCar::ServiceTransferFuel(u16 item_id, float request, bool drain)
     if (!inventory_item)
         return 0.f;
 
+    CActor* const who = svc_actor(); // COOP: fuel1 (was Actor() everywhere below): on the host, for a request of a client, the actor of that client
+    if (!who)
+        return 0.f;
     if (drain ? !ServiceHoodReady() :
         (!g_Alive() || GetfHealth() <= 0.f ||
-            Actor()->Position().distance_to(Position()) > FuelRefuelDistance() + 2.f))
+            who->Position().distance_to(Position()) > FuelRefuelDistance() + 2.f))
         return 0.f;
 
-    auto* item = canister(item_id);
-    if (!item || item->ID_Parent != Actor()->ID())
+    // COOP: fuel1 - a client has no server record of the canister: its litres are the weight of the item, the transfer itself is done by the host
+    // (coop_carsvc.script, "svcfuel"). The client shows the expected result at once; the host's answer corrects the litres and the tank.
+    const bool coop_client = !OnServer();
+    auto* item = coop_client ? nullptr : canister(item_id);
+    if (!coop_client && (!item || item->ID_Parent != who->ID()))
         return 0.f;
     const float tank = vehicle_service::bounded(m_fuel, m_fuel_tank);
-    const float litres = vehicle_service::bounded(item->service_fuel_litres, vehicle_service::canister_capacity);
+    const float litres = vehicle_service::bounded(coop_client ? inventory_item->Weight() : item->service_fuel_litres, vehicle_service::canister_capacity);
     const float available = drain ? tank : litres;
     const float room = drain ? vehicle_service::canister_capacity - litres : m_fuel_tank - tank;
     const float moved = _min(request, _min(available, room));
@@ -589,9 +655,32 @@ float CCar::ServiceTransferFuel(u16 item_id, float request, bool drain)
     const float canister_after = litres + (drain ? moved : -moved);
     if (tank_after == tank || canister_after == litres)
         return 0.f;
+    if (coop_client)
+    {
+        luabind::functor<void> send;
+        if (!ai().script_engine().functor("coop_carsvc.client_fuel", send))
+            return 0.f;
+        send((u32)ID(), (u32)item_id, request, drain);
+    }
     m_fuel = tank_after;
-    item->service_fuel_litres = canister_after;
+    if (item)
+        item->service_fuel_litres = canister_after;
     inventory_item->setWeight(canister_after);
-    Actor()->inventory().CalcTotalWeight();
+    who->inventory().CalcTotalWeight();
+    return moved;
+}
+
+// COOP: fuel1 - the host does the fuel transfer that a CLIENT asked for: the original ServiceTransferFuel, with the actor of that client instead of the local actor
+float coop_service_fuel_for(CCar* car, u16 actor_id, u16 item_id, float request, bool drain)
+{
+    if (!car || !Level().IsServer())
+        return 0.f;
+    CActor* const who = smart_cast<CActor*>(Level().Objects.net_Find(actor_id));
+    if (!who)
+        return 0.f;
+    CActor* const saved = g_coop_svc_actor;
+    g_coop_svc_actor = who;
+    const float moved = car->ServiceTransferFuel(item_id, request, drain);
+    g_coop_svc_actor = saved;
     return moved;
 }

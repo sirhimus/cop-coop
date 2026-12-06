@@ -2464,6 +2464,7 @@ public:
         CCC_CoopSpawnInv(LPCSTR N) : CCC_GSpawnToInventory(N) {}
 };
 extern void coop_seat_go_cmd(int dir); // COOP: seats5 (feature, stays in the release)
+extern void coop_car_dump_cmd(); // COOP-DIAG TEMP svcdiag2
 class CCC_CoopSeatNext : public IConsole_Command {
 public:
 	CCC_CoopSeatNext(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
@@ -2478,6 +2479,14 @@ public:
 	virtual void Save(IWriter* F) {}
 	virtual void Info(TInfo& I) { xr_strcpy(I, "the passenger of a car moves to the previous free seat (key: bind_console coop_seat_prev kLBRACKET)"); }
 };
+// COOP-DIAG TEMP svcdiag2: coop_car_dump (log the state of the cars within 60 m)
+class CCC_CoopCarDump : public IConsole_Command {
+public:
+	CCC_CoopCarDump(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+	virtual void Execute(LPCSTR args) { coop_car_dump_cmd(); }
+	virtual void Save(IWriter* F) {}
+	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP diagnostics: write the state of the cars within 60 m to the log"); }
+};
 void CCC_RegisterCommands()
 {
 	// options
@@ -2486,6 +2495,7 @@ void CCC_RegisterCommands()
         CMD1(CCC_CoopSpawnInv, "coop_spawn_inv"); // COOP: available in Release too
 	CMD1(CCC_CoopSeatNext, "coop_seat_next"); // COOP: seats5 (feature)
 	CMD1(CCC_CoopSeatPrev, "coop_seat_prev"); // COOP: seats5 (feature)
+	CMD1(CCC_CoopCarDump, "coop_car_dump"); // COOP-DIAG TEMP svcdiag2
 	// COP_ENGINE_PATCH: COP-ENG-212 - client setting is available in MASTER_GOLD too.
 	CMD3(CCC_Mask, "g_3d_pda", &psPda3D, 1);
     CMD4(CCC_Float, "g_pda_zoom", &psPdaReadZoom, 1.f, 2.f); // COP_ENGINE_PATCH: COP-ENG-215

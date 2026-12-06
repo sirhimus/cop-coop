@@ -738,6 +738,10 @@ public:
 	bool ServiceHoodReady();
 	bool ServiceHasModule(u8 slot) const;
 	float ServiceCondition(u8 slot) const;
+	// COOP: svc1 (S1) - a client has no A-Life, so its service window reads the state of the car that the host sends (coop_carsvc.script, CCar::coop_service_mirror)
+	void CoopServiceMirror(float hull, float coolant, float battery, float plugs, float belt);
+	bool CoopServiceApplyFor(u16 actor_id, u8 slot, u16 item_id); // COOP: svc2 (S1 step 2) - host only: the repair that the client with this actor id asked for
+	struct SCoopSvcMirror { u32 stamp = 0; float v[5] = { 1.f, 0.f, 0.f, 0.f, 0.f }; } m_coop_svc_mirror; // v: hull, coolant, battery, plugs, belt (0..1); stamp = Device.dwTimeGlobal of the last message (0 = none)
 	Fvector ServiceCameraTarget() const;
 	bool ServiceApply(u8 slot, u16 item_id);
 	void ServiceApplyTravelWear(float game_minutes);
@@ -1022,6 +1026,7 @@ public:
 	u8 CoopTakeEnterSeat() { const u8 s = m_coop_enter_seat; m_coop_enter_seat = 0; return s; }
 	// COOP: "inside" = the player of THIS machine sits in the car (single player: somebody sits in it)
 	bool CoopInside() const;
+	void CoopDiagDump() const; // COOP-DIAG TEMP svcdiag2: console command coop_car_dump (state of the car on THIS machine)
 	virtual void SyncRead(NET_Packet& Packet);
 	virtual void SyncWrite(NET_Packet& Packet);
 private:

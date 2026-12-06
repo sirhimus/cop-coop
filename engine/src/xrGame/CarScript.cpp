@@ -4,6 +4,7 @@
 #include "Car.h"
 #include "CarWeapon.h"
 #include "script_game_object.h"
+float coop_service_fuel_for(CCar* car, u16 actor_id, u16 item_id, float request, bool drain); // COOP: fuel1 (CarService.cpp)
 
 using namespace luabind;
 
@@ -60,9 +61,13 @@ void CCar::script_register(lua_State *L)
 		// COP_ENGINE_PATCH: COP-ENG-094 - GPS reads ignition without polling physics or inventory.
 		.def_readonly("engine_running", &CCar::b_engine_on)
 		.def("service_enabled", &CCar::UsesServiceProfile)
+		.def("coop_is_passenger", &CCar::CoopIsPassengerMe) // COOP: fix1 (B3) - the start tip of the service addon must not appear for a passenger
 		.def("service_hood_ready", &CCar::ServiceHoodReady)
 		.def("service_has_module", &CCar::ServiceHasModule)
 		.def("service_condition", &CCar::ServiceCondition)
+		.def("coop_service_mirror", &CCar::CoopServiceMirror) // COOP: svc1 (S1) - the host's state of the car for the service window of a client
+		.def("coop_service_apply_for", &CCar::CoopServiceApplyFor) // COOP: svc2 (S1 step 2) - the host does the repair of a client
+		.def("coop_service_fuel_for", &coop_service_fuel_for) // COOP: fuel1 - the host does the fuel transfer of a client
 		.def("service_camera_target", &CCar::ServiceCameraTarget)
 		.def("service_apply", &CCar::ServiceApply)
 		.def("service_apply_travel_wear", &CCar::ServiceApplyTravelWear)

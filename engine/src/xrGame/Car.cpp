@@ -418,6 +418,59 @@ void CCar::CoopMoveSeat(CActor* a, u8 to)
 	}
 }
 
+// COOP-DIAG TEMP svcdiag2: console command coop_car_dump - one line per car near this player: who owns the physics, is this copy a follower,
+// how old and how far is the last network pose, the states and angles of the doors (state: 0 closed .. see CCarDoor)
+void CCar::CoopDiagDump() const
+{
+	CCar* self = const_cast<CCar*>(this);
+	const CActor* own = self->OwnerActor();
+	float gap = -1.f;
+	int age = -1;
+	if (!m_CarNetUpdates.empty() && m_pPhysicsShell && self->PHGetSyncItemsNumber() > 0 && !m_CarNetUpdates.back().StateVec.empty())
+	{
+		SPHNetState st;
+		self->PHGetSyncItem(0)->get_State(st);
+		gap = st.position.distance_to(m_CarNetUpdates.back().StateVec[0].position);
+		age = int(Device.dwTimeGlobal - m_CarNetUpdates.back().TimeStamp);
+	}
+	Fvector v;
+	v.set(0.f, 0.f, 0.f);
+	if (m_pPhysicsShell)
+		m_pPhysicsShell->get_LinearVel(v);
+	string512 doors;
+	doors[0] = 0;
+	for (auto& kv : self->m_doors)
+	{
+		string64 item;
+		xr_sprintf(item, sizeof(item), " %u:s%d/%.0f", (u32)kv.first, (int)kv.second.state, kv.second.GetAngle() * 57.2958f);
+		xr_strcat(doors, item);
+	}
+	Msg("[coop-car-dump] car=%u role=%s srv=%d owner=%u mine=%d pass=%d physown=%d follower=%d shell=%s q=%u age=%d gap=%.1f v=%.1f km/h dist=%.1f eng=%d doors:%s",
+		(u32)ID(), Level().IsServer() ? "host" : "client", OnServer() ? 1 : 0, own ? (u32)own->ID() : 65535u, IsMyCar() ? 1 : 0, CoopIsPassengerMe() ? 1 : 0,
+		CoopPhysOwner() ? 1 : 0, m_coop_follower ? 1 : 0, m_pPhysicsShell ? (m_pPhysicsShell->isEnabled() ? "on" : "asleep") : "none", (u32)m_CarNetUpdates.size(), age, gap,
+		v.magnitude() * 3.6f, Actor() ? Actor()->Position().distance_to(Position()) : -1.f, b_engine_on ? 1 : 0, doors);
+}
+
+void coop_car_dump_cmd()
+{
+	if (!g_pGameLevel || !Actor())
+	{
+		Msg("[coop-car-dump] no local actor");
+		return;
+	}
+	int n = 0;
+	for (u32 i = 0; i < Level().Objects.o_count(); ++i)
+	{
+		CCar* c = smart_cast<CCar*>(Level().Objects.o_get_by_iterator(i));
+		if (!c || c->Position().distance_to(Actor()->Position()) > 60.f)
+			continue;
+		c->CoopDiagDump();
+		if (++n >= 8)
+			break;
+	}
+	Msg("[coop-car-dump] cars within 60 m: %d (role=%s)", n, Level().IsServer() ? "host" : "client");
+}
+
 void coop_seat_go_cmd(int dir)
 {
 	if (IsGameTypeSingle() || !g_pGameLevel || !Actor())
@@ -696,6 +749,17 @@ void CCar::CoopDoorCmd(u16 bone, u8 cmd, bool forwarded)
 // joints of the copy must not pull the parts back (closed door = hinge limited to 0, idle steering = limited to straight).
 void CCar::CoopSetFollower(bool follower)
 {
+	// COOP-DIAG TEMP svcdiag2: every change of the role of this copy (at most 100 lines)
+	{
+		static int s_fl_lines = 0;
+		if (s_fl_lines < 100)
+		{
+			++s_fl_lines;
+			CActor* fl_own = OwnerActor();
+			Msg("[coop-svc-diag] follow car=%u role=%s -> %s owner=%u q=%u t=%u pos=(%.1f,%.1f,%.1f)", (u32)ID(), Level().IsServer() ? "host" : "client",
+				follower ? "FOLLOWER" : "OWNER", fl_own ? (u32)fl_own->ID() : 65535u, (u32)m_CarNetUpdates.size(), Device.dwTimeGlobal, Position().x, Position().y, Position().z);
+		}
+	}
 	if (follower)
 	{
 		m_coop_follower_since = Device.dwTimeGlobal;
@@ -722,6 +786,41 @@ void CCar::CoopSetFollower(bool follower)
 	}
 	else
 	{
+		// COOP: fix1 (D2, B4) - the driver (a client) left: his machine simulated the car, this copy only followed the network states and could lag
+		// behind (host log 2026-12-06: the copy stayed ~20 m back, the client got the car pulled back after he left). His last pose is the true place of the car:
+		// put every part there before this machine takes the physics over. The queue of old states is dropped: while it was not empty, VisualUpdate()
+		// kept calling Interpolate(), which set the parts to the last state of the driver every frame (a car that cannot be pushed, doors that do not move).
+		if (OnServer() && !IsGameTypeSingle() && !m_CarNetUpdates.empty())
+		{
+			if (m_pPhysicsShell && PHGetSyncItemsNumber() > 0 && !m_CarNetUpdates.back().StateVec.empty())
+			{
+				const SCarNetUpdate& coop_last = m_CarNetUpdates.back();
+				SPHNetState coop_cur;
+				PHGetSyncItem(0)->get_State(coop_cur);
+				const float coop_gap = coop_cur.position.distance_to(coop_last.StateVec[0].position);
+				if (coop_gap > 2.f)
+				{
+					const u32 coop_n = _min((u32)coop_last.StateVec.size(), (u32)PHGetSyncItemsNumber());
+					for (u32 coop_i = 0; coop_i < coop_n; ++coop_i)
+					{
+						SPHNetState coop_s = coop_last.StateVec[coop_i];
+						SPHNetState coop_o;
+						PHGetSyncItem(coop_i)->get_State(coop_o);
+						coop_s.enabled = true;
+						coop_s.linear_vel.set(0.f, 0.f, 0.f);
+						coop_s.angular_vel.set(0.f, 0.f, 0.f);
+						coop_s.previous_position = coop_o.position;
+						coop_s.previous_quaternion = coop_o.quaternion;
+						PHGetSyncItem(coop_i)->set_State(coop_s);
+					}
+					if (!m_pPhysicsShell->isEnabled())
+						m_pPhysicsShell->Enable();
+					m_pPhysicsShell->InterpolateGlobalTransform(&XFORM());
+				}
+				Msg("[coop] car %u: take-over by the host: the copy was %.1f m from the last pose of the driver (moved there when > 2 m) (fix1)", (u32)ID(), coop_gap);
+			}
+			m_CarNetUpdates.clear();
+		}
 		// this machine takes the physics over: arm the joints from what the parts look like right now
 		if (!m_steering_wheels.empty())
 		{
@@ -778,6 +877,7 @@ void CCar::CoopFollowerUpdate()
 		d.state = coop_is_open ? CCarDoor::opened : CCarDoor::closed;
 		d.Joint->SetForce(d.torque, 0); // COOP: flapfix1 - a light flap (BRDM view slits) of a followed car swung freely between the teleports of the network states and shook on every bump; hold it the way the owner holds an open door (the pose is teleported anyway)
 		d.Joint->SetVelocity(0.f, 0);
+		d.Joint->SetLimits(coop_is_open ? d.saved_lo : 0.f, coop_is_open ? d.saved_hi : 0.f, 0); // COOP: fix2 (D1) - a closed door of a followed car is locked shut exactly like the owner's closed door (the teleported pose made it wobble); an open one stays free
 		if (coop_is_open != coop_was_open && !m_CarNetUpdates.empty() && Device.dwTimeGlobal - m_coop_follower_since > 4000 && m_car_sound)
 			m_car_sound->QueueDoorSound(d.bone_id, coop_is_open);
 	}

@@ -364,8 +364,11 @@ local function coop_surge_damage_tick(my_id)
             if sd.kill_done then return end
             sd.kill_done = true
         end
+        -- COOP: surge fix (M98). The host is never a remote player. my_id is the id of the binder that called us, but db.actor is the CURRENT actor of the host:
+        -- a stale local binder (the dead actor of an earlier life) may call first, then the host was judged like a client without a shelter report (rep=-1) and was hit.
+        local host_id = db.actor and db.actor:id() or my_id
         for id, o in pairs(coop_players) do
-            if id ~= my_id and o and o:alive() then
+            if id ~= my_id and id ~= host_id and o and o:alive() then -- COOP: M98 (id ~= host_id)
                 local rep_ok, rep = pcall(level.coop_cover_state, id)
                 if not rep_ok then rep = -1 end
                 local in_static = coop_remote_in_static_cover(m, o:position())
@@ -391,12 +394,38 @@ local function coop_surge_damage_tick(my_id)
     if not ok then coop_log("[coop-surge] host damage error: " .. tostring(err)) end
 end
 
+-- COOP: fix1 (B3). The engine key (B) of a PASSENGER does nothing in the engine (only the driver starts the engine), but the service addon
+-- (pf_vehicle_service.on_engine_key_press, called from bind_stalker) waits one update and then shows "the car does not start, look under the hood"
+-- for ANY player sitting in the car. A passenger must not get that tip: the wrapper skips the original for him (CCar:coop_is_passenger, new in the DLL
+-- of fix1; with an older DLL the call fails inside pcall and the original runs as before).
+local engkey_done = false
+local function coop_guard_engine_key()
+    if engkey_done then return end
+    local ok, err = pcall(function()
+        local svc = pf_vehicle_service
+        if not svc or not svc.on_engine_key_press then return end
+        local orig = svc.on_engine_key_press
+        svc.on_engine_key_press = function(actor)
+            local pok, passenger = pcall(function()
+                local veh = actor and actor:get_attached_vehicle()
+                local car = veh and veh:get_car()
+                return car and car:coop_is_passenger()
+            end)
+            if pok and passenger then return end
+            return orig(actor)
+        end
+        engkey_done = true
+    end)
+    if engkey_done or not ok then coop_log("[coop] engine key guard (fix1): " .. tostring(ok) .. " " .. tostring(err)) end
+end
+
 function init(obj)
     coop_install_eq(obj)
     coop_guard_del_obj()
     coop_guard_sound() -- COOP: surge fix
     coop_guard_watch() -- COOP: watch after reconnect
     coop_guard_pda_tabs() -- COOP: PDA tab errors must not crash the client
+    coop_guard_engine_key() -- COOP: fix1 (B3)
     obj:bind_object(coop_actor_binder(obj))
 end
 
@@ -450,6 +479,9 @@ function coop_actor_binder:become_local()
         end
     end)
     pcall(coop_init_class_tables) -- COOP: client class tables
+    -- COOP: M75a (edit 43). The solo hero binder owns the "item taken" callback, the mp actor had none, so encyclopedia articles never opened in coop. The local player of EVERY machine reports its pickups to coop_enc.script (the encyclopedia is shared by the group).
+    pcall(function() self.object:set_callback(callback.on_item_take, self.coop_item_take, self) end)
+    pcall(function() coop_enc.on_local_actor() end)
     -- COOP: M22. The solo hero's binder sets callback.key_hold (bind_stalker), the mp actor never had it, so pf_focus_zoom (and other hold handlers) got no hold events.
     pcall(function()
         self.object:set_callback(callback.key_hold, function(_, dik)
@@ -545,6 +577,7 @@ local function coop_host_tick()
     pcall(coop_dev_guide_switch) -- COOP-TEMP-GUIDE: dev switch (off unless the switch file exists)
     local hero_online = true -- if the check fails we assume the hero is online (his own loop runs, ours must not)
     pcall(function() hero_online = (level.object_by_id(0) ~= nil) end)
+    if not hero_online then pcall(function() coop_sim.ensure() end) end -- COOP: sim hunters: the hero target follows the nearest alive player (host only, hero offline)
     if not hero_online and not host_init_done and db.actor ~= nil then
         host_init_done = true
         solo_step("xr_s_on_game_load", function() xr_s.on_game_load() end)
@@ -588,6 +621,13 @@ function coop_actor_binder:coop_box_take_client(box, item)
     pcall(function() coop_net.send_host("boxtake", box:id() .. "," .. item:id()) end)
 end
 
+-- COOP: M75a (edit 43). Only the ENCYCLOPEDIA part of the solo handler (bind_stalker.actor_binder:on_item_take): the host runs the Cord code, a client tells the host what it picked up (coop_enc.script). Stashes, trade, artefacts, equipment are not wired yet.
+function coop_actor_binder:coop_item_take(obj, previous_owner_id)
+    if not obj then return end
+    local ok, err = pcall(function() coop_enc.on_item_take(obj) end)
+    if not ok and not self.enc_err then self.enc_err = true; coop_log("[coop-enc] item take error: " .. tostring(err)) end
+end
+
 function coop_actor_binder:update(delta)
     object_binder.update(self, delta)
     if not self.is_local then
@@ -597,6 +637,10 @@ function coop_actor_binder:update(delta)
     end
     if not world_tick_seen then coop_weather_tick() end -- COOP: M40 (the engine world tick does it when active)
     coop_client_surge_tick() -- COOP: surge effects on the client (3a)
+    pcall(function() coop_furn.tick() end) -- COOP: H4 furniture edit sync (furnpose1)
+    pcall(function() coop_carsvc.tick() end) -- COOP: svc1 (S1) the service window of a client reads the state of the car from the host
+    local eok, eerr = pcall(function() coop_enc.tick() end) -- COOP: M75a (edit 43), the shared encyclopedia (work is throttled inside)
+    if not eok and not self.enc_tick_err then self.enc_tick_err = true; coop_log("[coop-enc] tick error: " .. tostring(eerr)) end
     coop_surge_damage_tick(self.object:id()) -- COOP: surge damage for remote players (3b-1)
     if alife() == nil then -- COOP: orders on a client: the native tasks from the host and the tip of a dropbox (lz_orders.coop_client_update has its own throttle)
         local ook, oerr = pcall(function() if lz_orders and lz_orders.coop_client_update then lz_orders.coop_client_update() end end)

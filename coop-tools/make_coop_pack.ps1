@@ -36,6 +36,8 @@ $rel = @(
     'gamedata\scripts\coop_furnstate.script',
     # COOP: shared TV playback (tvsync1)
     'gamedata\scripts\coop_tvsync.script',
+    # COOP: service window and refuelling of a CLIENT done through the host (svc1, svc2, fuel1; coop_carsvc.script)
+    'gamedata\scripts\coop_carsvc.script',
     'gamedata\configs\mod_system_coop_actor.ltx',
     'gamedata\configs\mod_system_coop_seats.ltx',
     # COOP: registers pripyat_full on the PDA map outside single player
