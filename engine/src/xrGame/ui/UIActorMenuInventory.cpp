@@ -925,7 +925,7 @@ bool CUIActorMenu::ToBelt(CUICellItem* itm, bool b_use_cursor_pos)
 		else
 			new_owner->SetItem				(i);
 
-		if(!b_own_item)
+		if(!b_own_item || !IsGameTypeSingle())	// COOP: belt moves of own items must reach server/other machines in co-op
 			SendEvent_Item2Belt				(iitem, m_pActorInvOwner->object_id());
 
 		//ColorizeItem						(itm, false);
