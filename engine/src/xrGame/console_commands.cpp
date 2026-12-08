@@ -2465,6 +2465,9 @@ public:
 };
 extern void coop_seat_go_cmd(int dir); // COOP: seats5 (feature, stays in the release)
 extern void coop_car_dump_cmd(); // COOP-DIAG TEMP svcdiag2
+extern void coop_save_test_cmd(LPCSTR args); // COOP-DIAG TEMP save0
+extern void coop_save_players_cmd(LPCSTR args); // COOP-DIAG TEMP save1a
+extern void coop_item_roundtrip_cmd(LPCSTR args); // COOP-DIAG TEMP rt1
 class CCC_CoopSeatNext : public IConsole_Command {
 public:
 	CCC_CoopSeatNext(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
@@ -2487,6 +2490,30 @@ public:
 	virtual void Save(IWriter* F) {}
 	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP diagnostics: write the state of the cars within 60 m to the log"); }
 };
+// COOP-DIAG TEMP save0: coop_save_test [name] (host only): write a test save of the world and log what is in it
+class CCC_CoopSaveTest : public IConsole_Command {
+public:
+	CCC_CoopSaveTest(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+	virtual void Execute(LPCSTR args) { coop_save_test_cmd(args); }
+	virtual void Save(IWriter* F) {}
+	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP diagnostics (host only): write a test save of the world, name optional (default coop_s0_test), do not load it in single player"); }
+};
+// COOP-DIAG TEMP save1a: coop_save_players (host only): READ ONLY, log what the server holds for every player and his items
+class CCC_CoopSavePlayers : public IConsole_Command {
+public:
+	CCC_CoopSavePlayers(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+	virtual void Execute(LPCSTR args) { coop_save_players_cmd(args); }
+	virtual void Save(IWriter* F) {}
+	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP diagnostics (host only): log what the server holds for every player and his items, writes nothing"); }
+};
+// COOP-DIAG TEMP rt1: coop_item_roundtrip <section> [nick] (host only): CHANGES the inventory, recreates one item from its own net record (see game_sv_freemp.cpp)
+class CCC_CoopItemRoundtrip : public IConsole_Command {
+public:
+	CCC_CoopItemRoundtrip(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; bLowerCaseArgs = FALSE; }
+	virtual void Execute(LPCSTR args) { coop_item_roundtrip_cmd(args); }
+	virtual void Save(IWriter* F) {}
+	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP diagnostics (host only): recreate one item of a player from its own net record; usage: coop_item_roundtrip <section> [nick]"); }
+};
 void CCC_RegisterCommands()
 {
 	// options
@@ -2496,6 +2523,9 @@ void CCC_RegisterCommands()
 	CMD1(CCC_CoopSeatNext, "coop_seat_next"); // COOP: seats5 (feature)
 	CMD1(CCC_CoopSeatPrev, "coop_seat_prev"); // COOP: seats5 (feature)
 	CMD1(CCC_CoopCarDump, "coop_car_dump"); // COOP-DIAG TEMP svcdiag2
+	CMD1(CCC_CoopSaveTest, "coop_save_test"); // COOP-DIAG TEMP save0
+	CMD1(CCC_CoopSavePlayers, "coop_save_players"); // COOP-DIAG TEMP save1a
+	CMD1(CCC_CoopItemRoundtrip, "coop_item_roundtrip"); // COOP-DIAG TEMP rt1
 	// COP_ENGINE_PATCH: COP-ENG-212 - client setting is available in MASTER_GOLD too.
 	CMD3(CCC_Mask, "g_3d_pda", &psPda3D, 1);
     CMD4(CCC_Float, "g_pda_zoom", &psPdaReadZoom, 1.f, 2.f); // COP_ENGINE_PATCH: COP-ENG-215

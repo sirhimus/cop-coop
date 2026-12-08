@@ -23,6 +23,7 @@
 #include "autosave_manager.h"
 #include "save_format239.h"
 #include "save_pair_transaction.h"
+#include "alife_simulator.h" // COOP-DIAG TEMP save0
 #include "../xrEngine/string_table.h"
 
 XRCORE_API string_path g_bug_report_file;
@@ -232,4 +233,58 @@ bool CALifeStorageManager::prepare_objects_for_save()
 {
 	Level().ClientSend();
 	return Level().ClientSave();
+}
+
+// COOP-DIAG TEMP save0: console command coop_save_test [name] (host with A-Life only).
+// Writes a test save of the world through the stock CALifeStorageManager::save(NET_Packet&) path (the same one the single player F5 uses)
+// and logs what is in the A-Life registry. Nothing is loaded. Do NOT load the test file in single player.
+void coop_save_test_cmd(LPCSTR args)
+{
+    CALifeSimulator* sim = ai().get_alife();
+    if (!sim) { Msg("! [coop-save0] only the host with A-Life can save the world"); return; }
+
+    string64 name = {};
+    u32 n = 0;
+    for (LPCSTR p = args; p && *p && n < 40; ++p)
+    {
+        const char c = *p;
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') name[n++] = c;
+        else if (c >= 'A' && c <= 'Z') name[n++] = (char)(c - 'A' + 'a');
+    }
+    if (!n) xr_strcpy(name, "coop_s0_test");
+
+    // what is in the registry: items whose parent is not in the registry are items of players (players are not A-Life objects)
+    CALifeObjectRegistry::OBJECT_REGISTRY& reg = sim->objects().objects();
+    u32 total = 0, with_parent = 0, orphans = 0;
+    for (auto it = reg.begin(); it != reg.end(); ++it)
+    {
+        CSE_ALifeDynamicObject* o = it->second;
+        if (!o) continue;
+        ++total;
+        if (o->ID_Parent == 0xffff) continue;
+        ++with_parent;
+        if (sim->objects().object((ALife::_OBJECT_ID)o->ID_Parent, true)) continue;
+        ++orphans;
+        if (orphans <= 12) Msg("* [coop-save0] orphan: id=%u section=%s parent=%u (the parent is not in the A-Life registry)", (u32)o->ID, o->s_name.c_str(), (u32)o->ID_Parent);
+    }
+    Msg("* [coop-save0] registry: objects=%u with_parent=%u orphans=%u", total, with_parent, orphans);
+
+    Msg("* [coop-save0] saving the world as '%s' ...", name);
+    NET_Packet P;
+    P.w_begin(M_SAVE_GAME);
+    P.w_stringZ(name);
+    P.w_u8(0);
+    u16 type = 0;
+    P.r_begin(type);
+    sim->save(P);
+    Msg("* [coop-save0] finished: last_save_succeeded=%d", sim->last_save_succeeded() ? 1 : 0);
+
+    string128 file;
+    string_path full;
+    xr_strconcat(file, name, IXRAY_DEF_SAVE_EXTENSION);
+    FS.update_path(full, "$game_saves$", file);
+    Msg("* [coop-save0] main file: %s exists=%d size=%d", full, FS.exist(full) ? 1 : 0, FS.file_length(full));
+    xr_strconcat(file, name, IXRAY_DEF_SAVE_EXTENSION, "_data");
+    FS.update_path(full, "$game_saves$", file);
+    Msg("* [coop-save0] lua file:  %s exists=%d size=%d", full, FS.exist(full) ? 1 : 0, FS.file_length(full));
 }
