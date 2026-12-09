@@ -304,17 +304,31 @@ int coop_save_do(LPCSTR args, LPSTR out_name)
     if (!sim || !coop_rec_is_host())
         return 0;
 
+    // COOP-DIAG TEMP rec4a: who calls "save" and with which text (the stray slot 'sirhimus_-' of the rec3 test): the raw text, its bytes and the Lua stack (coop_saves.log_origin)
+    {
+        LPCSTR txt = args ? args : "";
+        char hex[200];
+        hex[0] = 0;
+        u32 hn = 0;
+        for (LPCSTR q = txt; *q && hn + 4 < sizeof(hex) && (q - txt) < 60; ++q, hn += 3)
+            _snprintf_s(hex + hn, sizeof(hex) - hn, _TRUNCATE, "%02X ", (u32)(u8)*q);
+        Msg("* [coop-save] COOP-DIAG TEMP rec4a: save args='%s' bytes: %s", txt, hex);
+        luabind::functor<void> origin;
+        if (ai().script_engine().functor("coop_saves.log_origin", origin))
+            origin(txt);
+    }
+
     // the name: latin letters, digits, '_' and '-' (a space becomes '_'); an empty name is the quick save
     string64 name = {};
     u32 n = 0;
     bool had_text = false;
     for (LPCSTR p = args; p && *p && n < 40; ++p)
     {
-        const char c = *p;
+        const u8 c = (u8)*p; // COOP: rec4a -- unsigned: a Russian letter (CP1251: 0xC0..0xFF, yo = 0xA8 / 0xB8) is text and stays in the name (the story autosaves have Russian names)
         if (c > ' ')
             had_text = true;
-        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')
-            name[n++] = c;
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c >= 0xC0 || c == 0xA8 || c == 0xB8)
+            name[n++] = (char)c;
         else if (c >= 'A' && c <= 'Z')
             name[n++] = (char)(c - 'A' + 'a');
         else if (c == ' ' && n && name[n - 1] != '_')

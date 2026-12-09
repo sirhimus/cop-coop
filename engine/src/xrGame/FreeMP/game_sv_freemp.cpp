@@ -221,8 +221,10 @@ void game_sv_freemp::sls_default()
 	Msg("* [coop] level.spawn: spawned %u objects, skipped %u", spawned, skipped);
 }
 
+extern void coop_rec_world_start(); // COOP: rec4a
 void game_sv_freemp::Create(shared_str& options)
 {
+	coop_rec_world_start(); // COOP: rec4a -- a new server starts with an empty store (before the base class makes the world: a loaded save fills the store later)
 	inherited::Create(options);
 	R_ASSERT2(rpoints[0].size(), "rpoints for players not found");
 
@@ -430,6 +432,8 @@ void game_sv_freemp::OnPlayerReady(ClientID id_who)
 	};
 }
 
+extern void coop_rec_on_respawn(xrClientData* cl); // COOP: rec4a
+extern bool coop_rec_skip_kit(LPCSTR nick); // COOP: rec4a
 void game_sv_freemp::RespawnPlayer(ClientID id_who, bool NoSpectator)
 {
 	inherited::RespawnPlayer(id_who, NoSpectator);
@@ -442,6 +446,11 @@ void game_sv_freemp::RespawnPlayer(ClientID id_who, bool NoSpectator)
 
 	CSE_ALifeCreatureActor* pA = smart_cast<CSE_ALifeCreatureActor*>(xrCData->owner);
 	if (!pA) return;
+	// COOP: rec4a -- the join logic (restore the record / newcomer) runs from coop_rec_tick a few seconds later. The start kit goes to everybody (coop_kit_always 1, the
+	// development default) or only to a player with no record (0).
+	coop_rec_on_respawn(xrCData);
+	if (coop_rec_skip_kit(ps->getName()))
+		return;
 
 
 	string_path fname = {};
@@ -2496,9 +2505,8 @@ namespace coop_prec
     }
 
     // ONE online player (round robin). Returns the number of online players.
-    static u32 snapshot_step()
+    static u32 snapshot_step(u32 cursor) // COOP: rec4a -- the caller (coop_rec_tick) keeps the cursor: one player per call
     {
-        static u32 s_cursor = 0;
         CTimer tm;
         tm.Start();
         snap_scan who(-2, false);
@@ -2507,12 +2515,300 @@ namespace coop_prec
         const u32 n = (u32)who.online.size();
         if (!n)
             return 0;
-        snap_scan s((int)(s_cursor++ % n), true);
+        if (cursor >= n)
+            return n; // the number of players dropped since the last step: this round is over
+        snap_scan s((int)cursor, true);
         Level().Server->ForEachClientDo(s);
         report(s, tm, "step");
         if (s.updated || s.created)
             journal_maybe(false);
         return n;
+    }
+    // ---- COOP: rec4a -- what happens when a player joins ----------------------------------------------------------------------------------
+    // RespawnPlayer (the spawn after the connect and after every death) registers the player here (on_respawn). coop_rec_tick (game thread) calls pending_tick
+    // every update; a few seconds later, when his body exists on the host (join_one):
+    //  * a LOCKED record waits for him (he left earlier, or the world was loaded from a save): it is applied ONCE (items, money, position, body, slot) and
+    //    unlocked. A record of a dead player is only unlocked ("dead, no items").
+    //  * no record at all (a newcomer): he gets the start money once and his first record is made at once, so a death in the first seconds is not a new start.
+    //  * a live record of this same connection (he respawned after a death): nothing, the snapshots go on.
+    // The start kit is spawned by RespawnPlayer itself (coop_rec_skip_kit decides). Nothing here runs in the network thread: pending() is guarded anyway.
+    struct pending_join
+    {
+        char nick[64];
+        u32 client_id;
+        u32 due;
+        u32 tries;
+    };
+    static const u32 JOIN_DELAY_MS = 3000;
+    static const u32 JOIN_TRIES = 15; // one try per second
+
+    static xr_vector<pending_join>& pending()
+    {
+        static xr_vector<pending_join> p;
+        return p;
+    }
+
+    static xrCriticalSection& pending_cs()
+    {
+        static xrCriticalSection cs;
+        return cs;
+    }
+
+    static void on_respawn(xrClientData* cl)
+    {
+        if (!cl || !cl->ps)
+            return;
+        const char* nick = cl->ps->getName();
+        if (!nick || !nick[0] || xr_strlen(nick) > 60)
+            return;
+        xrCriticalSectionGuard guard(pending_cs());
+        xr_vector<pending_join>& p = pending();
+        pending_join* e = nullptr;
+        for (u32 i = 0; i < p.size(); ++i)
+        {
+            if (0 == _stricmp(p[i].nick, nick))
+            {
+                e = &p[i];
+                break;
+            }
+        }
+        if (!e)
+        {
+            p.push_back(pending_join());
+            e = &p.back();
+        }
+        strncpy_s(e->nick, sizeof(e->nick), nick, _TRUNCATE);
+        e->client_id = cl->ID.value();
+        e->due = Device.dwTimeGlobal + JOIN_DELAY_MS;
+        e->tries = 0;
+    }
+
+    // true = finished (remove from the list), false = try again in a second
+    static bool join_one(const pending_join& e, s32 start_money)
+    {
+        xrClientData* cl = find_player(e.nick);
+        if (!cl)
+        {
+            Msg("* [coop-rec4a] %s is gone before his join was finished: nothing done", e.nick);
+            return true;
+        }
+        const u32 cid = cl->ID.value();
+        if (cid != e.client_id)
+            return true; // he reconnected: the newer spawn made a newer entry
+        CSE_ALifeCreatureActor* act = smart_cast<CSE_ALifeCreatureActor*>(cl->owner);
+        const bool ready = act && act->g_Alive() && Level().Objects.net_Find(act->ID);
+        if (!ready)
+        {
+            if (e.tries + 1 >= JOIN_TRIES)
+            {
+                Msg("! [coop-rec4a] %s: his body was not ready for %u s, the join logic gave up (a held record stays as it is; coop_record_apply <nick> can apply it)", e.nick, JOIN_TRIES);
+                return true;
+            }
+            return false;
+        }
+        held_rec* h = held_find(e.nick);
+        if (h)
+        {
+            if (!h->locked && h->client_id && h->client_id != cid)
+            {
+                h->locked = true;
+                Msg("* [coop-rec4a] %s: the held record is from an older connection: LOCKED", e.nick);
+            }
+            if (!h->locked)
+            {
+                Msg("* [coop-rec4a] %s respawned (his record is live, conn=%u): nothing to restore", e.nick, cid);
+                return true;
+            }
+            view v;
+            xr_vector<item_view> items;
+            const char* err = "";
+            if (!parse(h->data.data(), h->data.size(), v, items, err))
+            {
+                Msg("! [coop-rec4a] %s: the held record is damaged (%s): NOT applied, it stays LOCKED (coop_rec_store unlock %s makes the snapshots work again)", e.nick, err ? err : "?", e.nick);
+                return true;
+            }
+            if (!(v.flags & F_ALIVE))
+            {
+                h->locked = false;
+                h->client_id = cid;
+                Msg("* [coop-rec4a] %s: the held record is of a dead player: nothing to restore, unlocked", e.nick);
+                return true;
+            }
+            if (apply_record(cl, h->data.data(), h->data.size(), AP_ALL))
+            {
+                h->locked = false;
+                h->client_id = cid;
+                Msg("* [coop-rec4a] %s: the held record is applied (try %u) and unlocked", e.nick, e.tries + 1);
+                return true;
+            }
+            if (e.tries + 1 >= JOIN_TRIES)
+            {
+                Msg("! [coop-rec4a] %s: the record could not be applied in %u tries, it stays LOCKED (see the coop-rec2 lines above; coop_record_apply %s tries again)", e.nick, JOIN_TRIES, e.nick);
+                return true;
+            }
+            return false;
+        }
+        // a newcomer: no record in the store
+        if (start_money > 0)
+        {
+            if (game_sv_freemp* fm = smart_cast<game_sv_freemp*>(Level().Server->game))
+                fm->AddMoneyToPlayer(cl->ps, start_money);
+        }
+        snap_scan s(-1, true);
+        s(cl); // the first record of this player, made at once
+        Msg("* [coop-rec4a] %s is a newcomer: start money %d, first record: new=%u failed=%u", e.nick, (int)start_money, s.created, s.failed);
+        journal_maybe(false);
+        return true;
+    }
+
+    static void pending_tick(s32 start_money)
+    {
+        // the due entries are taken out of the list first: join_one may spawn things, and a spawn of the same player may register a newer entry meanwhile
+        xr_vector<pending_join> due;
+        {
+            xrCriticalSectionGuard guard(pending_cs());
+            xr_vector<pending_join>& p = pending();
+            if (p.empty())
+                return;
+            for (u32 i = 0; i < p.size();)
+            {
+                if (Device.dwTimeGlobal >= p[i].due)
+                {
+                    due.push_back(p[i]);
+                    p.erase(p.begin() + i);
+                }
+                else
+                    ++i;
+            }
+        }
+        for (u32 i = 0; i < due.size(); ++i)
+        {
+            pending_join& e = due[i];
+            if (join_one(e, start_money))
+                continue;
+            e.due = Device.dwTimeGlobal + 1000;
+            ++e.tries;
+            xrCriticalSectionGuard guard(pending_cs());
+            xr_vector<pending_join>& p = pending();
+            bool newer = false; // a newer spawn of the same player made a newer entry: it wins
+            for (u32 j = 0; j < p.size(); ++j)
+            {
+                if (0 == _stricmp(p[j].nick, e.nick))
+                {
+                    newer = true;
+                    break;
+                }
+            }
+            if (!newer)
+                p.push_back(e);
+        }
+    }
+
+    // ---- the journal of the EARLIER run: kept as _journal_prev.cpj when a server starts (a crash of the host loses the newer part of the world, so the journal is
+    // NOT applied by itself: its records are newer than the last save of the world and would duplicate the loot). coop_rec_store restore <nick> takes one record from it.
+    static void journal_rotate()
+    {
+        string_path cur, prev;
+        FS.update_path(cur, "$game_saves$", "coop\\_journal.cpj");
+        FS.update_path(prev, "$game_saves$", "coop\\_journal_prev.cpj");
+        IReader* r = FS.r_open(cur);
+        if (!r)
+        {
+            Msg("* [coop-rec4a] server start: there is no journal of an earlier run");
+            return;
+        }
+        xr_vector<u8> buf;
+        const u8* p = static_cast<const u8*>(r->pointer());
+        buf.assign(p, p + r->length());
+        FS.r_close(r);
+        if (buf.size() <= 12)
+        {
+            Msg("* [coop-rec4a] server start: the earlier journal is empty (%u bytes), _journal_prev.cpj stays as it was", (u32)buf.size());
+            return;
+        }
+        IWriter* w = FS.w_open(prev);
+        if (!w)
+        {
+            Msg("! [coop-rec4a] server start: could not write savedgames\\coop\\_journal_prev.cpj");
+            return;
+        }
+        w->w(buf.data(), (u32)buf.size());
+        FS.w_close(w);
+        Msg("* [coop-rec4a] server start: the journal of the earlier run (%u bytes) is kept as savedgames\\coop\\_journal_prev.cpj", (u32)buf.size());
+    }
+
+    // one record of _journal_prev.cpj (the file is checked first: hash, magic, structure)
+    static bool journal_prev_get(const char* nick, xr_vector<u8>& out, char* why, size_t cap)
+    {
+        out.clear();
+        string_path prev;
+        FS.update_path(prev, "$game_saves$", "coop\\_journal_prev.cpj");
+        IReader* r = FS.r_open(prev);
+        if (!r)
+        {
+            _snprintf_s(why, cap, _TRUNCATE, "there is no savedgames\\coop\\_journal_prev.cpj (nothing was kept from an earlier run)");
+            return false;
+        }
+        xr_vector<u8> buf;
+        const u8* p = static_cast<const u8*>(r->pointer());
+        buf.assign(p, p + r->length());
+        FS.r_close(r);
+        if (buf.size() < 12)
+        {
+            _snprintf_s(why, cap, _TRUNCATE, "_journal_prev.cpj is too short (%u bytes)", (u32)buf.size());
+            return false;
+        }
+        u32 stored = 0;
+        memcpy(&stored, buf.data() + buf.size() - 4, 4);
+        if (stored != fnv1a(buf.data(), buf.size() - 4))
+        {
+            _snprintf_s(why, cap, _TRUNCATE, "_journal_prev.cpj is damaged (hash mismatch)");
+            return false;
+        }
+        rd q(buf.data(), buf.size() - 4);
+        if (q.get32() != JMAGIC)
+        {
+            _snprintf_s(why, cap, _TRUNCATE, "_journal_prev.cpj has a bad magic");
+            return false;
+        }
+        const u32 count = q.get32();
+        for (u32 i = 0; i < count && !q.bad; ++i)
+        {
+            char key[128];
+            if (!q.getstr(key, sizeof(key)))
+                break;
+            q.get8();
+            const u32 sz = q.get32();
+            const u8* rec = q.take(sz);
+            if (!rec)
+                break;
+            if (0 == _stricmp(key, nick))
+            {
+                char t[200];
+                if (!check_text(key, rec, sz, t, sizeof(t)))
+                {
+                    _snprintf_s(why, cap, _TRUNCATE, "the record in _journal_prev.cpj is refused: %s", t);
+                    return false;
+                }
+                out.assign(rec, rec + sz);
+                return true;
+            }
+        }
+        _snprintf_s(why, cap, _TRUNCATE, q.bad ? "_journal_prev.cpj is damaged (structure)" : "no record of this nick in _journal_prev.cpj");
+        return false;
+    }
+
+    // a server starts: the journal of the earlier run is kept, the store and the join list are empty
+    static void world_start()
+    {
+        journal_rotate();
+        held().clear();
+        {
+            xrCriticalSectionGuard guard(pending_cs());
+            pending().clear();
+        }
+        g_slot[0] = 0;
+        Msg("* [coop-rec4a] a server starts: the store of player records is empty (a save loaded later fills it; coop_rec_store restore <nick> takes a record from the earlier journal)");
     }
 } // namespace coop_prec
 
@@ -2685,21 +2981,55 @@ void coop_body_dump_cmd(LPCSTR args)
 }
 
 // ---- COOP: rec3 -- entry points for the engine and for Lua (host only; on a client and in solo they do nothing) ----------------------------------
-int g_coop_rec_period = 20; // COOP: rec3 -- seconds between full rounds of snapshots (one player per step); 0 = off. Console: coop_rec_period
+int g_coop_rec_period = 30; // COOP: rec4a (was 20) -- seconds between rounds of snapshots; inside a round ONE player per second (the gap is fixed); 0 = off. Console: coop_rec_period
+int g_coop_start_money = 2500; // COOP: rec4a -- money a NEWCOMER (no record in the store) gets once; 0 = none. Console: coop_start_money
+int g_coop_kit_always = 1; // COOP: rec4a -- 1 = the start kit at every respawn (development); 0 = only a player with no record gets it. Console: coop_kit_always
 
 // called by game_sv_freemp::Update (game thread)
 void coop_rec_tick()
 {
-    static u32 s_next = 0;
-    if (g_coop_rec_period <= 0 || Device.dwTimeGlobal < s_next || !coop_prec::coop_host())
+    if (!coop_prec::coop_host())
         return;
-    const u32 n = coop_prec::snapshot_step();
-    u32 gap = (u32)(g_coop_rec_period < 5 ? 5 : g_coop_rec_period) * 1000u / (n ? n : 1);
-    if (gap < 1000)
-        gap = 1000;
-    s_next = Device.dwTimeGlobal + gap;
+    coop_prec::pending_tick((s32)g_coop_start_money); // COOP: rec4a -- players who joined a few seconds ago
+    // COOP: rec4a -- a ROUND of snapshots: one player per second (fixed gap), a new round every g_coop_rec_period seconds
+    static u32 s_next = 0, s_round_start = 0, s_cursor = 0;
+    if (g_coop_rec_period <= 0 || Device.dwTimeGlobal < s_next)
+        return;
+    if (s_cursor == 0)
+        s_round_start = Device.dwTimeGlobal;
+    const u32 n = coop_prec::snapshot_step(s_cursor);
+    if (n == 0 || s_cursor + 1 >= n)
+    {
+        s_cursor = 0;
+        u32 nx = s_round_start + (u32)g_coop_rec_period * 1000u;
+        if (nx < Device.dwTimeGlobal + 1000)
+            nx = Device.dwTimeGlobal + 1000;
+        s_next = nx;
+    }
+    else
+    {
+        ++s_cursor;
+        s_next = Device.dwTimeGlobal + 1000;
+    }
 }
 
+// COOP: rec4a -- called by game_sv_freemp::Create when a server starts: the store and the join list start empty
+void coop_rec_world_start() { coop_prec::world_start(); }
+
+// COOP: rec4a -- called by game_sv_freemp::RespawnPlayer for every spawn of a player (after the connect and after every death)
+void coop_rec_on_respawn(xrClientData* cl)
+{
+    if (coop_prec::coop_host())
+        coop_prec::on_respawn(cl);
+}
+
+// COOP: rec4a -- true: RespawnPlayer must NOT give the start kit to this player (coop_kit_always 0 and the store holds a record of him)
+bool coop_rec_skip_kit(LPCSTR nick)
+{
+    if (g_coop_kit_always || !nick || !nick[0] || !coop_prec::coop_host())
+        return false;
+    return coop_prec::held_find(nick) != nullptr;
+}
 bool coop_rec_is_host() { return coop_prec::coop_host(); }
 
 u32 coop_rec_n() { return coop_prec::coop_host() ? (u32)coop_prec::held().size() : 0; }
@@ -2812,6 +3142,23 @@ void coop_rec_store_cmd(LPCSTR args)
         const bool ok = coop_prec::journal_check(t, sizeof(t));
         Msg("* [coop-rec3] journal: written=%d, read back: %s (%s)", wrote ? 1 : 0, ok ? "OK" : "PROBLEM", t);
     }
+    else if (0 == _stricmp(cmd, "restore"))
+    {
+        if (!nick[0])
+        {
+            Msg("! [coop-rec4a] usage: coop_rec_store restore <nick>   (takes his record from the journal of the earlier run, savedgames\\coop\\_journal_prev.cpj)");
+            return;
+        }
+        xr_vector<u8> jd;
+        char why[200];
+        if (!coop_prec::journal_prev_get(nick, jd, why, sizeof(why)))
+        {
+            Msg("! [coop-rec4a] %s: %s", nick, why);
+            return;
+        }
+        if (coop_rec_put_data(nick, jd.data(), jd.size(), true))
+            Msg("* [coop-rec4a] %s: the record of the earlier journal is in the store (LOCKED, %u bytes): it is applied when he joins (a player who is online already: coop_record_apply)", nick, (u32)jd.size());
+    }
     else
-        Msg("! [coop-rec3] usage: coop_rec_store [list | clear | unlock <nick> | journal]");
+        Msg("! [coop-rec3] usage: coop_rec_store [list | clear | unlock <nick> | journal | restore <nick>]");
 }
