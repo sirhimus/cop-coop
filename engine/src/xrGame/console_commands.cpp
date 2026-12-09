@@ -2512,6 +2512,7 @@ extern void coop_rec_store_cmd(LPCSTR args); // COOP-DIAG TEMP rec3
 extern int g_coop_rec_period; // COOP: rec3
 extern int g_coop_start_money; // COOP: rec4a
 extern int g_coop_kit_always; // COOP: rec4a
+extern int g_coop_join_delay; // COOP: rec4a2
 class CCC_CoopSeatNext : public IConsole_Command {
 public:
 	CCC_CoopSeatNext(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
@@ -2633,6 +2634,7 @@ void CCC_RegisterCommands()
 	CMD4(CCC_Integer, "coop_rec_period", &g_coop_rec_period, 0, 300); // COOP: rec3 -- seconds between rounds of player snapshots, 0 = off
 	CMD4(CCC_Integer, "coop_start_money", &g_coop_start_money, 0, 1000000); // COOP: rec4a -- money a newcomer (no record) gets once, 0 = none
 	CMD4(CCC_Integer, "coop_kit_always", &g_coop_kit_always, 0, 1); // COOP: rec4a -- 1 = start kit at every respawn (development), 0 = only for a player with no record
+	CMD4(CCC_Integer, "coop_join_delay", &g_coop_join_delay, 500, 10000); // COOP: rec4a2 -- ms between a respawn and the record apply (default 3000)
 	// COP_ENGINE_PATCH: COP-ENG-212 - client setting is available in MASTER_GOLD too.
 	CMD3(CCC_Mask, "g_3d_pda", &psPda3D, 1);
     CMD4(CCC_Float, "g_pda_zoom", &psPdaReadZoom, 1.f, 2.f); // COP_ENGINE_PATCH: COP-ENG-215

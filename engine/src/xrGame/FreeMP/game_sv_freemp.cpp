@@ -221,6 +221,8 @@ void game_sv_freemp::sls_default()
 	Msg("* [coop] level.spawn: spawned %u objects, skipped %u", spawned, skipped);
 }
 
+extern bool coop_rec_spawn_place(LPCSTR nick, u32 cid, Fvector& P, float& yaw); // COOP: rec4a2
+int g_coop_join_delay = 3000; // COOP: rec4a2 -- ms between a respawn and the join logic (record apply / newcomer money). Console: coop_join_delay
 extern void coop_rec_world_start(); // COOP: rec4a
 void game_sv_freemp::Create(shared_str& options)
 {
@@ -245,6 +247,33 @@ void game_sv_freemp::assign_RP(CSE_Abstract* E, game_PlayerState* ps_who)
 	{
 		inherited::assign_RP(E, ps_who); // spectators and everything else: as before
 		return;
+	}
+	// COOP: rec4a2 -- a returning player (an alive LOCKED record is held for him) appears AT THE PLACE of his record: no flash at a spawn point and no teleport seconds later
+	if (ps_who)
+	{
+		struct coop_cid_find
+		{
+			game_PlayerState* ps;
+			u32* cid;
+			void operator()(IClient* client)
+			{
+				xrClientData* cl = static_cast<xrClientData*>(client);
+				if (cl && cl->ps == ps)
+					*cid = cl->ID.value();
+			}
+		};
+		u32 coop_cid = 0;
+		coop_cid_find coop_find{ ps_who, &coop_cid };
+		m_server->ForEachClientDo(coop_find);
+		Fvector coop_pos;
+		float coop_yaw = 0.f;
+		if (coop_cid && coop_rec_spawn_place(ps_who->getName(), coop_cid, coop_pos, coop_yaw))
+		{
+			E->o_Position.set(coop_pos);
+			E->o_Angle.set(0.f, coop_yaw, 0.f);
+			Msg("* [coop-rec4a2] %s spawns at the place of his record (%.1f %.1f %.1f)", ps_who->getName(), coop_pos.x, coop_pos.y, coop_pos.z);
+			return;
+		}
 	}
 	const u32 coop_team = coop_pa->g_team();
 	if (coop_team >= TEAM_COUNT || rpoints[coop_team].empty())
@@ -450,7 +479,18 @@ void game_sv_freemp::RespawnPlayer(ClientID id_who, bool NoSpectator)
 	// development default) or only to a player with no record (0).
 	coop_rec_on_respawn(xrCData);
 	if (coop_rec_skip_kit(ps->getName()))
+	{
+		// COOP: rec4a2 -- items WITHOUT an inventory slot (backpack, PDA, torch) and the knife and the binocular are needed after EVERY spawn; only the rest of the start kit is once-only
+		static const char* const coop_system_items[] = { "mp_players_rukzak", "device_pda", "device_torch", "wpn_knife", "wpn_binoc" };
+		for (u32 i = 0; i < sizeof(coop_system_items) / sizeof(coop_system_items[0]); ++i)
+		{
+			if (pSettings->section_exist(coop_system_items[i]))
+				SpawnItemToActor(pA->ID, coop_system_items[i]);
+			else
+				Msg("! [coop-rec4a2] system item '%s': section does not exist, skipped", coop_system_items[i]);
+		}
 		return;
+	}
 
 
 	string_path fname = {};
@@ -2390,6 +2430,7 @@ namespace coop_prec
     }
 
     // ---- snapshots
+    static bool has_pending(const char* nick); // COOP: rec4a2 -- defined below (the join list)
     struct snap_scan
     {
         int only; // -2 = only list who is online, -1 = refresh every player, >= 0 = refresh only the player with this index among the online ones
@@ -2419,6 +2460,13 @@ namespace coop_prec
                 return;
             }
             held_rec* h = held_find(nick);
+            // COOP: rec4a2 -- his join is not finished: join_one decides (a newcomer gets the start money, a returning player his record). A snapshot that makes the first record
+            // before it would turn a newcomer into "his record is live: nothing to restore" and he would get no start money.
+            if (!h && has_pending(nick))
+            {
+                ++not_ready;
+                return;
+            }
             const u32 cid = cl->ID.value();
             if (h && !h->locked && h->client_id && h->client_id != cid)
             {
@@ -2554,6 +2602,19 @@ namespace coop_prec
         return cs;
     }
 
+    // COOP: rec4a2 -- true while the join logic has not finished for this player
+    static bool has_pending(const char* nick)
+    {
+        xrCriticalSectionGuard guard(pending_cs());
+        xr_vector<pending_join>& p = pending();
+        for (u32 i = 0; i < p.size(); ++i)
+        {
+            if (0 == _stricmp(p[i].nick, nick))
+                return true;
+        }
+        return false;
+    }
+
     static void on_respawn(xrClientData* cl)
     {
         if (!cl || !cl->ps)
@@ -2579,7 +2640,7 @@ namespace coop_prec
         }
         strncpy_s(e->nick, sizeof(e->nick), nick, _TRUNCATE);
         e->client_id = cl->ID.value();
-        e->due = Device.dwTimeGlobal + JOIN_DELAY_MS;
+        e->due = Device.dwTimeGlobal + (u32)g_coop_join_delay; // COOP: rec4a2 (was the constant JOIN_DELAY_MS)
         e->tries = 0;
     }
 
@@ -2634,7 +2695,17 @@ namespace coop_prec
                 Msg("* [coop-rec4a] %s: the held record is of a dead player: nothing to restore, unlocked", e.nick);
                 return true;
             }
-            if (apply_record(cl, h->data.data(), h->data.size(), AP_ALL))
+            // COOP: rec4a2 -- he was spawned at the place of his record (assign_RP): the position part is not sent again (no second move)
+            u32 coop_parts = AP_ALL;
+            if (CObject* coop_ao = Level().Objects.net_Find(act->ID))
+            {
+                if (coop_ao->Position().distance_to(Fvector().set(v.pos[0], v.pos[1], v.pos[2])) < 2.0f)
+                {
+                    coop_parts &= ~(u32)AP_POS;
+                    Msg("* [coop-rec4a2] %s: already at the place of his record, the move is skipped", e.nick);
+                }
+            }
+            if (apply_record(cl, h->data.data(), h->data.size(), coop_parts))
             {
                 h->locked = false;
                 h->client_id = cid;
@@ -2809,6 +2880,30 @@ namespace coop_prec
         }
         g_slot[0] = 0;
         Msg("* [coop-rec4a] a server starts: the store of player records is empty (a save loaded later fills it; coop_rec_store restore <nick> takes a record from the earlier journal)");
+    }
+    // ---- COOP: rec4a2 -- where does a returning player appear? (game_sv_freemp::assign_RP) ----------------------------------------------------
+    // true = a record is held for him that join_one WILL apply (locked, or taken on an older connection) and the player in it is alive: P / yaw = his place.
+    static bool spawn_place(const char* nick, u32 cid, Fvector& P, float& yaw)
+    {
+        if (!nick || !nick[0])
+            return false;
+        held_rec* h = held_find(nick);
+        if (!h)
+            return false;
+        if (!h->locked && !(h->client_id && h->client_id != cid))
+            return false; // a live record of this same connection: he respawned after a death, the normal spawn point
+        view v;
+        xr_vector<item_view> items;
+        const char* err = "";
+        if (!parse(h->data.data(), h->data.size(), v, items, err))
+            return false;
+        if (!(v.flags & F_ALIVE))
+            return false;
+        if (fabsf(v.pos[0]) + fabsf(v.pos[1]) + fabsf(v.pos[2]) < 0.01f)
+            return false; // no position in the record
+        P.set(v.pos[0], v.pos[1], v.pos[2]);
+        yaw = v.yaw;
+        return true;
     }
 } // namespace coop_prec
 
@@ -3029,6 +3124,13 @@ bool coop_rec_skip_kit(LPCSTR nick)
     if (g_coop_kit_always || !nick || !nick[0] || !coop_prec::coop_host())
         return false;
     return coop_prec::held_find(nick) != nullptr;
+}
+// COOP: rec4a2 -- called by game_sv_freemp::assign_RP: true = spawn this player at (P, yaw), the place in his held record
+bool coop_rec_spawn_place(LPCSTR nick, u32 cid, Fvector& P, float& yaw)
+{
+    if (!coop_prec::coop_host())
+        return false;
+    return coop_prec::spawn_place(nick, cid, P, yaw);
 }
 bool coop_rec_is_host() { return coop_prec::coop_host(); }
 

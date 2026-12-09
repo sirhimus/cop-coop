@@ -58,7 +58,7 @@ end
 function verify(fname)
     local ok, res = pcall(function()
         local base = string.gsub(tostring(fname), "%.scop$", "")
-        local full = getFS():update_path("$game_saves$", string.lower(base) .. ".scop_data")
+        local full = getFS():update_path("$game_saves$", base .. ".scop_data")
         local data = read_save_state_file(full)
         if not data or data == "" then
             L("verify: cannot read " .. tostring(full))

@@ -322,18 +322,33 @@ int coop_save_do(LPCSTR args, LPSTR out_name)
     string64 name = {};
     u32 n = 0;
     bool had_text = false;
-    for (LPCSTR p = args; p && *p && n < 40; ++p)
-    {
-        const u8 c = (u8)*p; // COOP: rec4a -- unsigned: a Russian letter (CP1251: 0xC0..0xFF, yo = 0xA8 / 0xB8) is text and stays in the name (the story autosaves have Russian names)
-        if (c > ' ')
-            had_text = true;
-        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c >= 0xC0 || c == 0xA8 || c == 0xB8)
-            name[n++] = (char)c;
-        else if (c >= 'A' && c <= 'Z')
-            name[n++] = (char)(c - 'A' + 'a');
-        else if (c == ' ' && n && name[n - 1] != '_')
-            name[n++] = '_';
-    }
+	// COOP: rec4a2 -- the console text is UTF-8 (seen in the log bytes): a Russian letter is a 2-byte sequence (lead 0xD0 / 0xD1, then 0x80..0xBF). The WHOLE valid
+	// sequence is kept, never cut in the middle (rec4a kept only the lead bytes and the files got the names like 'RSRSRS'); a broken sequence is skipped.
+	for (LPCSTR p = args; p && *p && n < 40; ++p)
+	{
+		const u8 c = (u8)*p;
+		if (c > ' ')
+			had_text = true;
+		if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')
+			name[n++] = (char)c;
+		else if (c >= 'A' && c <= 'Z')
+			name[n++] = (char)(c - 'A' + 'a');
+		else if (c == ' ' && n && name[n - 1] != '_')
+			name[n++] = '_';
+		else if (c >= 0xC2 && c <= 0xF4)
+		{
+			const u32 len = c >= 0xF0 ? 4u : (c >= 0xE0 ? 3u : 2u);
+			bool good = (n + len <= 40);
+			for (u32 k = 1; good && k < len; ++k)
+				good = (((u8)p[k]) & 0xC0) == 0x80; // a 0 byte (end of the text) is not a continuation byte: the loop stops before reading further
+			if (good)
+			{
+				for (u32 k = 0; k < len; ++k)
+					name[n++] = p[k];
+				p += len - 1;
+			}
+		}
+	}
     while (n && name[n - 1] == '_')
         name[--n] = 0;
     if (!n)
