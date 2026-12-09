@@ -439,6 +439,42 @@ static void coop_set_harmless(int id, bool on)
 		coop_a->conditions().SetCanBeHarmedState(!on);
 }
 
+// COOP: rec3 -- the records of the players inside the world save (host only; on a client / in solo these return nothing). Implemented in game_sv_freemp.cpp.
+extern bool coop_rec_is_host();
+extern u32 coop_rec_n();
+extern LPCSTR coop_rec_nick_at(u32 i);
+extern bool coop_rec_data(LPCSTR nick, xr_vector<u8>& out);
+extern bool coop_rec_put_data(LPCSTR nick, const u8* d, size_t n, bool locked);
+extern u32 coop_rec_snapshot_now(bool refresh);
+extern void coop_rec_clear_all();
+extern bool coop_rec_check(LPCSTR nick, const u8* d, size_t n, char* text, size_t cap);
+extern LPCSTR coop_rec_get_slot();
+
+static int coop_rec_count() { return (int)coop_rec_n(); }
+static LPCSTR coop_rec_nick(int i) { return i < 0 ? "" : coop_rec_nick_at((u32)i); }
+// the record of a player as a BINARY string (zero bytes inside); "" = none
+static luabind::internal_string coop_rec_get(LPCSTR nick)
+{
+	xr_vector<u8> v;
+	if (!nick || !coop_rec_data(nick, v) || v.empty())
+		return luabind::internal_string();
+	return luabind::internal_string(reinterpret_cast<const char*>(v.data()), v.size());
+}
+static bool coop_rec_put(LPCSTR nick, const luabind::internal_string& blob, bool locked)
+{
+	return coop_rec_put_data(nick, reinterpret_cast<const u8*>(blob.data()), blob.size(), locked);
+}
+static int coop_rec_snapshot() { return (int)coop_rec_snapshot_now(true); }
+static void coop_rec_clear() { coop_rec_clear_all(); }
+// "ok: ..." or "bad: reason"
+static luabind::internal_string coop_rec_check_lua(LPCSTR nick, const luabind::internal_string& blob)
+{
+	char t[240];
+	coop_rec_check(nick, reinterpret_cast<const u8*>(blob.data()), blob.size(), t, sizeof(t));
+	return luabind::internal_string(t);
+}
+static LPCSTR coop_rec_slot() { return coop_rec_get_slot(); }
+
 // COOP: host. Called when a client's message arrives (game_sv_freemp.cpp)
 void coop_deliver_client_lua_message(u16 actor_id, LPCSTR msg)
 {
@@ -1725,6 +1761,14 @@ void CLevel::script_register(lua_State *L)
 		def("coop_broadcast",					coop_broadcast), // COOP
 		def("coop_send_host",					coop_send_host), // COOP
 		def("coop_set_harmless",					coop_set_harmless), // COOP
+		def("coop_rec_count",					coop_rec_count), // COOP: rec3
+		def("coop_rec_nick",					coop_rec_nick), // COOP: rec3
+		def("coop_rec_get",						coop_rec_get), // COOP: rec3
+		def("coop_rec_put",						coop_rec_put), // COOP: rec3
+		def("coop_rec_snapshot",				coop_rec_snapshot), // COOP: rec3
+		def("coop_rec_clear",					coop_rec_clear), // COOP: rec3
+		def("coop_rec_check",					coop_rec_check_lua), // COOP: rec3
+		def("coop_rec_slot",					coop_rec_slot), // COOP: rec3
 
 		def("environment",						environment),
 		

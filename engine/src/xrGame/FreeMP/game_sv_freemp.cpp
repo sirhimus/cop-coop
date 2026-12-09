@@ -820,9 +820,12 @@ void game_sv_freemp::OnEvent(NET_Packet& P, u16 type, u32 time, ClientID sender)
 	}
 }
 
+extern void coop_rec_tick(); // COOP: rec3
 void game_sv_freemp::Update()
 {
 	inherited::Update();
+	if (Phase() == GAME_PHASE_INPROGRESS)
+		coop_rec_tick(); // COOP: rec3 -- keeps the records of the players fresh (one player per step)
 	// COOP: world tick. The solo hero used to drive the world managers (weather, stash manager, surge...) from the first second of the server. He stays offline
 	// now (coop_ghost_online 0), so the host's server loop calls coop_actor.coop_world_tick about 10 times a second, with or without a player actor.
 	{
@@ -1841,6 +1844,8 @@ namespace coop_prec
     {
         char nick[64];
         xr_vector<u8> data;
+        bool locked = false; // COOP: rec3 -- true: a snapshot must not overwrite this record (player offline / came back / read from a save file)
+        u32 client_id = 0; // COOP: rec3 -- connection of the player when the record was taken (0 = unknown)
     };
 
     static xr_vector<held_rec>& held()
@@ -2100,8 +2105,8 @@ namespace coop_prec
         {
             NET_Packet P;
             g->u_EventGen(P, GE_COOP_SET_BODY, own->ID);
-            for (int i = 0; i < 7; ++i)
-                P.w_float(v.body[i]);
+            for (int i = 0; i < 8; ++i)
+                P.w_float(v.body[i]); // COOP: rec3 (the 8th float = bleeding)
             g->u_EventSend(P);
             Msg("* [coop-rec2] %s: body event sent: health=%.3f power=%.3f radiation=%.3f psy=%.3f sleepiness=%.3f satiety=%.3f thirst=%.3f",
                 nick, v.body[0], v.body[1], v.body[2], v.body[3], v.body[4], v.body[5], v.body[6]);
@@ -2234,6 +2239,281 @@ namespace coop_prec
             worst, body_names[worst_i], hv.body[worst_i], cv.body[worst_i]);
     }
 
+    // ---- COOP: rec3 -- the STORE of player records, snapshots and the crash-safe journal file ----------------------------------------------
+    // held() is the store (nick -> record), it lives as long as the process. coop_rec_tick (game thread, called by game_sv_freemp::Update) refreshes the record
+    // of ONE online player per step (round robin), so the cost of a step does not grow with the number of players; every real save refreshes all of them
+    // (Lua save_state -> level.coop_rec_snapshot). After a change the whole store is written to savedgames\coop\_journal.cpj (temp file + rename), so the
+    // records survive a crash of the host. A record is LOCKED when a snapshot must not overwrite it: its player is offline, he came back with a new
+    // connection, or it was read from a save file; rec4 applies it to the returning player and unlocks it.
+    // The server handles the exit of a client in the NETWORK thread: nothing here may run there (and nothing does).
+    static char g_slot[64] = { 0 };
+    static const u32 JMAGIC = 0x314A5043; // "CPJ1"
+
+    static bool coop_host()
+    {
+        return Level().Server && Level().Server->game && smart_cast<game_sv_freemp*>(Level().Server->game) != nullptr;
+    }
+
+    static bool check_text(const char* key, const u8* d, size_t n, char* out, size_t cap)
+    {
+        view v;
+        xr_vector<item_view> items;
+        const char* err = "";
+        if (!parse(d, n, v, items, err))
+        {
+            _snprintf_s(out, cap, _TRUNCATE, "bad: %s", err);
+            return false;
+        }
+        if (key && key[0] && 0 != _stricmp(v.nick, key))
+        {
+            _snprintf_s(out, cap, _TRUNCATE, "bad: the nick inside the record is '%s'", v.nick);
+            return false;
+        }
+        _snprintf_s(out, cap, _TRUNCATE, "ok: alive=%d items=%u money=%d bytes=%u", (v.flags & F_ALIVE) ? 1 : 0, (u32)items.size(), (int)v.money, (u32)n);
+        return true;
+    }
+
+    // ---- the journal file: magic, count, per record (nick, locked, size, bytes), FNV-1a of everything before it
+    static bool journal_write()
+    {
+        xr_vector<held_rec>& h = held();
+        xr_vector<u8> buf;
+        wr w(buf);
+        w.put32(JMAGIC);
+        w.put32((u32)h.size());
+        for (u32 i = 0; i < h.size(); ++i)
+        {
+            w.putstr(h[i].nick);
+            w.put8(h[i].locked ? 1 : 0);
+            w.put32((u32)h[i].data.size());
+            if (!h[i].data.empty())
+                w.raw(h[i].data.data(), h[i].data.size());
+        }
+        w.put32(fnv1a(buf.data(), buf.size()));
+        string_path tmp, fin;
+        FS.update_path(tmp, "$game_saves$", "coop\\_journal.tmp");
+        FS.update_path(fin, "$game_saves$", "coop\\_journal.cpj");
+        IWriter* f = FS.w_open(tmp);
+        if (!f)
+            return false;
+        f->w(buf.data(), (u32)buf.size());
+        FS.w_close(f);
+        if (FS.file_length(tmp) != (int)buf.size())
+            return false; // the temp file is incomplete: the old journal stays
+        FS.file_rename(tmp, fin, true);
+        return true;
+    }
+
+    // throttled: at most one write per 10 s unless forced
+    static void journal_maybe(bool force)
+    {
+        static u32 s_last = 0;
+        static bool s_failed_logged = false;
+        if (!force && Device.dwTimeGlobal - s_last < 10000)
+            return;
+        s_last = Device.dwTimeGlobal;
+        if (!journal_write())
+        {
+            if (!s_failed_logged)
+                Msg("! [coop-rec3] could not write the journal file savedgames\\coop\\_journal.cpj (further failures are not logged)");
+            s_failed_logged = true;
+        }
+    }
+
+    static bool journal_check(char* text, size_t cap)
+    {
+        string_path fin;
+        FS.update_path(fin, "$game_saves$", "coop\\_journal.cpj");
+        IReader* r = FS.r_open(fin);
+        if (!r)
+        {
+            _snprintf_s(text, cap, _TRUNCATE, "no journal file");
+            return false;
+        }
+        xr_vector<u8> buf;
+        const u8* p = static_cast<const u8*>(r->pointer());
+        buf.assign(p, p + r->length());
+        FS.r_close(r);
+        if (buf.size() < 12)
+        {
+            _snprintf_s(text, cap, _TRUNCATE, "too short (%u bytes)", (u32)buf.size());
+            return false;
+        }
+        u32 stored = 0;
+        memcpy(&stored, buf.data() + buf.size() - 4, 4);
+        if (stored != fnv1a(buf.data(), buf.size() - 4))
+        {
+            _snprintf_s(text, cap, _TRUNCATE, "hash mismatch (file damaged), %u bytes", (u32)buf.size());
+            return false;
+        }
+        rd q(buf.data(), buf.size() - 4);
+        if (q.get32() != JMAGIC)
+        {
+            _snprintf_s(text, cap, _TRUNCATE, "bad magic");
+            return false;
+        }
+        const u32 count = q.get32();
+        u32 good = 0, bad = 0;
+        for (u32 i = 0; i < count && !q.bad; ++i)
+        {
+            char nick[128];
+            if (!q.getstr(nick, sizeof(nick)))
+                break;
+            q.get8();
+            const u32 sz = q.get32();
+            const u8* rec = q.take(sz);
+            if (!rec)
+                break;
+            char t[200];
+            if (check_text(nick, rec, sz, t, sizeof(t)))
+                ++good;
+            else
+                ++bad;
+            Msg("*   [coop-rec3] journal record %s: %s", nick, t);
+        }
+        if (q.bad)
+        {
+            _snprintf_s(text, cap, _TRUNCATE, "file structure is broken");
+            return false;
+        }
+        _snprintf_s(text, cap, _TRUNCATE, "ok: %u bytes, records=%u good=%u bad=%u", (u32)buf.size(), count, good, bad);
+        return bad == 0;
+    }
+
+    // ---- snapshots
+    struct snap_scan
+    {
+        int only; // -2 = only list who is online, -1 = refresh every player, >= 0 = refresh only the player with this index among the online ones
+        bool refresh;
+        u32 updated, created, kept_locked, not_ready, failed, items;
+        struct nick_t { char s[64]; };
+        xr_vector<nick_t> online;
+        snap_scan(int o, bool r) : only(o), refresh(r), updated(0), created(0), kept_locked(0), not_ready(0), failed(0), items(0) {}
+        void operator()(IClient* client)
+        {
+            xrClientData* cl = static_cast<xrClientData*>(client);
+            if (!cl || !cl->ps || !cl->flags.bConnected)
+                return;
+            const char* nick = cl->ps->getName();
+            if (!nick || !nick[0] || xr_strlen(nick) > 60)
+                return;
+            const int my = (int)online.size();
+            nick_t nt;
+            strncpy_s(nt.s, sizeof(nt.s), nick, _TRUNCATE);
+            online.push_back(nt);
+            if (only == -2 || (only >= 0 && my != only))
+                return;
+            // not an actor yet (connecting, spectator) or his object is not created on the host yet: keep what we hold
+            if (!cl->owner || !smart_cast<CSE_ALifeCreatureActor*>(cl->owner) || !Level().Objects.net_Find(cl->owner->ID))
+            {
+                ++not_ready;
+                return;
+            }
+            held_rec* h = held_find(nick);
+            const u32 cid = cl->ID.value();
+            if (h && !h->locked && h->client_id && h->client_id != cid)
+            {
+                h->locked = true;
+                Msg("* [coop-rec3] %s came back with a new connection: his held record is LOCKED (kept as it was)", nick);
+            }
+            if (h && h->locked)
+            {
+                ++kept_locked;
+                return;
+            }
+            xr_vector<u8> rec;
+            stats st;
+            if (!build(cl, rec, st, refresh))
+            {
+                ++failed;
+                return;
+            }
+            if (!h)
+            {
+                held_rec nh;
+                strncpy_s(nh.nick, sizeof(nh.nick), nick, _TRUNCATE);
+                held().push_back(nh);
+                h = held_find(nick);
+                ++created;
+                Msg("* [coop-rec3] first record of %s: %u bytes, %u items", nick, st.bytes, st.items);
+            }
+            h->data.swap(rec);
+            h->client_id = cid;
+            ++updated;
+            items += st.items;
+        }
+    };
+
+    // a record whose player is not connected is locked (his last snapshot is what the save keeps for him)
+    static void lock_offline(const snap_scan& s)
+    {
+        xr_vector<held_rec>& h = held();
+        for (u32 i = 0; i < h.size(); ++i)
+        {
+            if (h[i].locked)
+                continue;
+            bool on = false;
+            for (u32 j = 0; j < s.online.size(); ++j)
+            {
+                if (0 == _stricmp(s.online[j].s, h[i].nick))
+                {
+                    on = true;
+                    break;
+                }
+            }
+            if (!on)
+            {
+                h[i].locked = true;
+                Msg("* [coop-rec3] %s is not connected: his held record is LOCKED (%u bytes)", h[i].nick, (u32)h[i].data.size());
+            }
+        }
+    }
+
+    // COOP-DIAG TEMP rec3: timing of the snapshot passes (the first ones, every slow one and every big inventory)
+    static void report(const snap_scan& s, CTimer& tm, const char* what)
+    {
+        static u32 s_passes = 0;
+        ++s_passes;
+        const float ms = tm.GetElapsed_sec() * 1000.f;
+        if (s_passes <= 6 || ms > 5.f || s.failed || s.items >= 100)
+            Msg("* [coop-rec3] %s pass #%u: online=%u updated=%u new=%u locked=%u not_ready=%u failed=%u items=%u time=%.3f ms",
+                what, s_passes, (u32)s.online.size(), s.updated, s.created, s.kept_locked, s.not_ready, s.failed, s.items, ms);
+    }
+
+    // every online player (a real save). Returns the number of records refreshed.
+    static u32 snapshot_all(bool refresh)
+    {
+        if (!coop_host())
+            return 0;
+        CTimer tm;
+        tm.Start();
+        snap_scan s(-1, refresh);
+        Level().Server->ForEachClientDo(s);
+        lock_offline(s);
+        report(s, tm, "full");
+        journal_maybe(true);
+        return s.updated;
+    }
+
+    // ONE online player (round robin). Returns the number of online players.
+    static u32 snapshot_step()
+    {
+        static u32 s_cursor = 0;
+        CTimer tm;
+        tm.Start();
+        snap_scan who(-2, false);
+        Level().Server->ForEachClientDo(who);
+        lock_offline(who);
+        const u32 n = (u32)who.online.size();
+        if (!n)
+            return 0;
+        snap_scan s((int)(s_cursor++ % n), true);
+        Level().Server->ForEachClientDo(s);
+        report(s, tm, "step");
+        if (s.updated || s.created)
+            journal_maybe(false);
+        return n;
+    }
 } // namespace coop_prec
 
 // COOP-DIAG TEMP rec1: console command coop_record_test [nick] (host only). Builds the record of every connected player (or of one nick) in memory,
@@ -2350,7 +2630,11 @@ void coop_record_apply_cmd(LPCSTR args)
         Msg("! [coop-rec2] unknown part list '%s' (use items,money,pos,body,slot or all). Nothing changed.", parts);
         return;
     }
-    coop_prec::apply_record(cl, h->data.data(), h->data.size(), m);
+    if (coop_prec::apply_record(cl, h->data.data(), h->data.size(), m)) // COOP: rec3 -- an applied record is the player's own again: unlock it
+    {
+        h->locked = false;
+        h->client_id = cl->ID.value();
+    }
 }
 
 // COOP-DIAG TEMP rec2: coop_record_compare [nick] (host only): the held record against the player's current state. Changes nothing.
@@ -2398,4 +2682,136 @@ void coop_body_dump_cmd(LPCSTR args)
     Msg("* [coop-body] local actor %s: health=%.3f power=%.3f radiation=%.3f psy=%.3f sleepiness=%.3f satiety=%.3f thirst=%.3f bleeding=%.3f money=%u active_slot=%u pos=(%.1f %.1f %.1f)",
         a->Name(), c.GetHealth(), c.GetPower(), c.GetRadiation(), c.GetPsy(), c.GetSleepiness(), c.GetSatiety(), c.GetThirst(), c.BleedingSpeed(),
         (u32)a->get_money(), (u32)a->inventory().GetActiveSlot(), p.x, p.y, p.z);
+}
+
+// ---- COOP: rec3 -- entry points for the engine and for Lua (host only; on a client and in solo they do nothing) ----------------------------------
+int g_coop_rec_period = 20; // COOP: rec3 -- seconds between full rounds of snapshots (one player per step); 0 = off. Console: coop_rec_period
+
+// called by game_sv_freemp::Update (game thread)
+void coop_rec_tick()
+{
+    static u32 s_next = 0;
+    if (g_coop_rec_period <= 0 || Device.dwTimeGlobal < s_next || !coop_prec::coop_host())
+        return;
+    const u32 n = coop_prec::snapshot_step();
+    u32 gap = (u32)(g_coop_rec_period < 5 ? 5 : g_coop_rec_period) * 1000u / (n ? n : 1);
+    if (gap < 1000)
+        gap = 1000;
+    s_next = Device.dwTimeGlobal + gap;
+}
+
+bool coop_rec_is_host() { return coop_prec::coop_host(); }
+
+u32 coop_rec_n() { return coop_prec::coop_host() ? (u32)coop_prec::held().size() : 0; }
+
+LPCSTR coop_rec_nick_at(u32 i)
+{
+    xr_vector<coop_prec::held_rec>& h = coop_prec::held();
+    return (coop_prec::coop_host() && i < h.size()) ? h[i].nick : "";
+}
+
+bool coop_rec_data(LPCSTR nick, xr_vector<u8>& out)
+{
+    out.clear();
+    if (!coop_prec::coop_host() || !nick)
+        return false;
+    coop_prec::held_rec* h = coop_prec::held_find(nick);
+    if (!h || h->data.empty())
+        return false;
+    out = h->data;
+    return true;
+}
+
+// refreshes every online player (called before the records are copied into a save). Returns how many records were refreshed.
+u32 coop_rec_snapshot_now(bool refresh) { return coop_prec::snapshot_all(refresh); }
+
+void coop_rec_clear_all()
+{
+    if (coop_prec::coop_host())
+        coop_prec::held().clear();
+}
+
+// puts a record into the store (read from a save file): it is checked first (hash, format, the nick inside must be the key)
+bool coop_rec_put_data(LPCSTR nick, const u8* d, size_t n, bool locked)
+{
+    if (!coop_prec::coop_host() || !nick || !nick[0] || xr_strlen(nick) > 60 || !d || !n)
+        return false;
+    char t[200];
+    if (!coop_prec::check_text(nick, d, n, t, sizeof(t)))
+    {
+        Msg("! [coop-rec3] the record of %s was refused: %s", nick, t);
+        return false;
+    }
+    coop_prec::held_rec* h = coop_prec::held_find(nick);
+    if (!h)
+    {
+        coop_prec::held_rec nh;
+        strncpy_s(nh.nick, sizeof(nh.nick), nick, _TRUNCATE);
+        coop_prec::held().push_back(nh);
+        h = coop_prec::held_find(nick);
+    }
+    h->data.assign(d, d + n);
+    h->locked = locked;
+    h->client_id = 0;
+    return true;
+}
+
+bool coop_rec_check(LPCSTR nick, const u8* d, size_t n, char* text, size_t cap)
+{
+    return coop_prec::check_text(nick, d, n, text, cap);
+}
+
+void coop_rec_set_slot(LPCSTR slot) { strncpy_s(coop_prec::g_slot, sizeof(coop_prec::g_slot), slot ? slot : "", _TRUNCATE); }
+LPCSTR coop_rec_get_slot() { return coop_prec::g_slot; }
+
+// COOP-DIAG TEMP rec3: coop_rec_store [list | clear | unlock <nick> | journal] (host only)
+void coop_rec_store_cmd(LPCSTR args)
+{
+    if (!coop_prec::coop_host())
+    {
+        Msg("! [coop-rec3] only the coop host has a store of records");
+        return;
+    }
+    string64 cmd, nick;
+    cmd[0] = 0;
+    nick[0] = 0;
+    if (args)
+        sscanf(args, "%63s %63s", cmd, nick);
+    xr_vector<coop_prec::held_rec>& h = coop_prec::held();
+    if (!cmd[0] || 0 == _stricmp(cmd, "list"))
+    {
+        Msg("* [coop-rec3] store: %u records, period=%d s", (u32)h.size(), g_coop_rec_period);
+        for (u32 i = 0; i < h.size(); ++i)
+        {
+            char t[200];
+            coop_prec::check_text(h[i].nick, h[i].data.data(), h[i].data.size(), t, sizeof(t));
+            Msg("*   %s: %s, %s, conn=%u", h[i].nick, h[i].locked ? "LOCKED" : "live", t, h[i].client_id);
+        }
+    }
+    else if (0 == _stricmp(cmd, "clear"))
+    {
+        h.clear();
+        Msg("* [coop-rec3] the store is empty now");
+    }
+    else if (0 == _stricmp(cmd, "unlock"))
+    {
+        coop_prec::held_rec* r = nick[0] ? coop_prec::held_find(nick) : nullptr;
+        if (!r)
+        {
+            Msg("! [coop-rec3] no record for '%s' (usage: coop_rec_store unlock <nick>)", nick);
+            return;
+        }
+        r->locked = false;
+        r->client_id = 0;
+        Msg("* [coop-rec3] %s: unlocked, the next snapshot will overwrite the record", r->nick);
+    }
+    else if (0 == _stricmp(cmd, "journal"))
+    {
+        const bool wrote = coop_prec::journal_write();
+        char t[300];
+        const bool ok = coop_prec::journal_check(t, sizeof(t));
+        Msg("* [coop-rec3] journal: written=%d, read back: %s (%s)", wrote ? 1 : 0, ok ? "OK" : "PROBLEM", t);
+    }
+    else
+        Msg("! [coop-rec3] usage: coop_rec_store [list | clear | unlock <nick> | journal]");
 }

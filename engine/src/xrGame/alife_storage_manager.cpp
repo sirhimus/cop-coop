@@ -288,3 +288,96 @@ void coop_save_test_cmd(LPCSTR args)
     FS.update_path(full, "$game_saves$", file);
     Msg("* [coop-save0] lua file:  %s exists=%d size=%d", full, FS.exist(full) ? 1 : 0, FS.file_length(full));
 }
+
+// COOP: rec3 -- the coop save. Used by F5 / the Save dialog / "save <name>" on the host (see CCC_ALifeSave) and by the command coop_save.
+// Saves the world AND the records of the players (the Lua module coop_saves puts them into the .scop_data) into savedgames\coop\<name>.scop + .scop_data.
+// The solo "Continue" save (g_last_saved_game) is left as it was. Returns 0 = this machine is not a coop host with A-Life (nothing done), 1 = saved, -1 = failed.
+// out_name (string64) receives the slot name that was used.
+extern bool coop_rec_is_host();
+extern void coop_rec_set_slot(LPCSTR slot);
+extern u32 coop_rec_n();
+
+int coop_save_do(LPCSTR args, LPSTR out_name)
+{
+    out_name[0] = 0;
+    CALifeSimulator* sim = ai().get_alife();
+    if (!sim || !coop_rec_is_host())
+        return 0;
+
+    // the name: latin letters, digits, '_' and '-' (a space becomes '_'); an empty name is the quick save
+    string64 name = {};
+    u32 n = 0;
+    bool had_text = false;
+    for (LPCSTR p = args; p && *p && n < 40; ++p)
+    {
+        const char c = *p;
+        if (c > ' ')
+            had_text = true;
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')
+            name[n++] = c;
+        else if (c >= 'A' && c <= 'Z')
+            name[n++] = (char)(c - 'A' + 'a');
+        else if (c == ' ' && n && name[n - 1] != '_')
+            name[n++] = '_';
+    }
+    while (n && name[n - 1] == '_')
+        name[--n] = 0;
+    if (!n)
+    {
+        if (had_text)
+        {
+            Msg("! [coop-save] the slot name needs latin letters, digits, _ or - : '%s'", args);
+            return -1;
+        }
+        xr_strcpy(name, "quicksave");
+        n = 9;
+    }
+    strncpy_s(out_name, 64, name, _TRUNCATE);
+
+    string128 rel_noext, rel;
+    xr_strconcat(rel_noext, "coop\\", name);
+    xr_strconcat(rel, rel_noext, IXRAY_DEF_SAVE_EXTENSION);
+    string_path full;
+    FS.update_path(full, "$game_saves$", rel);
+    VerifyPath(full); // creates savedgames\coop: the save transaction does not create folders
+
+    string_path keep_last;
+    xr_strcpy(keep_last, g_last_saved_game);
+    coop_rec_set_slot(name);
+    Msg("* [coop-save] saving the world and %u player record(s) as '%s' ...", coop_rec_n(), rel_noext);
+    NET_Packet P;
+    P.w_begin(M_SAVE_GAME);
+    P.w_stringZ(rel_noext);
+    P.w_u8(0);
+    u16 type = 0;
+    P.r_begin(type);
+    sim->save(P);
+    const bool ok = sim->last_save_succeeded();
+    coop_rec_set_slot("");
+    xr_strcpy(g_last_saved_game, keep_last); // CALifeStorageManager::save made this slot the solo "Continue" save: undo that
+
+    if (!ok)
+    {
+        Msg("! [coop-save] the save FAILED (see the lines above)");
+        return -1;
+    }
+    string128 file;
+    xr_strconcat(file, rel_noext, IXRAY_DEF_SAVE_EXTENSION, "_data");
+    string_path full_data;
+    FS.update_path(full_data, "$game_saves$", file);
+    Msg("* [coop-save] saved: %s (%d bytes) + %s (%d bytes)", full, FS.file_length(full), full_data, FS.file_length(full_data));
+    luabind::functor<bool> verify;
+    if (ai().script_engine().functor("coop_saves.verify", verify))
+        Msg("* [coop-save] read-back check of the file: %s (details in userdata\\logs\\coop_lua.log)", verify((LPCSTR)rel) ? "OK" : "PROBLEM");
+    else
+        Msg("! [coop-save] the Lua module coop_saves is not loaded: the players are NOT in this save");
+    return 1;
+}
+
+// console command coop_save [name]
+void coop_save_cmd(LPCSTR args)
+{
+    string64 nm;
+    if (0 == coop_save_do(args, nm))
+        Msg("! [coop-save] only the coop host (with A-Life) can save");
+}

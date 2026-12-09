@@ -238,6 +238,12 @@ void CLevel::IR_OnKeyboardPress	(int key)
 		
 	}
 
+	// COOP: rec3 -- F5 on the coop HOST: the "save" command saves the world and the players into savedgames\coop
+	if (_curr == kQUICK_SAVE && !IsGameTypeSingle() && OnServer())
+	{
+		Console->Execute("save");
+		return;
+	}
 	if(_curr == kQUICK_SAVE && IsGameTypeSingle())
 	{
 		Console->Execute			("save");

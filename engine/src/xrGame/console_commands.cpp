@@ -530,6 +530,40 @@ public:
         // COP_ENGINE_PATCH: COP-ENG-185 - autosave/menu/console saves must not capture transient sleep.
         if (cop_sleep::active()) return;
 
+		// COOP: rec3 -- in a coop game F5 / the Save dialog / "save <name>" on the HOST save the world and the players into savedgames\coop\<name>.
+		// A client (or anybody without A-Life) gets the old message.
+		if (!IsGameTypeSingle())
+		{
+			extern int coop_save_do(LPCSTR args, LPSTR out_name);
+			string64 coop_name;
+			const int coop_r = coop_save_do(args, coop_name);
+			if (coop_r == 0)
+				Msg("for single-mode only");
+			else if (CurrentGameUI())
+			{
+				if (coop_r > 0)
+				{
+					if (EngineExternal()[EEngineExternalUI::UseSavedGameStatic])
+					{
+						SDrawStaticStruct* coop_s = CurrentGameUI()->AddCustomStatic("game_saved", true, 3.0f);
+						if (coop_s)
+						{
+							string256 coop_text;
+							xr_strconcat(coop_text, g_pStringTable->translate("st_game_saved").c_str(), ": ", coop_name);
+							coop_s->wnd()->TextItemControl()->SetText(coop_text);
+						}
+					}
+				}
+				else
+				{
+					SDrawStaticStruct* coop_s = CurrentGameUI()->AddCustomStatic("game_saved", true, 6.0f);
+					if (coop_s)
+						coop_s->wnd()->TextItemControl()->SetTextST("st_pf_save_failed");
+				}
+			}
+			return;
+		}
+
 
 #if 0
 		if (!Level().autosave_manager().ready_for_autosave()) {
@@ -2473,6 +2507,9 @@ extern void coop_record_hold_cmd(LPCSTR args); // COOP-DIAG TEMP rec2
 extern void coop_record_apply_cmd(LPCSTR args); // COOP-DIAG TEMP rec2
 extern void coop_record_compare_cmd(LPCSTR args); // COOP-DIAG TEMP rec2
 extern void coop_body_dump_cmd(LPCSTR args); // COOP-DIAG TEMP rec2
+extern void coop_save_cmd(LPCSTR args); // COOP: rec3 (feature)
+extern void coop_rec_store_cmd(LPCSTR args); // COOP-DIAG TEMP rec3
+extern int g_coop_rec_period; // COOP: rec3
 class CCC_CoopSeatNext : public IConsole_Command {
 public:
 	CCC_CoopSeatNext(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
@@ -2548,6 +2585,22 @@ public:
 	virtual void Save(IWriter* F) {}
 	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP diagnostics: log the body values of the local actor of THIS machine"); }
 };
+// COOP: rec3: coop_save [name] (host only): the same as F5 / "save <name>" in a coop game: saves the world AND the players into savedgames\coop\<name> (default: quicksave)
+class CCC_CoopSave : public IConsole_Command {
+public:
+	CCC_CoopSave(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+	virtual void Execute(LPCSTR args) { coop_save_cmd(args); }
+	virtual void Save(IWriter* F) {}
+	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP (host only): save the world and the players into savedgames\\coop\\<name>; F5 and 'save <name>' do the same in a coop game"); }
+};
+// COOP-DIAG TEMP rec3: coop_rec_store [list | clear | unlock <nick> | journal] (host only)
+class CCC_CoopRecStore : public IConsole_Command {
+public:
+	CCC_CoopRecStore(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; bLowerCaseArgs = FALSE; }
+	virtual void Execute(LPCSTR args) { coop_rec_store_cmd(args); }
+	virtual void Save(IWriter* F) {}
+	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP diagnostics (host only): list | clear | unlock <nick> | journal  - the store of player records"); }
+};
 // COOP-DIAG TEMP rt1: coop_item_roundtrip <section> [nick] (host only): CHANGES the inventory, recreates one item from its own net record (see game_sv_freemp.cpp)
 class CCC_CoopItemRoundtrip : public IConsole_Command {
 public:
@@ -2573,6 +2626,9 @@ void CCC_RegisterCommands()
 	CMD1(CCC_CoopRecordApply, "coop_record_apply"); // COOP-DIAG TEMP rec2
 	CMD1(CCC_CoopRecordCompare, "coop_record_compare"); // COOP-DIAG TEMP rec2
 	CMD1(CCC_CoopBodyDump, "coop_body_dump"); // COOP-DIAG TEMP rec2
+	CMD1(CCC_CoopSave, "coop_save"); // COOP: rec3 (feature)
+	CMD1(CCC_CoopRecStore, "coop_rec_store"); // COOP-DIAG TEMP rec3
+	CMD4(CCC_Integer, "coop_rec_period", &g_coop_rec_period, 0, 300); // COOP: rec3 -- seconds between rounds of player snapshots, 0 = off
 	// COP_ENGINE_PATCH: COP-ENG-212 - client setting is available in MASTER_GOLD too.
 	CMD3(CCC_Mask, "g_3d_pda", &psPda3D, 1);
     CMD4(CCC_Float, "g_pda_zoom", &psPdaReadZoom, 1.f, 2.f); // COP_ENGINE_PATCH: COP-ENG-215

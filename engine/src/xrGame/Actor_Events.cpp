@@ -304,9 +304,9 @@ void CActor::OnEvent(NET_Packet& P, u16 type)
 		}break;
 	case GE_COOP_SET_BODY: // COOP: rec2 -- body values from a saved player record; runs on every machine (on the owner and on every copy of this actor)
 		{
-			float cv[7];
+			float cv[8]; // COOP: rec3 (the 8th value is the bleeding of the record)
 			bool cok = true;
-			for (int ci = 0; ci < 7; ++ci)
+			for (int ci = 0; ci < 8; ++ci)
 			{
 				P.r_float(cv[ci]);
 				if (!_valid(cv[ci]))
@@ -325,6 +325,12 @@ void CActor::OnEvent(NET_Packet& P, u16 type)
 			cc.ChangeSleepiness(cv[4] - cc.GetSleepiness());
 			cc.ChangeSatiety(cv[5] - cc.GetSatiety());
 			cc.ChangeThirst(cv[6] - cc.GetThirst());
+			// COOP: rec3 -- the record had no bleeding: close the wounds (otherwise the bleeding of the moment before the apply stays)
+			if (!(cv[7] > 0.001f))
+			{
+				cc.ClearWounds();
+				ClearBloodWounds();
+			}
 			Msg("* [coop-rec2] body set on this machine (local=%d): health=%.3f power=%.3f radiation=%.3f psy=%.3f sleepiness=%.3f satiety=%.3f thirst=%.3f", Local() ? 1 : 0, cv[0], cv[1], cv[2], cv[3], cv[4], cv[5], cv[6]); // COOP-DIAG TEMP rec2
 		}break;
 	case GEG_PLAYER_ATTACH_HOLDER:
