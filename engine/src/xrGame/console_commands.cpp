@@ -2469,6 +2469,10 @@ extern void coop_save_test_cmd(LPCSTR args); // COOP-DIAG TEMP save0
 extern void coop_save_players_cmd(LPCSTR args); // COOP-DIAG TEMP save1a
 extern void coop_item_roundtrip_cmd(LPCSTR args); // COOP-DIAG TEMP rt1
 extern void coop_record_test_cmd(LPCSTR args); // COOP-DIAG TEMP rec1
+extern void coop_record_hold_cmd(LPCSTR args); // COOP-DIAG TEMP rec2
+extern void coop_record_apply_cmd(LPCSTR args); // COOP-DIAG TEMP rec2
+extern void coop_record_compare_cmd(LPCSTR args); // COOP-DIAG TEMP rec2
+extern void coop_body_dump_cmd(LPCSTR args); // COOP-DIAG TEMP rec2
 class CCC_CoopSeatNext : public IConsole_Command {
 public:
 	CCC_CoopSeatNext(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
@@ -2515,6 +2519,35 @@ public:
 	virtual void Save(IWriter* F) {}
 	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP diagnostics (host only): build the save record of every player (or one nick) in memory, parse it back and compare"); }
 };
+// COOP-DIAG TEMP rec2: coop_record_hold [nick], coop_record_apply <nick|-> [parts], coop_record_compare [nick] (host only), coop_body_dump (any machine); see game_sv_freemp.cpp
+class CCC_CoopRecordHold : public IConsole_Command {
+public:
+	CCC_CoopRecordHold(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; bLowerCaseArgs = FALSE; }
+	virtual void Execute(LPCSTR args) { coop_record_hold_cmd(args); }
+	virtual void Save(IWriter* F) {}
+	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP diagnostics (host only): remember the current save record of every player (or one nick) in memory"); }
+};
+class CCC_CoopRecordApply : public IConsole_Command {
+public:
+	CCC_CoopRecordApply(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; bLowerCaseArgs = FALSE; }
+	virtual void Execute(LPCSTR args) { coop_record_apply_cmd(args); }
+	virtual void Save(IWriter* F) {}
+	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP diagnostics (host only): CHANGES a player: apply the held record; usage: coop_record_apply <nick|-> [items,money,pos,body,slot|all]"); }
+};
+class CCC_CoopRecordCompare : public IConsole_Command {
+public:
+	CCC_CoopRecordCompare(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; bLowerCaseArgs = FALSE; }
+	virtual void Execute(LPCSTR args) { coop_record_compare_cmd(args); }
+	virtual void Save(IWriter* F) {}
+	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP diagnostics (host only): compare the held record with the current state of a player"); }
+};
+class CCC_CoopBodyDump : public IConsole_Command {
+public:
+	CCC_CoopBodyDump(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+	virtual void Execute(LPCSTR args) { coop_body_dump_cmd(args); }
+	virtual void Save(IWriter* F) {}
+	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP diagnostics: log the body values of the local actor of THIS machine"); }
+};
 // COOP-DIAG TEMP rt1: coop_item_roundtrip <section> [nick] (host only): CHANGES the inventory, recreates one item from its own net record (see game_sv_freemp.cpp)
 class CCC_CoopItemRoundtrip : public IConsole_Command {
 public:
@@ -2536,6 +2569,10 @@ void CCC_RegisterCommands()
 	CMD1(CCC_CoopSavePlayers, "coop_save_players"); // COOP-DIAG TEMP save1a
 	CMD1(CCC_CoopItemRoundtrip, "coop_item_roundtrip"); // COOP-DIAG TEMP rt1
 	CMD1(CCC_CoopRecordTest, "coop_record_test"); // COOP-DIAG TEMP rec1
+	CMD1(CCC_CoopRecordHold, "coop_record_hold"); // COOP-DIAG TEMP rec2
+	CMD1(CCC_CoopRecordApply, "coop_record_apply"); // COOP-DIAG TEMP rec2
+	CMD1(CCC_CoopRecordCompare, "coop_record_compare"); // COOP-DIAG TEMP rec2
+	CMD1(CCC_CoopBodyDump, "coop_body_dump"); // COOP-DIAG TEMP rec2
 	// COP_ENGINE_PATCH: COP-ENG-212 - client setting is available in MASTER_GOLD too.
 	CMD3(CCC_Mask, "g_3d_pda", &psPda3D, 1);
     CMD4(CCC_Float, "g_pda_zoom", &psPdaReadZoom, 1.f, 2.f); // COP_ENGINE_PATCH: COP-ENG-215

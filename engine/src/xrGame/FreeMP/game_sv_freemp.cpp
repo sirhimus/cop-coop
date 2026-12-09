@@ -1835,6 +1835,405 @@ namespace coop_prec
         const bool refused = !parse(broken.data(), broken.size(), v2, items2, err2);
         Msg("* [coop-rec1] player %s: damaged copy refused=%d (%s)", nick, refused ? 1 : 0, err2 ? err2 : "accepted!");
     }
+    // ---- COOP: rec2 -- APPLY a record to a connected player (host only) ------------------------------------------------------------------
+    // All checks run BEFORE anything is destroyed: a refused record changes nothing. Items are replaced as a whole (what is not in the record is removed).
+    struct held_rec
+    {
+        char nick[64];
+        xr_vector<u8> data;
+    };
+
+    static xr_vector<held_rec>& held()
+    {
+        static xr_vector<held_rec> h;
+        return h;
+    }
+
+    static held_rec* held_find(const char* nick)
+    {
+        xr_vector<held_rec>& h = held();
+        for (u32 i = 0; i < h.size(); ++i)
+            if (0 == _stricmp(h[i].nick, nick))
+                return &h[i];
+        return nullptr;
+    }
+
+    enum { AP_ITEMS = 1, AP_MONEY = 2, AP_POS = 4, AP_BODY = 8, AP_SLOT = 16, AP_ALL = 31 };
+
+    static u32 parse_parts(const char* s)
+    {
+        if (!s || !s[0])
+            return AP_ALL;
+        u32 m = 0;
+        if (strstr(s, "all")) m |= AP_ALL;
+        if (strstr(s, "items")) m |= AP_ITEMS;
+        if (strstr(s, "money")) m |= AP_MONEY;
+        if (strstr(s, "pos")) m |= AP_POS;
+        if (strstr(s, "body")) m |= AP_BODY;
+        if (strstr(s, "slot")) m |= AP_SLOT;
+        return m;
+    }
+
+    struct finder
+    {
+        const char* nick;
+        ClientID host;
+        xrClientData* found;
+        void operator()(IClient* client)
+        {
+            xrClientData* cl = static_cast<xrClientData*>(client);
+            if (!cl || !cl->ps || !cl->owner || found)
+                return;
+            if (nick[0] ? (0 == _stricmp(cl->ps->getName(), nick)) : (cl->ID == host))
+                found = cl;
+        }
+    };
+
+    // empty nick = the host player
+    static xrClientData* find_player(const char* nick)
+    {
+        IClient* sc = Level().Server ? Level().Server->GetServerClient() : nullptr;
+        if (!sc)
+            return nullptr;
+        finder f = { nick, sc->ID, nullptr };
+        Level().Server->ForEachClientDo(f);
+        return f.found;
+    }
+
+    static bool blob_section(const item_view& it, string64& nm)
+    {
+        nm[0] = 0;
+        auto in = std::make_unique<NET_Packet>();
+        if (it.size > sizeof(in->B.data))
+            return false;
+        CopyMemory(in->B.data, it.blob, it.size);
+        in->B.count = it.size;
+        u16 skip;
+        in->r_begin(skip);
+        in->r_stringZ(nm);
+        return nm[0] != 0;
+    }
+
+    // every entity of the tree must be owned by the same client (Process_event_destroy asserts it) and every child id must resolve (a dangling id loops forever)
+    static bool tree_ok(CSE_Abstract* e, xrClientData* owner, u32& below)
+    {
+        if (!e || !e->owner || e->owner != owner)
+            return false;
+        for (u32 i = 0; i < e->children.size(); ++i)
+        {
+            CSE_Abstract* c = Level().Server->ID_to_entity(e->children[i]);
+            if (!c)
+                return false;
+            ++below;
+            if (!tree_ok(c, owner, below))
+                return false;
+        }
+        return true;
+    }
+
+    static bool apply_record(xrClientData* cl, const u8* d, size_t n, u32 parts)
+    {
+        const char* nick = cl->ps->getName();
+        view v;
+        xr_vector<item_view> items;
+        const char* err = nullptr;
+        if (!parse(d, n, v, items, err))
+        {
+            Msg("! [coop-rec2] %s: the record is refused: %s. Nothing changed.", nick, err ? err : "?");
+            return false;
+        }
+        if (0 != _stricmp(v.nick, nick))
+        {
+            Msg("! [coop-rec2] the record belongs to '%s', not to '%s'. Nothing changed.", v.nick, nick);
+            return false;
+        }
+        if (!(v.flags & F_ALIVE))
+        {
+            Msg("! [coop-rec2] %s: the record is of a dead player. Nothing changed.", nick);
+            return false;
+        }
+        IClient* sc = Level().Server ? Level().Server->GetServerClient() : nullptr;
+        if (!sc || !sc->flags.bLocal)
+        {
+            Msg("! [coop-rec2] no local server client. Nothing changed.");
+            return false;
+        }
+        CSE_Abstract* own = cl->owner;
+        CSE_ALifeCreatureActor* act = smart_cast<CSE_ALifeCreatureActor*>(own);
+        if (!act || !act->g_Alive())
+        {
+            Msg("! [coop-rec2] %s is dead (or has no actor entity). Nothing changed.", nick);
+            return false;
+        }
+        game_sv_GameState* g = Level().Server->game;
+
+        // ---- checks (nothing is changed before all of them pass) ----
+        if (parts & AP_ITEMS)
+        {
+            if (v.flags & F_NESTED_SKIPPED)
+            {
+                Msg("! [coop-rec2] %s: the record has items inside containers that format v1 does not hold; applying the items would destroy them. Nothing changed.", nick);
+                return false;
+            }
+            u32 below = 0;
+            for (u32 i = 0; i < own->children.size(); ++i)
+            {
+                CSE_Abstract* e = Level().Server->ID_to_entity(own->children[i]);
+                if (!e || !tree_ok(e, e->owner, below))
+                {
+                    Msg("! [coop-rec2] %s: an inventory item (id %u) has no owner client or a broken child list, it cannot be destroyed safely. Nothing changed.", nick, (u32)own->children[i]);
+                    return false;
+                }
+            }
+            if (below)
+            {
+                Msg("! [coop-rec2] %s: the player carries %u item(s) inside other items (containers); the record cannot restore them. Nothing changed.", nick, below);
+                return false;
+            }
+            for (size_t i = 0; i < items.size(); ++i)
+            {
+                string64 nm;
+                if (!blob_section(items[i], nm) || !pSettings->section_exist(nm))
+                {
+                    Msg("! [coop-rec2] %s: record item #%u has an unknown section '%s'. Nothing changed.", nick, (u32)i, nm);
+                    return false;
+                }
+            }
+        }
+
+        // ---- items: destroy everything, then create from the record (slots first, then belt, then backpack) ----
+        u32 destroyed = 0, created = 0, failed = 0;
+        if (parts & AP_ITEMS)
+        {
+            xr_vector<u16> old_ids;
+            for (u32 i = 0; i < own->children.size(); ++i)
+                old_ids.push_back(own->children[i]);
+            for (u32 i = 0; i < old_ids.size(); ++i)
+            {
+                CSE_Abstract* e = Level().Server->ID_to_entity(old_ids[i]);
+                if (!e)
+                    continue;
+                NET_Packet P;
+                P.w_begin(M_EVENT);
+                P.w_u32(Device.dwTimeGlobal - 2 * NET_Latency);
+                P.w_u16(GE_DESTROY);
+                P.w_u16(old_ids[i]);
+                Level().Server->Process_event_destroy(P, e->owner->ID, 0, old_ids[i], nullptr);
+                ++destroyed;
+            }
+            for (int pass = 0; pass < 4; ++pass)
+            {
+                for (size_t i = 0; i < items.size(); ++i)
+                {
+                    const item_view& it = items[i];
+                    const int ip = (it.place == 1) ? 0 : (it.place == 2) ? 1 : (it.place == 3) ? 2 : 3;
+                    if (ip != pass)
+                        continue;
+                    auto in = std::make_unique<NET_Packet>();
+                    CopyMemory(in->B.data, it.blob, it.size);
+                    in->B.count = it.size;
+                    u16 skip;
+                    in->r_begin(skip);
+                    string64 nm;
+                    in->r_stringZ(nm);
+                    CSE_Abstract* e2 = g->spawn_begin(nm);
+                    if (!e2)
+                    {
+                        ++failed;
+                        continue;
+                    }
+                    e2->Spawn_Read(*in);
+                    e2->ID = 0xffff;
+                    e2->ID_Parent = own->ID;
+                    e2->ID_Phantom = 0xffff;
+                    e2->RespawnTime = 0;
+                    e2->s_RP = 0xFE;
+                    e2->s_flags.assign(M_SPAWN_OBJECT_LOCAL);
+                    if ((it.flags & IF_WEAPON) && it.chamber > 0)
+                    {
+                        if (CSE_ALifeItemWeapon* sw = smart_cast<CSE_ALifeItemWeapon*>(e2))
+                            sw->a_elapsed = (u16)(it.mag + it.chamber); // the spawn record has no chamber: the engine refills it from the magazine (see rt2)
+                    }
+                    CSE_Abstract* ne = g->spawn_end(e2, sc->ID);
+                    if (ne)
+                        ++created;
+                    else
+                        ++failed;
+                }
+            }
+            Msg("* [coop-rec2] %s: items: destroyed=%u created=%u failed=%u (the record has %u)", nick, destroyed, created, failed, (u32)items.size());
+        }
+
+        // ---- money (the host's player state is the source of truth; every client copies it) ----
+        if (parts & AP_MONEY)
+        {
+            if (game_sv_freemp* fm = smart_cast<game_sv_freemp*>(g))
+            {
+                const s32 before = cl->ps->money_for_round;
+                fm->AddMoneyToPlayer(cl->ps, v.money - before);
+                Msg("* [coop-rec2] %s: money %d -> %d (record %d)", nick, (int)before, (int)cl->ps->money_for_round, (int)v.money);
+            }
+        }
+
+        // ---- position (the same event the engine uses to move a client: GE_MOVE_ACTOR) ----
+        if (parts & AP_POS)
+        {
+            CObject* ao = Level().Objects.net_Find(own->ID);
+            CActor* a = ao ? smart_cast<CActor*>(ao) : nullptr;
+            if (a && a->H_Parent())
+            {
+                Msg("* [coop-rec2] %s: position skipped (the player is attached to something, a car?)", nick);
+            }
+            else
+            {
+                NET_Packet P;
+                g->u_EventGen(P, GE_MOVE_ACTOR, own->ID);
+                P.w_vec3(Fvector().set(v.pos[0], v.pos[1], v.pos[2]));
+                P.w_vec3(Fvector().set(0.f, v.yaw, 0.f));
+                g->u_EventSend(P);
+                Msg("* [coop-rec2] %s: move event sent to (%.1f %.1f %.1f) yaw=%.2f", nick, v.pos[0], v.pos[1], v.pos[2], v.yaw);
+            }
+        }
+
+        // ---- body (new event GE_COOP_SET_BODY, run by the owner client and by every copy) ----
+        if (parts & AP_BODY)
+        {
+            NET_Packet P;
+            g->u_EventGen(P, GE_COOP_SET_BODY, own->ID);
+            for (int i = 0; i < 7; ++i)
+                P.w_float(v.body[i]);
+            g->u_EventSend(P);
+            Msg("* [coop-rec2] %s: body event sent: health=%.3f power=%.3f radiation=%.3f psy=%.3f sleepiness=%.3f satiety=%.3f thirst=%.3f",
+                nick, v.body[0], v.body[1], v.body[2], v.body[3], v.body[4], v.body[5], v.body[6]);
+        }
+
+        // ---- active slot (after the items, the same event the inventory uses) ----
+        if ((parts & AP_SLOT) && v.active_slot != 0xff)
+        {
+            NET_Packet P;
+            g->u_EventGen(P, GEG_PLAYER_ACTIVATE_SLOT, own->ID);
+            P.w_u16((u16)v.active_slot);
+            g->u_EventSend(P);
+            Msg("* [coop-rec2] %s: activate-slot event sent: slot %u", nick, (u32)v.active_slot);
+        }
+        Msg("* [coop-rec2] %s: apply done (parts mask %u). Wait 2-3 s, then run coop_record_compare", nick, parts);
+        return true;
+    }
+
+    struct secname
+    {
+        string64 s;
+    };
+
+    // COOP-DIAG TEMP rec2: the held record against the player's CURRENT state: item by item (section, place, slot, weapon rounds), money, position, body, slot
+    static void compare_one(xrClientData* cl)
+    {
+        const char* nick = cl->ps->getName();
+        held_rec* h = held_find(nick);
+        if (!h)
+        {
+            Msg("! [coop-rec2] compare %s: nothing is held for this nick (run coop_record_hold first)", nick);
+            return;
+        }
+        xr_vector<u8> cur;
+        stats st;
+        if (!build(cl, cur, st, false))
+        {
+            Msg("! [coop-rec2] compare %s: could not build the current record", nick);
+            return;
+        }
+        view hv, cv;
+        xr_vector<item_view> hi, ci;
+        const char* e1 = nullptr;
+        const char* e2 = nullptr;
+        const bool ok1 = parse(h->data.data(), h->data.size(), hv, hi, e1);
+        const bool ok2 = parse(cur.data(), cur.size(), cv, ci, e2);
+        if (!ok1 || !ok2)
+        {
+            Msg("! [coop-rec2] compare %s: parse failed (held: %s, now: %s)", nick, ok1 ? "ok" : (e1 ? e1 : "?"), ok2 ? "ok" : (e2 ? e2 : "?"));
+            return;
+        }
+        xr_vector<secname> hs(hi.size()), cs(ci.size());
+        for (size_t k = 0; k < hi.size(); ++k)
+            if (!blob_section(hi[k], hs[k].s))
+                xr_strcpy(hs[k].s, "?");
+        for (size_t k = 0; k < ci.size(); ++k)
+            if (!blob_section(ci[k], cs[k].s))
+                xr_strcpy(cs[k].s, "?");
+        xr_vector<u8> used(ci.size(), 0), done(hi.size(), 0);
+        u32 exact = 0, differs = 0, missing = 0, extra = 0, shown = 0;
+        for (size_t k = 0; k < hi.size(); ++k)
+        {
+            for (size_t j = 0; j < ci.size(); ++j)
+            {
+                if (used[j] || 0 != xr_strcmp(hs[k].s, cs[j].s))
+                    continue;
+                if (hi[k].place != ci[j].place || hi[k].slot != ci[j].slot || hi[k].mag != ci[j].mag || hi[k].chamber != ci[j].chamber)
+                    continue;
+                used[j] = 1;
+                done[k] = 1;
+                ++exact;
+                break;
+            }
+        }
+        for (size_t k = 0; k < hi.size(); ++k)
+        {
+            if (done[k])
+                continue;
+            size_t found = ci.size();
+            for (size_t j = 0; j < ci.size(); ++j)
+            {
+                if (!used[j] && 0 == xr_strcmp(hs[k].s, cs[j].s))
+                {
+                    found = j;
+                    break;
+                }
+            }
+            if (found == ci.size())
+            {
+                ++missing;
+                if (shown++ < 10)
+                    Msg("! [coop-rec2]   missing now: %s (held place=%u slot=%u)", hs[k].s, (u32)hi[k].place, (u32)hi[k].slot);
+            }
+            else
+            {
+                used[found] = 1;
+                ++differs;
+                if (shown++ < 10)
+                    Msg("! [coop-rec2]   differs: %s held place=%u slot=%u rounds=%u+%u | now place=%u slot=%u rounds=%u+%u", hs[k].s,
+                        (u32)hi[k].place, (u32)hi[k].slot, (u32)hi[k].mag, (u32)hi[k].chamber,
+                        (u32)ci[found].place, (u32)ci[found].slot, (u32)ci[found].mag, (u32)ci[found].chamber);
+            }
+        }
+        for (size_t j = 0; j < ci.size(); ++j)
+        {
+            if (used[j])
+                continue;
+            ++extra;
+            if (shown++ < 10)
+                Msg("! [coop-rec2]   extra now (not in the held record): %s place=%u slot=%u", cs[j].s, (u32)ci[j].place, (u32)ci[j].slot);
+        }
+        const float dx = hv.pos[0] - cv.pos[0], dy = hv.pos[1] - cv.pos[1], dz = hv.pos[2] - cv.pos[2];
+        float worst = 0.f;
+        int worst_i = 0;
+        for (int i = 0; i < 7; ++i)
+        {
+            const float df = fabsf(hv.body[i] - cv.body[i]);
+            if (df > worst)
+            {
+                worst = df;
+                worst_i = i;
+            }
+        }
+        static const char* const body_names[7] = { "health", "power", "radiation", "psy", "sleepiness", "satiety", "thirst" };
+        const bool items_ok = exact == (u32)hi.size() && !differs && !missing && !extra;
+        Msg("* [coop-rec2] compare %s: items held=%u now=%u exact=%u state_differs=%u missing=%u extra=%u => ITEMS %s",
+            nick, (u32)hi.size(), (u32)ci.size(), exact, differs, missing, extra, items_ok ? "PASS" : "DIFF");
+        Msg("* [coop-rec2] compare %s: money held=%d now=%d | active_slot held=%u now=%u | distance %.2f m | body: biggest difference %.3f (%s) held/now=%.3f/%.3f",
+            nick, (int)hv.money, (int)cv.money, (u32)hv.active_slot, (u32)cv.active_slot, sqrtf(dx * dx + dy * dy + dz * dz),
+            worst, body_names[worst_i], hv.body[worst_i], cv.body[worst_i]);
+    }
+
 } // namespace coop_prec
 
 // COOP-DIAG TEMP rec1: console command coop_record_test [nick] (host only). Builds the record of every connected player (or of one nick) in memory,
@@ -1867,4 +2266,136 @@ void coop_record_test_cmd(LPCSTR args)
     } scan = { nick, 0 };
     Level().Server->ForEachClientDo(scan);
     Msg("* [coop-rec1] done: players=%u", scan.players);
+}
+
+// COOP-DIAG TEMP rec2: coop_record_hold [nick] (host only): remembers the current record of every player (or of one nick) in memory. Changes nothing in the game.
+void coop_record_hold_cmd(LPCSTR args)
+{
+    if (!Level().Server)
+    {
+        Msg("! [coop-rec2] only the host can run this");
+        return;
+    }
+    string64 nick;
+    nick[0] = 0;
+    if (args)
+        sscanf(args, "%63s", nick);
+    struct coop_rec2_hold
+    {
+        const char* nick;
+        u32 players;
+        void operator()(IClient* client)
+        {
+            xrClientData* cl = static_cast<xrClientData*>(client);
+            if (!cl || !cl->ps || !cl->owner)
+                return;
+            if (nick[0] && 0 != _stricmp(cl->ps->getName(), nick))
+                return;
+            xr_vector<u8> rec;
+            coop_prec::stats st;
+            if (!coop_prec::build(cl, rec, st, true))
+            {
+                Msg("! [coop-rec2] player %s: could not build the record", cl->ps->getName());
+                return;
+            }
+            coop_prec::held_rec* h = coop_prec::held_find(cl->ps->getName());
+            if (!h)
+            {
+                coop_prec::held_rec nh;
+                xr_strcpy(nh.nick, cl->ps->getName());
+                coop_prec::held().push_back(nh);
+                h = coop_prec::held_find(cl->ps->getName());
+            }
+            h->data = rec;
+            ++players;
+            Msg("* [coop-rec2] held the record of %s: %u bytes, %u items", cl->ps->getName(), st.bytes, st.items);
+        }
+    } scan = { nick, 0 };
+    Level().Server->ForEachClientDo(scan);
+    Msg("* [coop-rec2] hold done: players=%u", scan.players);
+}
+
+// COOP-DIAG TEMP rec2: coop_record_apply <nick|-> [items,money,pos,body,slot|all] (host only). CHANGES the player: replaces his items, money, position, body from the HELD record.
+// nick "-" = the host player. Without parts = all.
+void coop_record_apply_cmd(LPCSTR args)
+{
+    if (!Level().Server)
+    {
+        Msg("! [coop-rec2] only the host can run this");
+        return;
+    }
+    string64 nick, parts;
+    nick[0] = 0;
+    parts[0] = 0;
+    if (!args || sscanf(args, "%63s %63s", nick, parts) < 1 || !nick[0])
+    {
+        Msg("! [coop-rec2] usage: coop_record_apply <nick|-> [items,money,pos,body,slot|all]   (- = the host player; the record must be held first)");
+        return;
+    }
+    xrClientData* cl = coop_prec::find_player(0 == xr_strcmp(nick, "-") ? "" : nick);
+    if (!cl)
+    {
+        Msg("! [coop-rec2] player not found (or has no entity yet). Nothing changed.");
+        return;
+    }
+    coop_prec::held_rec* h = coop_prec::held_find(cl->ps->getName());
+    if (!h)
+    {
+        Msg("! [coop-rec2] nothing is held for %s (run coop_record_hold first). Nothing changed.", cl->ps->getName());
+        return;
+    }
+    const u32 m = coop_prec::parse_parts(parts);
+    if (!m)
+    {
+        Msg("! [coop-rec2] unknown part list '%s' (use items,money,pos,body,slot or all). Nothing changed.", parts);
+        return;
+    }
+    coop_prec::apply_record(cl, h->data.data(), h->data.size(), m);
+}
+
+// COOP-DIAG TEMP rec2: coop_record_compare [nick] (host only): the held record against the player's current state. Changes nothing.
+void coop_record_compare_cmd(LPCSTR args)
+{
+    if (!Level().Server)
+    {
+        Msg("! [coop-rec2] only the host can run this");
+        return;
+    }
+    string64 nick;
+    nick[0] = 0;
+    if (args)
+        sscanf(args, "%63s", nick);
+    struct coop_rec2_cmp
+    {
+        const char* nick;
+        u32 players;
+        void operator()(IClient* client)
+        {
+            xrClientData* cl = static_cast<xrClientData*>(client);
+            if (!cl || !cl->ps || !cl->owner)
+                return;
+            if (nick[0] && 0 != _stricmp(cl->ps->getName(), nick))
+                return;
+            ++players;
+            coop_prec::compare_one(cl);
+        }
+    } scan = { nick, 0 };
+    Level().Server->ForEachClientDo(scan);
+    Msg("* [coop-rec2] compare done: players=%u", scan.players);
+}
+
+// COOP-DIAG TEMP rec2: coop_body_dump (any machine, also a client): what THIS machine's own actor really has. Compare with the host's record of this player.
+void coop_body_dump_cmd(LPCSTR args)
+{
+    CActor* a = smart_cast<CActor*>(Level().CurrentControlEntity());
+    if (!a)
+    {
+        Msg("! [coop-body] no local actor here");
+        return;
+    }
+    CActorCondition& c = a->conditions();
+    const Fvector p = a->Position();
+    Msg("* [coop-body] local actor %s: health=%.3f power=%.3f radiation=%.3f psy=%.3f sleepiness=%.3f satiety=%.3f thirst=%.3f bleeding=%.3f money=%u active_slot=%u pos=(%.1f %.1f %.1f)",
+        a->Name(), c.GetHealth(), c.GetPower(), c.GetRadiation(), c.GetPsy(), c.GetSleepiness(), c.GetSatiety(), c.GetThirst(), c.BleedingSpeed(),
+        (u32)a->get_money(), (u32)a->inventory().GetActiveSlot(), p.x, p.y, p.z);
 }
