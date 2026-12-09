@@ -2468,6 +2468,7 @@ extern void coop_car_dump_cmd(); // COOP-DIAG TEMP svcdiag2
 extern void coop_save_test_cmd(LPCSTR args); // COOP-DIAG TEMP save0
 extern void coop_save_players_cmd(LPCSTR args); // COOP-DIAG TEMP save1a
 extern void coop_item_roundtrip_cmd(LPCSTR args); // COOP-DIAG TEMP rt1
+extern void coop_record_test_cmd(LPCSTR args); // COOP-DIAG TEMP rec1
 class CCC_CoopSeatNext : public IConsole_Command {
 public:
 	CCC_CoopSeatNext(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
@@ -2506,6 +2507,14 @@ public:
 	virtual void Save(IWriter* F) {}
 	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP diagnostics (host only): log what the server holds for every player and his items, writes nothing"); }
 };
+// COOP-DIAG TEMP rec1: coop_record_test [nick] (host only): builds the player record in memory, parses it back, compares; see game_sv_freemp.cpp
+class CCC_CoopRecordTest : public IConsole_Command {
+public:
+	CCC_CoopRecordTest(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; bLowerCaseArgs = FALSE; }
+	virtual void Execute(LPCSTR args) { coop_record_test_cmd(args); }
+	virtual void Save(IWriter* F) {}
+	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP diagnostics (host only): build the save record of every player (or one nick) in memory, parse it back and compare"); }
+};
 // COOP-DIAG TEMP rt1: coop_item_roundtrip <section> [nick] (host only): CHANGES the inventory, recreates one item from its own net record (see game_sv_freemp.cpp)
 class CCC_CoopItemRoundtrip : public IConsole_Command {
 public:
@@ -2526,6 +2535,7 @@ void CCC_RegisterCommands()
 	CMD1(CCC_CoopSaveTest, "coop_save_test"); // COOP-DIAG TEMP save0
 	CMD1(CCC_CoopSavePlayers, "coop_save_players"); // COOP-DIAG TEMP save1a
 	CMD1(CCC_CoopItemRoundtrip, "coop_item_roundtrip"); // COOP-DIAG TEMP rt1
+	CMD1(CCC_CoopRecordTest, "coop_record_test"); // COOP-DIAG TEMP rec1
 	// COP_ENGINE_PATCH: COP-ENG-212 - client setting is available in MASTER_GOLD too.
 	CMD3(CCC_Mask, "g_3d_pda", &psPda3D, 1);
     CMD4(CCC_Float, "g_pda_zoom", &psPdaReadZoom, 1.f, 2.f); // COP_ENGINE_PATCH: COP-ENG-215

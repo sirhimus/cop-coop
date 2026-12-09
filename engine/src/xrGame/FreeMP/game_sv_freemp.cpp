@@ -1482,3 +1482,389 @@ void coop_item_roundtrip_cmd(LPCSTR args)
     Msg("* [coop-rt1] recreated: new id=%u parent=%u client_data=%u bytes. Wait 2-3 s, then run coop_save_players and compare with the BEFORE line", (u32)n->ID, (u32)n->ID_Parent, (u32)n->client_data.size());
 }
 
+// COOP: rec1 -- PLAYER RECORD. One connected player (body, money, position, every inventory item as its own server spawn record) as a byte string.
+// It is meant to travel inside the save file (*.scop_data) next to the world save, one record per player nick (design: PENDING 18-20).
+// Layout v1 (little endian): u32 magic "CPR1", u16 version, u16 flags, stringZ nick, s32 money, 3 x float position, float yaw, 8 x float body
+// (health power radiation psy sleepiness satiety thirst bleeding), u8 active slot, u16 item count, items, u32 FNV-1a hash of everything before it.
+// Item: u8 item flags (1 = weapon), u8 place (0 undefined, 1 slot, 2 belt, 3 backpack, 255 unknown), u8 slot, u16 source id, u16 blob size, blob (Spawn_Write of the
+// server entity, client_data inside it carries the exact place), for a weapon also u16 magazine and u16 chamber rounds (the spawn record has no chamber, see rt2).
+namespace coop_prec
+{
+    static const u32 MAGIC = 0x31525043; // "CPR1"
+    static const u16 VERSION = 1;
+    static const u16 F_ALIVE = 1, F_BODY = 2, F_DEAD_NO_ITEMS = 4, F_NESTED_SKIPPED = 8;
+    static const u8 IF_WEAPON = 1;
+
+    struct wr
+    {
+        xr_vector<u8>& v;
+        explicit wr(xr_vector<u8>& vec) : v(vec) {}
+        void raw(const void* p, size_t n) { const u8* b = static_cast<const u8*>(p); v.insert(v.end(), b, b + n); }
+        void put8(u8 x) { raw(&x, 1); }
+        void put16(u16 x) { raw(&x, 2); }
+        void put32(u32 x) { raw(&x, 4); }
+        void puts32(s32 x) { raw(&x, 4); }
+        void putf(float x) { raw(&x, 4); }
+        void putstr(const char* s) { raw(s, xr_strlen(s) + 1); }
+    };
+
+    struct rd
+    {
+        const u8* p;
+        size_t n;
+        size_t pos;
+        bool bad;
+        rd(const u8* ptr, size_t size) : p(ptr), n(size), pos(0), bad(false) {}
+        bool raw(void* dst, size_t cnt)
+        {
+            if (bad || cnt > n - pos) { bad = true; return false; }
+            memcpy(dst, p + pos, cnt);
+            pos += cnt;
+            return true;
+        }
+        const u8* take(size_t cnt)
+        {
+            if (bad || cnt > n - pos) { bad = true; return nullptr; }
+            const u8* r = p + pos;
+            pos += cnt;
+            return r;
+        }
+        u8 get8() { u8 x = 0; raw(&x, 1); return x; }
+        u16 get16() { u16 x = 0; raw(&x, 2); return x; }
+        u32 get32() { u32 x = 0; raw(&x, 4); return x; }
+        s32 gets32() { s32 x = 0; raw(&x, 4); return x; }
+        float getf() { float x = 0.f; raw(&x, 4); return x; }
+        bool getstr(char* out, size_t cap)
+        {
+            size_t i = 0;
+            while (!bad)
+            {
+                if (pos >= n || i + 1 >= cap) { bad = true; break; }
+                const char c = (char)p[pos++];
+                out[i++] = c;
+                if (!c) return true;
+            }
+            out[0] = 0;
+            return false;
+        }
+    };
+
+    static u32 fnv1a(const u8* d, size_t n)
+    {
+        u32 h = 2166136261u;
+        for (size_t i = 0; i < n; ++i) { h ^= d[i]; h *= 16777619u; }
+        return h;
+    }
+
+    struct stats { u32 items, weapons, nested, no_object, bad, bytes; };
+
+    // refresh = true: client_data of every item := net_Save of its game object, the same thing CLevel::ClientSave does before a world save
+    static bool build(xrClientData* cl, xr_vector<u8>& out, stats& st, bool refresh)
+    {
+        out.clear();
+        st.items = st.weapons = st.nested = st.no_object = st.bad = st.bytes = 0;
+        if (!cl || !cl->ps || !cl->owner || !Level().Server)
+            return false;
+        IClient* sc = Level().Server->GetServerClient();
+        if (refresh && !sc)
+            return false;
+        CSE_Abstract* own = cl->owner;
+        game_PlayerState* ps = cl->ps;
+        CSE_ALifeCreatureActor* act = smart_cast<CSE_ALifeCreatureActor*>(own);
+        const bool alive = act && act->g_Alive();
+        CObject* ao = Level().Objects.net_Find(own->ID);
+        CActor* a = ao ? smart_cast<CActor*>(ao) : nullptr;
+
+        u16 flags = 0;
+        if (alive) flags |= F_ALIVE;
+        if (a) flags |= F_BODY;
+        if (!alive) flags |= F_DEAD_NO_ITEMS;
+
+        wr w(out);
+        w.put32(MAGIC);
+        w.put16(VERSION);
+        const size_t flags_pos = out.size();
+        w.put16(flags);
+        w.putstr(ps->getName());
+        w.puts32((s32)ps->money_for_round);
+        const Fvector pos = a ? a->Position() : own->o_Position;
+        w.putf(pos.x); w.putf(pos.y); w.putf(pos.z);
+        w.putf(a ? a->XFORM().k.getH() : own->o_Angle.y);
+        if (a)
+        {
+            CActorCondition& c = a->conditions();
+            w.putf(c.GetHealth()); w.putf(c.GetPower()); w.putf(c.GetRadiation()); w.putf(c.GetPsy());
+            w.putf(c.GetSleepiness()); w.putf(c.GetSatiety()); w.putf(c.GetThirst()); w.putf(c.BleedingSpeed());
+        }
+        else
+        {
+            for (int i = 0; i < 8; ++i) w.putf(0.f);
+        }
+        w.put8(a ? (u8)a->inventory().GetActiveSlot() : 0xff);
+        const size_t count_pos = out.size();
+        w.put16(0);
+
+        u16 count = 0;
+        for (u32 i = 0; alive && i < own->children.size(); ++i)
+        {
+            CSE_Abstract* e = Level().Server->ID_to_entity(own->children[i]);
+            if (!e)
+                continue;
+            if (!e->children.empty())
+                ++st.nested; // items inside items (containers) are NOT in format v1
+            CObject* o = Level().Objects.net_Find(e->ID);
+            CGameObject* go = o ? o->cast_game_object() : nullptr;
+            CInventoryItem* ii = o ? smart_cast<CInventoryItem*>(o) : nullptr;
+            if (!go)
+                ++st.no_object;
+            if (refresh && go)
+            {
+                auto sp = std::make_unique<NET_Packet>();
+                u32 chunk = 0;
+                sp->w_begin(M_SAVE_PACKET);
+                sp->w_u16(e->ID);
+                sp->w_chunk_open16(chunk);
+                go->net_Save(*sp);
+                sp->w_chunk_close16(chunk);
+                if (sp->write_failed())
+                {
+                    ++st.bad;
+                }
+                else
+                {
+                    u16 skip_header;
+                    sp->r_begin(skip_header);
+                    Level().Server->Process_save(*sp, sc->ID);
+                }
+            }
+            auto pk = std::make_unique<NET_Packet>();
+            e->Spawn_Write(*pk, TRUE);
+            if (pk->write_failed() || pk->B.count < 8 || pk->B.count > 0xffff)
+            {
+                ++st.bad;
+                continue;
+            }
+            u8 iflags = 0;
+            u16 mag = 0, chamber = 0;
+            if (CSE_ALifeItemWeapon* sw = smart_cast<CSE_ALifeItemWeapon*>(e))
+            {
+                iflags |= IF_WEAPON;
+                CWeapon* wp = o ? smart_cast<CWeapon*>(o) : nullptr;
+                if (wp)
+                {
+                    mag = (u16)wp->GetAmmoElapsed();
+                    chamber = (u16)wp->GetAmmoChamberElapsed();
+                }
+                else
+                {
+                    mag = sw->a_elapsed;
+                    chamber = sw->a_chamber_elapsed;
+                }
+                ++st.weapons;
+            }
+            w.put8(iflags);
+            w.put8(ii ? (u8)ii->CurrPlace() : 0xff);
+            w.put8(ii ? (u8)ii->CurrSlot() : 0xff);
+            w.put16(e->ID);
+            w.put16((u16)pk->B.count);
+            w.raw(pk->B.data, pk->B.count);
+            if (iflags & IF_WEAPON)
+            {
+                w.put16(mag);
+                w.put16(chamber);
+            }
+            ++count;
+        }
+        memcpy(&out[count_pos], &count, 2);
+        if (st.nested)
+        {
+            flags |= F_NESTED_SKIPPED;
+            memcpy(&out[flags_pos], &flags, 2);
+        }
+        w.put32(fnv1a(out.data(), out.size()));
+        st.items = count;
+        st.bytes = (u32)out.size();
+        return true;
+    }
+
+    struct item_view
+    {
+        u8 flags, place, slot;
+        u16 src_id, size, mag, chamber;
+        const u8* blob;
+    };
+
+    struct view
+    {
+        u16 version, flags;
+        char nick[128];
+        s32 money;
+        float pos[3], yaw, body[8];
+        u8 active_slot;
+    };
+
+    static bool parse(const u8* d, size_t n, view& v, xr_vector<item_view>& items, const char*& err)
+    {
+        items.clear();
+        if (n < 4 + 2 + 2 + 4) { err = "too short"; return false; }
+        u32 stored = 0;
+        memcpy(&stored, d + n - 4, 4);
+        if (stored != fnv1a(d, n - 4)) { err = "hash mismatch (record damaged)"; return false; }
+        rd r(d, n - 4);
+        if (r.get32() != MAGIC) { err = "bad magic"; return false; }
+        v.version = r.get16();
+        if (v.version != VERSION) { err = "unknown format version"; return false; }
+        v.flags = r.get16();
+        if (!r.getstr(v.nick, sizeof(v.nick))) { err = "bad nick"; return false; }
+        v.money = r.gets32();
+        for (int i = 0; i < 3; ++i) v.pos[i] = r.getf();
+        v.yaw = r.getf();
+        for (int i = 0; i < 8; ++i) v.body[i] = r.getf();
+        v.active_slot = r.get8();
+        const u16 count = r.get16();
+        items.reserve(count);
+        for (u16 i = 0; i < count && !r.bad; ++i)
+        {
+            item_view it;
+            it.flags = r.get8();
+            it.place = r.get8();
+            it.slot = r.get8();
+            it.src_id = r.get16();
+            it.size = r.get16();
+            it.blob = r.take(it.size);
+            it.mag = it.chamber = 0;
+            if (it.flags & IF_WEAPON)
+            {
+                it.mag = r.get16();
+                it.chamber = r.get16();
+            }
+            if (r.bad || it.size < 8) break;
+            items.push_back(it);
+        }
+        if (r.bad || items.size() != count) { err = "truncated item list"; return false; }
+        if (r.pos != r.n) { err = "unexpected bytes after the item list"; return false; }
+        return true;
+    }
+
+    // creates the entity from the blob (spawn_begin + Spawn_Read, NO spawn_end, so nothing is registered or sent), writes it again, compares the bytes
+    static bool rewrite_identical(const item_view& it, string256& info)
+    {
+        auto in = std::make_unique<NET_Packet>();
+        CopyMemory(in->B.data, it.blob, it.size);
+        in->B.count = it.size;
+        u16 skip;
+        in->r_begin(skip);
+        string64 nm;
+        in->r_stringZ(nm);
+        CSE_Abstract* ne = Level().Server->game->spawn_begin(nm);
+        ne->Spawn_Read(*in);
+        auto again = std::make_unique<NET_Packet>();
+        ne->Spawn_Write(*again, TRUE);
+        const bool failed = again->write_failed();
+        const u32 got = again->B.count;
+        u32 first = 0;
+        bool same = !failed && got == it.size;
+        if (same)
+        {
+            for (; first < got; ++first)
+                if (again->B.data[first] != it.blob[first]) { same = false; break; }
+        }
+        else
+        {
+            first = got < (u32)it.size ? got : (u32)it.size;
+        }
+        xr_sprintf(info, "section=%s blob=%u rewritten=%u first_difference_at=%u write_failed=%d", nm, (u32)it.size, got, first, failed ? 1 : 0);
+        F_entity_Destroy(ne);
+        return same;
+    }
+
+    static void test_one(xrClientData* cl)
+    {
+        const char* nick = cl->ps->getName();
+        CTimer t;
+        t.Start();
+        xr_vector<u8> rec;
+        stats st;
+        if (!build(cl, rec, st, true))
+        {
+            Msg("! [coop-rec1] player %s: could not build the record", nick);
+            return;
+        }
+        const float ms_build = t.GetElapsed_sec() * 1000.f;
+        Msg("* [coop-rec1] player %s: record %u bytes, items=%u (weapons=%u), nested_items_skipped=%u, items_without_game_object=%u, record_errors=%u, built in %.1f ms",
+            nick, st.bytes, st.items, st.weapons, st.nested, st.no_object, st.bad, ms_build);
+
+        view v;
+        xr_vector<item_view> items;
+        const char* err = nullptr;
+        if (!parse(rec.data(), rec.size(), v, items, err))
+        {
+            Msg("! [coop-rec1] player %s: PARSE FAILED: %s", nick, err ? err : "?");
+            return;
+        }
+        const bool header_ok = 0 == xr_strcmp(v.nick, nick) && v.money == (s32)cl->ps->money_for_round && items.size() == st.items;
+        u32 per_place[5] = { 0, 0, 0, 0, 0 };
+        u32 same = 0, differ = 0, shown = 0;
+        for (size_t i = 0; i < items.size(); ++i)
+        {
+            const item_view& it = items[i];
+            ++per_place[it.place < 4 ? it.place : 4];
+            string256 info;
+            if (rewrite_identical(it, info))
+                ++same;
+            else
+            {
+                ++differ;
+                if (shown++ < 8)
+                    Msg("! [coop-rec1]   item #%u source id=%u differs: %s", (u32)i, (u32)it.src_id, info);
+            }
+        }
+        Msg("* [coop-rec1] player %s: parse OK, version=%u flags=0x%04x header_check=%s | items rewritten byte-identical=%u differing=%u",
+            nick, (u32)v.version, (u32)v.flags, header_ok ? "ok" : "MISMATCH", same, differ);
+        Msg("* [coop-rec1] player %s: places in the record: undefined=%u slot=%u belt=%u backpack=%u unknown=%u | active_slot=%u money=%d pos=(%.1f %.1f %.1f) yaw=%.2f",
+            nick, per_place[0], per_place[1], per_place[2], per_place[3], per_place[4], (u32)v.active_slot, (int)v.money, v.pos[0], v.pos[1], v.pos[2], v.yaw);
+        Msg("* [coop-rec1] player %s: body: health=%.3f power=%.3f radiation=%.3f psy=%.3f sleepiness=%.3f satiety=%.3f thirst=%.3f bleeding=%.3f",
+            nick, v.body[0], v.body[1], v.body[2], v.body[3], v.body[4], v.body[5], v.body[6], v.body[7]);
+
+        // a damaged copy must be refused
+        xr_vector<u8> broken = rec;
+        broken[broken.size() / 2] ^= 0x5A;
+        view v2;
+        xr_vector<item_view> items2;
+        const char* err2 = nullptr;
+        const bool refused = !parse(broken.data(), broken.size(), v2, items2, err2);
+        Msg("* [coop-rec1] player %s: damaged copy refused=%d (%s)", nick, refused ? 1 : 0, err2 ? err2 : "accepted!");
+    }
+} // namespace coop_prec
+
+// COOP-DIAG TEMP rec1: console command coop_record_test [nick] (host only). Builds the record of every connected player (or of one nick) in memory,
+// parses it back and compares item by item. Visible changes: none (it refreshes client_data of the items, as every world save does).
+void coop_record_test_cmd(LPCSTR args)
+{
+    if (!Level().Server)
+    {
+        Msg("! [coop-rec1] only the host can run this");
+        return;
+    }
+    string64 nick;
+    nick[0] = 0;
+    if (args)
+        sscanf(args, "%63s", nick);
+    struct coop_rec1_scan
+    {
+        const char* nick;
+        u32 players;
+        void operator()(IClient* client)
+        {
+            xrClientData* cl = static_cast<xrClientData*>(client);
+            if (!cl || !cl->ps || !cl->owner)
+                return;
+            if (nick[0] && 0 != _stricmp(cl->ps->getName(), nick))
+                return;
+            ++players;
+            coop_prec::test_one(cl);
+        }
+    } scan = { nick, 0 };
+    Level().Server->ForEachClientDo(scan);
+    Msg("* [coop-rec1] done: players=%u", scan.players);
+}
