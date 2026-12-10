@@ -105,7 +105,8 @@ CALifeSimulator::CALifeSimulator		(xrServer *server, shared_str *command_line) :
 	}
 	else //if(!xr_strcmp(p.m_alife, "alife"))
 	{
-		load("alife", false, true);
+		if (!coop_load_world()) // COOP: rec4b -- from the coop save chosen with coop_load_slot; no slot (or it cannot be loaded): a new game
+			load("alife", false, true);
 	}
 }
 

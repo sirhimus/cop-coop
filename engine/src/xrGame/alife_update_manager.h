@@ -52,6 +52,7 @@ public:
 			void		update_scheduled		(bool init_ef = true);
 			void		load					(LPCSTR game_name = 0, bool no_assert = false, bool new_only = false);
 			bool		load_game				(LPCSTR game_name, bool no_assert = false);
+			bool		coop_load_world			(); // COOP: rec4b
 			void		load_from_editor		();
 	IC		float		update_monster_factor	() const;
 			bool		change_level			(NET_Packet	&net_packet);

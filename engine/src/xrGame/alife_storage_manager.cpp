@@ -403,6 +403,71 @@ int coop_save_do(LPCSTR args, LPSTR out_name)
     return 1;
 }
 
+// COOP: rec4b -- the coop host starts the world from a coop save. The slot is chosen BEFORE the server starts (console command coop_load_slot <name>; the coop menu
+// sets it) and is used ONCE by the A-Life simulator constructor (game_sv_mp::Create -> CALifeUpdateManager::coop_load_world). Empty = a new game, as before.
+static string128 g_coop_load_slot = { 0 };
+
+// console command coop_load_slot [name]: name = a file of savedgames\coop without folder and extension (as the coop save list shows it); no text = clear
+void coop_load_slot_cmd(LPCSTR args)
+{
+    g_coop_load_slot[0] = 0;
+    string128 name = {};
+    u32 n = 0;
+    for (LPCSTR p = args; p && *p && n + 1 < sizeof(name); ++p)
+    {
+        const u8 c = (u8)*p;
+        if (c == ' ' && !n)
+            continue; // leading spaces
+        if (c == '\\' || c == '/' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' || c < ' ')
+        {
+            Msg("! [coop-load] the slot name must be a plain file name (no folders, no special characters): '%s'", args);
+            return;
+        }
+        name[n++] = (char)c;
+    }
+    while (n && name[n - 1] == ' ')
+        name[--n] = 0;
+    if (!n || name[0] == '.')
+    {
+        Msg("* [coop-load] no slot: the next coop server starts a NEW game");
+        return;
+    }
+    string128 rel;
+    xr_strconcat(rel, "coop\\", name);
+    if (!CSavedGameWrapper::saved_game_exist(rel))
+    {
+        Msg("! [coop-load] there is no coop save savedgames\\%s.scop: the next coop server starts a NEW game", rel);
+        return;
+    }
+    xr_strcpy(g_coop_load_slot, name);
+    Msg("* [coop-load] the next coop server starts from savedgames\\%s.scop (used once)", rel);
+}
+
+// called ONCE by the simulator constructor: true = out_rel is "coop\\<name>" of a usable save (file there, version supported); false = start a new game. The slot is cleared.
+bool coop_load_slot_take(LPSTR out_rel, u32 cap)
+{
+    out_rel[0] = 0;
+    if (!g_coop_load_slot[0])
+        return false;
+    string128 name;
+    xr_strcpy(name, g_coop_load_slot);
+    g_coop_load_slot[0] = 0;
+    string128 rel;
+    xr_strconcat(rel, "coop\\", name);
+    if (!CSavedGameWrapper::saved_game_exist(rel))
+    {
+        Msg("! [coop-load] savedgames\\%s.scop is gone: a NEW game starts", rel);
+        return false;
+    }
+    if (!CSavedGameWrapper::valid_saved_game(rel))
+    {
+        Msg("! [coop-load] savedgames\\%s.scop: version mismatch or the file is corrupted: a NEW game starts", rel);
+        return false;
+    }
+    strncpy_s(out_rel, cap, rel, _TRUNCATE);
+    return true;
+}
+
 // console command coop_save [name]
 void coop_save_cmd(LPCSTR args)
 {

@@ -2508,6 +2508,7 @@ extern void coop_record_apply_cmd(LPCSTR args); // COOP-DIAG TEMP rec2
 extern void coop_record_compare_cmd(LPCSTR args); // COOP-DIAG TEMP rec2
 extern void coop_body_dump_cmd(LPCSTR args); // COOP-DIAG TEMP rec2
 extern void coop_save_cmd(LPCSTR args); // COOP: rec3 (feature)
+extern void coop_load_slot_cmd(LPCSTR args); // COOP: rec4b (feature)
 extern void coop_rec_store_cmd(LPCSTR args); // COOP-DIAG TEMP rec3
 extern int g_coop_rec_period; // COOP: rec3
 extern int g_coop_start_money; // COOP: rec4a
@@ -2596,6 +2597,14 @@ public:
 	virtual void Save(IWriter* F) {}
 	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP (host only): save the world and the players into savedgames\\coop\\<name>; F5 and 'save <name>' do the same in a coop game"); }
 };
+// COOP: rec4b: coop_load_slot [name]: the NEXT coop server (menu "Create") starts from savedgames\\coop\\<name>.scop instead of a new game; used once; no name = clear
+class CCC_CoopLoadSlot : public IConsole_Command {
+public:
+	CCC_CoopLoadSlot(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+	virtual void Execute(LPCSTR args) { coop_load_slot_cmd(args); }
+	virtual void Save(IWriter* F) {}
+	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP: the next coop server starts from savedgames\\coop\\<name>.scop (once); no name = a new game"); }
+};
 // COOP-DIAG TEMP rec3: coop_rec_store [list | clear | unlock <nick> | journal] (host only)
 class CCC_CoopRecStore : public IConsole_Command {
 public:
@@ -2630,6 +2639,7 @@ void CCC_RegisterCommands()
 	CMD1(CCC_CoopRecordCompare, "coop_record_compare"); // COOP-DIAG TEMP rec2
 	CMD1(CCC_CoopBodyDump, "coop_body_dump"); // COOP-DIAG TEMP rec2
 	CMD1(CCC_CoopSave, "coop_save"); // COOP: rec3 (feature)
+	CMD1(CCC_CoopLoadSlot, "coop_load_slot"); // COOP: rec4b (feature)
 	CMD1(CCC_CoopRecStore, "coop_rec_store"); // COOP-DIAG TEMP rec3
 	CMD4(CCC_Integer, "coop_rec_period", &g_coop_rec_period, 0, 300); // COOP: rec3 -- seconds between rounds of player snapshots, 0 = off
 	CMD4(CCC_Integer, "coop_start_money", &g_coop_start_money, 0, 1000000); // COOP: rec4a -- money a newcomer (no record) gets once, 0 = none

@@ -321,6 +321,35 @@ void CALifeUpdateManager::load			(LPCSTR game_name, bool no_assert, bool new_onl
 	g_pGamePersistent->LoadTitle		(true, g_pGameLevel->name());
 }
 
+// COOP: rec4b -- the coop host starts the world from the coop save chosen with coop_load_slot (see alife_storage_manager.cpp). The steps are those of load() for a solo
+// "Continue" (CALifeStorageManager::load: header, time, spawns, objects, registry, and the Lua hook that puts the player records into the store), but a failure returns
+// false (the caller starts a new game) and the solo "Continue" slot (g_last_saved_game) stays as it was.
+extern bool coop_load_slot_take(LPSTR out_rel, u32 cap);
+bool CALifeUpdateManager::coop_load_world()
+{
+	string128					rel;
+	if (!coop_load_slot_take(rel, sizeof(rel)))
+		return					false;
+	g_pGamePersistent->SetLoadStageTitle("st_loading_alife_simulator");
+	g_pGamePersistent->LoadTitle();
+	Msg							("* [coop-load] loading the world from savedgames\\%s.scop ...", rel);
+	string_path					keep_last;
+	xr_strcpy					(keep_last, g_last_saved_game);
+	const bool ok				= CALifeStorageManager::load(rel);
+	xr_strcpy					(g_last_saved_game, keep_last);
+	if (!ok)
+	{
+		Msg						("! [coop-load] the save could not be loaded (see the lines above): a NEW game starts");
+		return					false;
+	}
+	Msg							("* [coop-load] the world was loaded from the coop save");
+	if (g_pGameLevel)
+		Level().OnAlifeSimulatorLoaded();
+	g_pGamePersistent->SetLoadStageTitle("st_server_connecting");
+	g_pGamePersistent->LoadTitle(true, g_pGameLevel->name());
+	return						true;
+}
+
 void CALifeUpdateManager::reload		(LPCSTR section)
 {
 	CALifeSimulatorBase::reload			(section);
