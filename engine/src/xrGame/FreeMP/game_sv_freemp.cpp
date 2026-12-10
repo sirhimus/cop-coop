@@ -1540,11 +1540,14 @@ void coop_item_roundtrip_cmd(LPCSTR args)
 // (health power radiation psy sleepiness satiety thirst bleeding), u8 active slot, u16 item count, items, u32 FNV-1a hash of everything before it.
 // Item: u8 item flags (1 = weapon), u8 place (0 undefined, 1 slot, 2 belt, 3 backpack, 255 unknown), u8 slot, u16 source id, u16 blob size, blob (Spawn_Write of the
 // server entity, client_data inside it carries the exact place), for a weapon also u16 magazine and u16 chamber rounds (the spawn record has no chamber, see rt2).
+// COOP: nest1 -- layout v2 = v1 plus, right after the source id of every item, u16 parent = source id of the item that HOLDS it (0xffff = carried by the player
+// directly). The items inside an item follow it (depth-first). Records of v1 are still read (all parents = 0xffff).
 namespace coop_prec
 {
     static const u32 MAGIC = 0x31525043; // "CPR1"
-    static const u16 VERSION = 1;
-    static const u16 F_ALIVE = 1, F_BODY = 2, F_DEAD_NO_ITEMS = 4, F_NESTED_SKIPPED = 8;
+    static const u16 VERSION = 2; // COOP: nest1 (v1 records are still read)
+    static const u16 NO_PARENT = 0xffff; // COOP: nest1
+    static const u16 F_ALIVE = 1, F_BODY = 2, F_DEAD_NO_ITEMS = 4, F_NESTED_SKIPPED = 8 /* v1 only */, F_HAS_NESTED = 16 /* COOP: nest1, informational */;
     static const u8 IF_WEAPON = 1;
 
     struct wr
@@ -1610,6 +1613,36 @@ namespace coop_prec
 
     struct stats { u32 items, weapons, nested, no_object, bad, bytes; };
 
+    // COOP: nest1 -- one step of the depth-first walk over the items of a player
+    struct walk_ent
+    {
+        u16 id, parent;
+        u32 depth;
+        walk_ent(u16 i, u16 p, u32 d) : id(i), parent(p), depth(d) {}
+    };
+
+    // COOP: nest1 -- tells (once per distinct text) which item of a player holds which items: it shows what the "owner" items of the game are
+    static void log_owner(const char* nick, CSE_Abstract* e)
+    {
+        static xr_vector<xr_string> seen;
+        string512 line;
+        xr_sprintf(line, "%s: item %s holds:", nick, e->s_name.c_str());
+        for (u32 k = 0; k < e->children.size() && k < 8; ++k)
+        {
+            CSE_Abstract* c = Level().Server->ID_to_entity(e->children[k]);
+            xr_strcat(line, " ");
+            xr_strcat(line, c ? c->s_name.c_str() : "?");
+        }
+        if (e->children.size() > 8)
+            xr_strcat(line, " ...");
+        for (size_t i = 0; i < seen.size(); ++i)
+            if (seen[i] == line)
+                return;
+        if (seen.size() > 200)
+            seen.clear();
+        seen.push_back(xr_string(line));
+        Msg("* [coop-nest1] %s (%u inside)", line, (u32)e->children.size());
+    }
     // refresh = true: client_data of every item := net_Save of its game object, the same thing CLevel::ClientSave does before a world save
     static bool build(xrClientData* cl, xr_vector<u8>& out, stats& st, bool refresh)
     {
@@ -1657,13 +1690,25 @@ namespace coop_prec
         w.put16(0);
 
         u16 count = 0;
-        for (u32 i = 0; alive && i < own->children.size(); ++i)
+        // COOP: nest1 -- depth-first walk: an item is written first, the items inside it follow it, every item carries the source id of its holder
+        xr_vector<walk_ent> todo;
+        if (alive)
         {
-            CSE_Abstract* e = Level().Server->ID_to_entity(own->children[i]);
+            for (size_t i = own->children.size(); i-- > 0;)
+                todo.push_back(walk_ent(own->children[i], NO_PARENT, 0));
+        }
+        while (!todo.empty())
+        {
+            const walk_ent cur = todo.back();
+            todo.pop_back();
+            CSE_Abstract* e = Level().Server->ID_to_entity(cur.id);
             if (!e)
                 continue;
-            if (!e->children.empty())
-                ++st.nested; // items inside items (containers) are NOT in format v1
+            if (cur.depth > 8 || count >= 0xfff0)
+            {
+                ++st.bad; // a loop or an absurd tree: stop here
+                continue;
+            }
             CObject* o = Level().Objects.net_Find(e->ID);
             CGameObject* go = o ? o->cast_game_object() : nullptr;
             CInventoryItem* ii = o ? smart_cast<CInventoryItem*>(o) : nullptr;
@@ -1718,6 +1763,7 @@ namespace coop_prec
             w.put8(ii ? (u8)ii->CurrPlace() : 0xff);
             w.put8(ii ? (u8)ii->CurrSlot() : 0xff);
             w.put16(e->ID);
+            w.put16(cur.parent); // COOP: nest1
             w.put16((u16)pk->B.count);
             w.raw(pk->B.data, pk->B.count);
             if (iflags & IF_WEAPON)
@@ -1726,11 +1772,19 @@ namespace coop_prec
                 w.put16(chamber);
             }
             ++count;
+            if (cur.parent != NO_PARENT)
+                ++st.nested;
+            if (!e->children.empty())
+            {
+                log_owner(ps->getName(), e);
+                for (size_t k = e->children.size(); k-- > 0;)
+                    todo.push_back(walk_ent(e->children[k], e->ID, cur.depth + 1));
+            }
         }
         memcpy(&out[count_pos], &count, 2);
         if (st.nested)
         {
-            flags |= F_NESTED_SKIPPED;
+            flags |= F_HAS_NESTED; // COOP: nest1 (informational: the record holds items inside items)
             memcpy(&out[flags_pos], &flags, 2);
         }
         w.put32(fnv1a(out.data(), out.size()));
@@ -1743,6 +1797,7 @@ namespace coop_prec
     {
         u8 flags, place, slot;
         u16 src_id, size, mag, chamber;
+        u16 parent; // COOP: nest1 (source id of the holder item, NO_PARENT = the player)
         const u8* blob;
     };
 
@@ -1765,7 +1820,7 @@ namespace coop_prec
         rd r(d, n - 4);
         if (r.get32() != MAGIC) { err = "bad magic"; return false; }
         v.version = r.get16();
-        if (v.version != VERSION) { err = "unknown format version"; return false; }
+        if (v.version != 1 && v.version != VERSION) { err = "unknown format version"; return false; } // COOP: nest1 (v1 and v2)
         v.flags = r.get16();
         if (!r.getstr(v.nick, sizeof(v.nick))) { err = "bad nick"; return false; }
         v.money = r.gets32();
@@ -1782,6 +1837,7 @@ namespace coop_prec
             it.place = r.get8();
             it.slot = r.get8();
             it.src_id = r.get16();
+            it.parent = (v.version >= 2) ? r.get16() : NO_PARENT; // COOP: nest1
             it.size = r.get16();
             it.blob = r.take(it.size);
             it.mag = it.chamber = 0;
@@ -1794,6 +1850,15 @@ namespace coop_prec
             items.push_back(it);
         }
         if (r.bad || items.size() != count) { err = "truncated item list"; return false; }
+        for (size_t i = 0; i < items.size(); ++i) // COOP: nest1 -- the holder of an item comes before it in the list
+        {
+            if (items[i].parent == NO_PARENT)
+                continue;
+            bool found = false;
+            for (size_t j = i; j-- > 0;)
+                if (items[j].src_id == items[i].parent) { found = true; break; }
+            if (!found) { err = "bad parent link"; return false; }
+        }
         if (r.pos != r.n) { err = "unexpected bytes after the item list"; return false; }
         return true;
     }
@@ -1843,7 +1908,7 @@ namespace coop_prec
             return;
         }
         const float ms_build = t.GetElapsed_sec() * 1000.f;
-        Msg("* [coop-rec1] player %s: record %u bytes, items=%u (weapons=%u), nested_items_skipped=%u, items_without_game_object=%u, record_errors=%u, built in %.1f ms",
+        Msg("* [coop-rec1] player %s: record %u bytes, items=%u (weapons=%u), items_inside_items=%u, items_without_game_object=%u, record_errors=%u, built in %.1f ms",
             nick, st.bytes, st.items, st.weapons, st.nested, st.no_object, st.bad, ms_build);
 
         view v;
@@ -2024,7 +2089,7 @@ namespace coop_prec
         // ---- checks (nothing is changed before all of them pass) ----
         if (parts & AP_ITEMS)
         {
-            if (v.flags & F_NESTED_SKIPPED)
+            if (v.version < 2 && (v.flags & F_NESTED_SKIPPED)) // COOP: nest1 (v2 holds them)
             {
                 Msg("! [coop-rec2] %s: the record has items inside containers that format v1 does not hold; applying the items would destroy them. Nothing changed.", nick);
                 return false;
@@ -2039,11 +2104,8 @@ namespace coop_prec
                     return false;
                 }
             }
-            if (below)
-            {
-                Msg("! [coop-rec2] %s: the player carries %u item(s) inside other items (containers); the record cannot restore them. Nothing changed.", nick, below);
-                return false;
-            }
+            if (below) // COOP: nest1 -- they are destroyed together with their owners (Process_event_destroy walks the children), the record brings its own
+                Msg("* [coop-nest1] %s: the player carries %u item(s) inside other items, they are replaced together with their owners", nick, below);
             for (size_t i = 0; i < items.size(); ++i)
             {
                 string64 nm;
@@ -2075,47 +2137,81 @@ namespace coop_prec
                 Level().Server->Process_event_destroy(P, e->owner->ID, 0, old_ids[i], nullptr);
                 ++destroyed;
             }
+            // COOP: nest1 -- top-level items by place (slots, belt, backpack, the rest); the items inside an item follow it in the record and are created right after it
+            xr_vector<u16> nid(items.size(), 0xffff);
+            auto make_item = [&](size_t idx, u16 parent_id) -> bool
+            {
+                const item_view& it = items[idx];
+                auto in = std::make_unique<NET_Packet>();
+                CopyMemory(in->B.data, it.blob, it.size);
+                in->B.count = it.size;
+                u16 skip;
+                in->r_begin(skip);
+                string64 nm;
+                in->r_stringZ(nm);
+                CSE_Abstract* e2 = g->spawn_begin(nm);
+                if (!e2)
+                {
+                    ++failed;
+                    return false;
+                }
+                e2->Spawn_Read(*in);
+                e2->ID = 0xffff;
+                e2->ID_Parent = parent_id;
+                e2->ID_Phantom = 0xffff;
+                e2->RespawnTime = 0;
+                e2->s_RP = 0xFE;
+                e2->s_flags.assign(M_SPAWN_OBJECT_LOCAL);
+                if ((it.flags & IF_WEAPON) && it.chamber > 0)
+                {
+                    if (CSE_ALifeItemWeapon* sw = smart_cast<CSE_ALifeItemWeapon*>(e2))
+                        sw->a_elapsed = (u16)(it.mag + it.chamber); // the spawn record has no chamber: the engine refills it from the magazine (see rt2)
+                }
+                CSE_Abstract* ne = g->spawn_end(e2, sc->ID);
+                if (!ne)
+                {
+                    ++failed;
+                    return false;
+                }
+                nid[idx] = ne->ID;
+                ++created;
+                return true;
+            };
             for (int pass = 0; pass < 4; ++pass)
             {
                 for (size_t i = 0; i < items.size(); ++i)
                 {
                     const item_view& it = items[i];
+                    if (it.parent != NO_PARENT)
+                        continue;
                     const int ip = (it.place == 1) ? 0 : (it.place == 2) ? 1 : (it.place == 3) ? 2 : 3;
                     if (ip != pass)
                         continue;
-                    auto in = std::make_unique<NET_Packet>();
-                    CopyMemory(in->B.data, it.blob, it.size);
-                    in->B.count = it.size;
-                    u16 skip;
-                    in->r_begin(skip);
-                    string64 nm;
-                    in->r_stringZ(nm);
-                    CSE_Abstract* e2 = g->spawn_begin(nm);
-                    if (!e2)
+                    make_item(i, own->ID);
+                    // the content of this item: the following items that have a parent, up to the next top-level item (depth-first order)
+                    for (size_t k = i + 1; k < items.size() && items[k].parent != NO_PARENT; ++k)
                     {
-                        ++failed;
-                        continue;
+                        u16 pid = 0xffff;
+                        for (size_t j = k; j-- > i;)
+                            if (items[j].src_id == items[k].parent) { pid = nid[j]; break; }
+                        if (pid == 0xffff)
+                        {
+                            ++failed; // the holder was not created
+                            continue;
+                        }
+                        make_item(k, pid);
                     }
-                    e2->Spawn_Read(*in);
-                    e2->ID = 0xffff;
-                    e2->ID_Parent = own->ID;
-                    e2->ID_Phantom = 0xffff;
-                    e2->RespawnTime = 0;
-                    e2->s_RP = 0xFE;
-                    e2->s_flags.assign(M_SPAWN_OBJECT_LOCAL);
-                    if ((it.flags & IF_WEAPON) && it.chamber > 0)
-                    {
-                        if (CSE_ALifeItemWeapon* sw = smart_cast<CSE_ALifeItemWeapon*>(e2))
-                            sw->a_elapsed = (u16)(it.mag + it.chamber); // the spawn record has no chamber: the engine refills it from the magazine (see rt2)
-                    }
-                    CSE_Abstract* ne = g->spawn_end(e2, sc->ID);
-                    if (ne)
-                        ++created;
-                    else
-                        ++failed;
                 }
             }
             Msg("* [coop-rec2] %s: items: destroyed=%u created=%u failed=%u (the record has %u)", nick, destroyed, created, failed, (u32)items.size());
+            {
+                u32 coop_inner = 0;
+                for (size_t i = 0; i < items.size(); ++i)
+                    if (items[i].parent != NO_PARENT)
+                        ++coop_inner;
+                if (coop_inner)
+                    Msg("* [coop-nest1] %s: %u of the record items are inside other items", nick, coop_inner); // COOP: nest1
+            }
         }
 
         // ---- money (the host's player state is the source of truth; every client copies it) ----
