@@ -64,6 +64,10 @@ $rel = @(
     'ixr_addons\zzzz_coop\configs\ui\ui_mm_coop_16.xml',
     'ixr_addons\zzzz_coop\configs\text\rus\zz_pf_coop_menu.xml',
     'ixr_addons\zzzz_coop\configs\text\eng\zz_pf_coop_menu.xml',
+    # COOP: own background textures of the coop window (coopui2; made by coopui2_tex.py from the solo load window textures) + their description
+    'ixr_addons\zzzz_coop\textures\ui\ui_pf_coop_4.dds',
+    'ixr_addons\zzzz_coop\textures\ui\ui_pf_coop_16.dds',
+    'ixr_addons\zzzz_coop\configs\ui\textures_descr\ui_pf_coop.xml',
     # COOP: texts of the group journey (ids coop_pf_*, apply_coop_patch.ps1 edit 42 puts the ids into the scripts of Cord)
     'ixr_addons\zzzz_coop\configs\text\rus\zz_pf_coop_messages.xml',
     'ixr_addons\zzzz_coop\configs\text\eng\zz_pf_coop_messages.xml'

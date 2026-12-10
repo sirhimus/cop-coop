@@ -543,6 +543,14 @@ public:
 			{
 				if (coop_r > 0)
 				{
+					// COOP: coopui2 -- the picture of the save for the coop window, as in a solo save: savedgames\coop_<name>.dds (the shot is made on the next frame)
+					{
+						string128 coop_pic;
+						xr_strconcat(coop_pic, "coop_", coop_name, ".dds");
+						string_path coop_pic_full;
+						FS.update_path(coop_pic_full, "$game_saves$", coop_pic);
+						MainMenu()->Screenshot(IRender_interface::SM_FOR_GAMESAVE, coop_pic_full);
+					}
 					if (EngineExternal()[EEngineExternalUI::UseSavedGameStatic])
 					{
 						SDrawStaticStruct* coop_s = CurrentGameUI()->AddCustomStatic("game_saved", true, 3.0f);

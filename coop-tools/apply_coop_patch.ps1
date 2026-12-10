@@ -34,6 +34,8 @@
 #   44   coop_enc.script (replaced), pf_dynamic_stashes.script, pf_story_encounter.script, pf_photographer_notes.script: a find is told to the finders and the players near them, mark of the legendary stash for clients, stash rewards of the PDA games for a client, notes of the photographer for a client (M75b)
 #   45   coop_enc.script (replaced), pf_dynamic_stashes.script: the marks of the stashes that are far from a client (hint of a stash, reward of a PDA game) by coordinates (M75c)
 #   46   pf_guardian_compass_buffs.script (ixr_addons\zz_main): game_object has no __eq, compare by id (coop_same); before dev.138 the whole file came with the pack
+#   47   surge_manager.script (the weather addon of Cord, ixr_addons\ixray-paradox-weather-unit*): get_nearest_cover returns nil while covers/ini are not set yet
+#        (a restored surge task asks before bind_stalker calls initialize(); the host log had a Lua error ipairs(nil) when it started from a coop save)
 #   (13-15 patch one file in a chain; a file already at edit 14 or later is recognised, see Plan-LiteralChain)
 #
 # Usage (PowerShell):
@@ -6302,6 +6304,25 @@ Plan-LiteralMulti $files46 'pf_guardian_compass_buffs.script: coop_same helper (
 Plan-LiteralMulti $files46 'pf_guardian_compass_buffs.script: coop_same in restore_sprint (edit 46)' 'if actor and coop_same(actor, state.actor) and state.sprint_target then' 'if actor and actor == state.actor and state.sprint_target then' 'if actor and coop_same(actor, state.actor) and state.sprint_target then'
 Plan-LiteralMulti $files46 'pf_guardian_compass_buffs.script: coop_same in update (edit 46)' 'if not coop_same(actor, state.actor) then' 'if actor ~= state.actor then' 'if not coop_same(actor, state.actor) then'
 Plan-LiteralMulti $files46 'pf_guardian_compass_buffs.script: coop_same in is_active (edit 46)' 'return state.active and coop_same(state.actor, db.actor)' 'return state.active and state.actor == db.actor' 'return state.active and coop_same(state.actor, db.actor)'
+
+# ---- Edit 47: surge_manager.script: get_nearest_cover must not fail before initialize() ----
+# The folder name carries the version of the weather addon (v2.3 now): every folder ixray-paradox-weather-unit* is looked at. The first one must match, the others are patched only when they match.
+$surgeDirs = @(Get-ChildItem -LiteralPath (Join-Path $GameDir 'ixr_addons') -Directory -Filter 'ixray-paradox-weather-unit*' -ErrorAction SilentlyContinue)
+$files47 = @($surgeDirs | ForEach-Object { Join-Path $_.FullName 'scripts\surge_manager.script' })
+if ($files47.Count -eq 0) { $files47 = @((Join-Path $GameDir 'ixr_addons\ixray-paradox-weather-unit-v2.3\scripts\surge_manager.script')) } # reported as MISSING
+$o = @'
+function CSurgeManager:get_nearest_cover()
+	if self.loaded then
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function CSurgeManager:get_nearest_cover()
+	-- COOP: a restored surge task can ask before bind_stalker calls initialize() (covers/ini are nil then): no cover yet
+	if self.covers == nil or self.ini == nil then return nil end
+	if self.loaded then
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files47 'surge_manager.script: get_nearest_cover guard (edit 47)' 'if self.covers == nil or self.ini == nil then return nil end' $o $n
 
 Write-Host ''
 if ($problems -gt 0) {
