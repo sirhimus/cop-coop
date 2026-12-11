@@ -222,6 +222,8 @@ void game_sv_freemp::sls_default()
 }
 
 extern bool coop_rec_spawn_place(LPCSTR nick, u32 cid, Fvector& P, float& yaw); // COOP: rec4a2
+u32 g_coop_world_gen = 0; // COOP: stalepos1 -- number of server starts in this process (a new start = a new world: state kept in function statics must be dropped)
+u32 g_coop_world_t0 = 0; // COOP: stalepos1 -- Device.dwTimeGlobal at the last server start (for the log)
 int g_coop_join_delay = 3000; // COOP: rec4a2 -- ms between a respawn and the join logic (record apply / newcomer money). Console: coop_join_delay
 extern void coop_rec_world_start(); // COOP: rec4a
 extern void coop_time_reanchor_once(const char* who); // COOP: worldfix1
@@ -1145,6 +1147,16 @@ float coop_alife_distance(const Fvector& pos)
 
 	static xr_vector<Fvector> s_players;
 	static u32 s_next = 0;
+	static u32 s_gen = 0; // COOP: stalepos1 -- the world (server start) in which s_players was filled
+	if (s_gen != g_coop_world_gen) // COOP: stalepos1 -- a NEW server start in this process: the list belongs to the players of the EARLIER world and must not drive the A-Life switch (as in a fresh process: the hero position until a living player is scanned)
+	{
+		if (!s_players.empty())
+			Msg("* [coop-stalepos1] new server start: %u player position(s) of the earlier world dropped (first %.0f %.0f %.0f); the hero at %.0f %.0f %.0f is used until a living player is scanned (%u ms after the server start)",
+				(u32)s_players.size(), s_players[0].x, s_players[0].y, s_players[0].z, hero_pos.x, hero_pos.y, hero_pos.z, Device.dwTimeGlobal - g_coop_world_t0);
+		s_players.clear();
+		s_gen = g_coop_world_gen;
+		s_next = 0;
+	}
 	const u32 now = Device.dwTimeGlobal;
 	if (now >= s_next)
 	{
@@ -4150,7 +4162,7 @@ void coop_rec_tick()
 }
 
 // COOP: rec4a -- called by game_sv_freemp::Create when a server starts: the store and the join list start empty
-void coop_rec_world_start() { coop_time_forget(); coop_prec::world_start(); } // COOP: worldfix1 (coop_time_forget)
+void coop_rec_world_start() { ++g_coop_world_gen; g_coop_world_t0 = Device.dwTimeGlobal; /* COOP: stalepos1 */ coop_time_forget(); coop_prec::world_start(); } // COOP: worldfix1 (coop_time_forget)
 
 // COOP: rec4a -- called by game_sv_freemp::RespawnPlayer for every spawn of a player (after the connect and after every death)
 void coop_rec_on_respawn(xrClientData* cl)
