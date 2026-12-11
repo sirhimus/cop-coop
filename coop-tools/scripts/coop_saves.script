@@ -20,7 +20,6 @@ function on_save_state(root)
         root.coop_saves = nil -- never keep a stale copy (m_data survives from the last load)
         local fresh = level.coop_rec_snapshot() -- every online player is refreshed right now (works for F5, the Save dialog, an autosave, coop_save)
         local cnt = level.coop_rec_count()
-        if cnt == 0 then return end
         local players = {}
         local added = 0
         for i = 0, cnt - 1 do
@@ -31,9 +30,15 @@ function on_save_state(root)
                 added = added + 1
             end
         end
-        if added == 0 then return end
-        root.coop_saves = { format = FORMAT, slot = level.coop_rec_slot(), count = added, players = players }
-        L("save_state: " .. tostring(added) .. " record(s) put into m_data (refreshed " .. tostring(fresh) .. " online player(s)), slot=" .. tostring(level.coop_rec_slot()))
+        -- COOP: worldinfo1 -- the shared story (the info portions of the world) goes into the save too
+        local winfos = ""
+        if type(level.coop_world_infos_get) == "function" then winfos = level.coop_world_infos_get() or "" end
+        -- COOP: corpse2 -- the corpses of the world (dead player bodies with their items), one binary string
+        local corpses = ""
+        if type(level.coop_corpses_get) == "function" then corpses = level.coop_corpses_get() or "" end
+        if added == 0 and winfos == "" and corpses == "" then return end
+        root.coop_saves = { format = FORMAT, slot = level.coop_rec_slot(), count = added, players = players, world_infos = winfos, corpses = corpses }
+        L("save_state: " .. tostring(added) .. " record(s) put into m_data (refreshed " .. tostring(fresh) .. " online player(s)), slot=" .. tostring(level.coop_rec_slot()) .. ", shared story: " .. tostring(#winfos) .. " bytes")
     end)
     if not ok then L("ERROR in save_state: " .. tostring(err)) end
 end
@@ -50,6 +55,17 @@ function on_load_state(root)
             if type(blob) == "string" and level.coop_rec_put(nick, blob, true) then put = put + 1 else bad = bad + 1 end
         end
         L("load_state: format=" .. tostring(c.format) .. " slot=" .. tostring(c.slot) .. " records put into the store=" .. tostring(put) .. " refused=" .. tostring(bad))
+        -- COOP: worldinfo1 -- the shared story of the world comes back (the players get it when their bodies spawn)
+        if type(c.world_infos) == "string" and type(level.coop_world_infos_put) == "function" then
+            level.coop_world_infos_put(c.world_infos)
+            L("load_state: shared story " .. tostring(#c.world_infos) .. " bytes put back")
+        end
+        -- COOP: corpse2 -- the corpses of the world wait for the first spawn of a player
+        if type(level.coop_corpses_put) == "function" then
+            local cb = (type(c.corpses) == "string") and c.corpses or ""
+            level.coop_corpses_put(cb)
+            L("load_state: corpses " .. tostring(#cb) .. " bytes put back")
+        end
     end)
     if not ok then L("ERROR in load_state: " .. tostring(err)) end
 end

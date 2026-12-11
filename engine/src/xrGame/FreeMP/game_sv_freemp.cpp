@@ -224,6 +224,8 @@ void game_sv_freemp::sls_default()
 extern bool coop_rec_spawn_place(LPCSTR nick, u32 cid, Fvector& P, float& yaw); // COOP: rec4a2
 int g_coop_join_delay = 3000; // COOP: rec4a2 -- ms between a respawn and the join logic (record apply / newcomer money). Console: coop_join_delay
 extern void coop_rec_world_start(); // COOP: rec4a
+extern void coop_time_reanchor_once(const char* who); // COOP: worldfix1
+extern void coop_time_forget(); // COOP: worldfix1
 void game_sv_freemp::Create(shared_str& options)
 {
 	coop_rec_world_start(); // COOP: rec4a -- a new server starts with an empty store (before the base class makes the world: a loaded save fills the store later)
@@ -2156,6 +2158,15 @@ namespace coop_prec
                     return false;
                 }
                 e2->Spawn_Read(*in);
+                if (parent_id == own->ID && it.place == 1) // COOP: pdafix1 -- the PDA in the PDA slot belongs to the NEW body, or CPda::OnH_A_Chield leaves it switched off (no contacts, no dots)
+                {
+                    if (CSE_ALifeItemPDA* npda = smart_cast<CSE_ALifeItemPDA*>(e2))
+                    {
+                        if (npda->m_original_owner != own->ID)
+                            Msg("* [coop-pdafix1] %s: the PDA of the record had the original owner %u, now %u", nick, (u32)npda->m_original_owner, (u32)own->ID);
+                        npda->m_original_owner = own->ID;
+                    }
+                }
                 e2->ID = 0xffff;
                 e2->ID_Parent = parent_id;
                 e2->ID_Phantom = 0xffff;
@@ -2668,6 +2679,932 @@ namespace coop_prec
             journal_maybe(false);
         return n;
     }
+    // ---- COOP: worldinfo1 -- the SHARED STORY (Nikita 2026-12-11, variant 2) -------------------------------------------------------------------
+    // The info portions of a player live in the registry of HIS OBJECT (by entity id): a load, a death + respawn or a late join gives a new body an empty list, and the Kord scripts
+    // hand out the same entries again. The host keeps ONE set of info portions for the whole world:
+    //  * every info a player receives or loses (CInventoryOwner::OnReceiveInfo / OnDisableInfo -> coop_world_info_changed, host only, players only) changes the set and goes
+    //    to every other player (CInventoryOwner::TransferInfo on his object; the receiver ignores what it already has);
+    //  * a new body gets the whole set: wi_schedule (on_respawn) -> wi_tick sends it twice (a moment after the spawn, and 6 s later: his machine may not have the object yet);
+    //  * the set is part of the world save: coop_saves.script puts level.coop_world_infos_get() into *.scop_data, a load puts it back (coop_world_infos_put).
+    // Tasks are not covered here (CGameTaskManager is per machine).
+    static xr_vector<shared_str>& world_infos()
+    {
+        static xr_vector<shared_str> v;
+        return v;
+    }
+    static bool g_wi_busy = false; // our own transfers must not come back into the set
+    static u32 g_wi_logged = 0;
+
+    struct wi_scan
+    {
+        xr_vector<u16> ids;
+        void operator()(IClient* client)
+        {
+            xrClientData* cl = static_cast<xrClientData*>(client);
+            if (!cl || !cl->ps || !cl->flags.bConnected || !cl->owner)
+                return;
+            if (!smart_cast<CSE_ALifeCreatureActor*>(cl->owner))
+                return;
+            if (!Level().Objects.net_Find(cl->owner->ID))
+                return;
+            ids.push_back(cl->owner->ID);
+        }
+    };
+
+    static void wi_changed(const CActor* who, shared_str info, bool add)
+    {
+        xr_vector<shared_str>& v = world_infos();
+        u32 at = (u32)-1;
+        for (u32 i = 0; i < v.size(); ++i)
+        {
+            if (v[i] == info)
+            {
+                at = i;
+                break;
+            }
+        }
+        if (add)
+        {
+            if (at == (u32)-1)
+            {
+                v.push_back(info);
+                if (g_wi_logged < 80)
+                {
+                    ++g_wi_logged;
+                    Msg("* [coop-worldinfo] + %s (actor id=%u; %u info portion(s) in the shared story)", info.c_str(), (u32)who->ID(), (u32)v.size());
+                }
+            }
+        }
+        else if (at != (u32)-1)
+        {
+            v.erase(v.begin() + at);
+            Msg("* [coop-worldinfo] - %s (actor id=%u; %u left)", info.c_str(), (u32)who->ID(), (u32)v.size());
+        }
+        if (!Level().Server)
+            return;
+        wi_scan s;
+        Level().Server->ForEachClientDo(s);
+        g_wi_busy = true;
+        for (u32 i = 0; i < s.ids.size(); ++i)
+        {
+            if (s.ids[i] == who->ID())
+                continue;
+            if (CActor* o = smart_cast<CActor*>(Level().Objects.net_Find(s.ids[i])))
+                o->TransferInfo(info, add);
+        }
+        g_wi_busy = false;
+    }
+
+    static u32 wi_deliver(CActor* a)
+    {
+        xr_vector<shared_str>& v = world_infos();
+        if (v.empty() || !a)
+            return 0;
+        g_wi_busy = true;
+        for (u32 i = 0; i < v.size(); ++i)
+            a->TransferInfo(v[i], true);
+        g_wi_busy = false;
+        return (u32)v.size();
+    }
+
+    struct wi_job
+    {
+        char nick[64];
+        u32 client_id;
+        u32 due;
+        u32 tries;
+        u32 stage;
+    };
+    static xr_vector<wi_job>& wi_jobs()
+    {
+        static xr_vector<wi_job> j;
+        return j;
+    }
+    static xrCriticalSection& wi_cs()
+    {
+        static xrCriticalSection cs;
+        return cs;
+    }
+
+    static void wi_clear()
+    {
+        world_infos().clear();
+        g_wi_logged = 0;
+        xrCriticalSectionGuard guard(wi_cs());
+        wi_jobs().clear();
+    }
+
+    // a player spawned (the first spawn, after a death): his new body gets the shared story
+    static void wi_schedule(xrClientData* cl)
+    {
+        if (!cl || !cl->ps)
+            return;
+        const char* nick = cl->ps->getName();
+        if (!nick || !nick[0] || xr_strlen(nick) > 60)
+            return;
+        xrCriticalSectionGuard guard(wi_cs());
+        xr_vector<wi_job>& j = wi_jobs();
+        for (u32 i = 0; i < j.size(); ++i)
+        {
+            if (0 == _stricmp(j[i].nick, nick))
+            {
+                j.erase(j.begin() + i);
+                break;
+            }
+        }
+        wi_job e;
+        strncpy_s(e.nick, sizeof(e.nick), nick, _TRUNCATE);
+        e.client_id = cl->ID.value();
+        e.due = Device.dwTimeGlobal + 700;
+        e.tries = 0;
+        e.stage = 0;
+        j.push_back(e);
+    }
+
+    // game thread (coop_rec_tick)
+    static void wi_tick()
+    {
+        xr_vector<wi_job> due;
+        {
+            xrCriticalSectionGuard guard(wi_cs());
+            xr_vector<wi_job>& j = wi_jobs();
+            if (j.empty())
+                return;
+            for (u32 i = 0; i < j.size();)
+            {
+                if (Device.dwTimeGlobal >= j[i].due)
+                {
+                    due.push_back(j[i]);
+                    j.erase(j.begin() + i);
+                }
+                else
+                    ++i;
+            }
+        }
+        for (u32 i = 0; i < due.size(); ++i)
+        {
+            wi_job e = due[i];
+            xrClientData* cl = find_player(e.nick);
+            if (!cl || cl->ID.value() != e.client_id)
+                continue; // gone, or he reconnected (the newer spawn made a newer job)
+            CSE_ALifeCreatureActor* act = smart_cast<CSE_ALifeCreatureActor*>(cl->owner);
+            CActor* a = (act && act->g_Alive()) ? smart_cast<CActor*>(Level().Objects.net_Find(act->ID)) : nullptr;
+            bool again = false;
+            if (!a)
+            {
+                if (e.tries < 60)
+                {
+                    ++e.tries;
+                    e.due = Device.dwTimeGlobal + 250;
+                    again = true;
+                }
+            }
+            else
+            {
+                const u32 n = wi_deliver(a);
+                if (n)
+                    Msg("* [coop-worldinfo] %s: %u info portion(s) of the shared story sent to his body (stage %u, actor id=%u)", e.nick, n, e.stage, (u32)act->ID);
+                if (e.stage == 0)
+                {
+                    e.stage = 1;
+                    e.tries = 0;
+                    e.due = Device.dwTimeGlobal + 6000;
+                    again = true;
+                }
+            }
+            if (again)
+            {
+                xrCriticalSectionGuard guard(wi_cs());
+                wi_jobs().push_back(e);
+            }
+        }
+    }
+    // ---- COOP-DIAG TEMP corpse1 -- PROBE of the player corpse that is kept in the saved world (Nikita 2026-12-11, variant "V") ----------------------------------------
+    // A corpse of a player is an ordinary server entity (mp_actor, health <= 0, owner = the server client) with the items as children; the engine already sends such a body to a
+    // late joiner. The probe makes one by hand WITHOUT the A-Life registry (a registered CSE_ALifeCreatureActor can become THE hero of A-Life, see CALifeGraphRegistry::update).
+    struct cp_job
+    {
+        u16 id;
+        u32 due;
+        u32 born;
+        u32 stage;
+        u32 expect;
+    };
+    static xr_vector<cp_job>& cp_jobs()
+    {
+        static xr_vector<cp_job> j;
+        return j;
+    }
+
+    static void cp_describe(const char* what, CActor* a, u32 expect)
+    {
+        const Fvector& p = a->Position();
+        Msg("* [coop-corpse] %s: id=%u alive=%d pos=(%.1f %.1f %.1f) items on the host=%u (expected %u) allow_remove=%d local=%d", what, (u32)a->ID(), a->g_Alive() ? 1 : 0, p.x, p.y, p.z,
+            (u32)a->inventory().m_all.size(), expect, a->m_bAllowDeathRemove ? 1 : 0, a->Local() ? 1 : 0);
+    }
+
+    // game thread (coop_rec_tick): the body appears on the host a moment after spawn_end
+    static void cp_tick()
+    {
+        xr_vector<cp_job>& j = cp_jobs();
+        for (u32 i = 0; i < j.size();)
+        {
+            cp_job& e = j[i];
+            if (Device.dwTimeGlobal < e.due)
+            {
+                ++i;
+                continue;
+            }
+            CActor* a = smart_cast<CActor*>(Level().Objects.net_Find(e.id));
+            if (!a)
+            {
+                if (Device.dwTimeGlobal - e.born > 15000)
+                {
+                    Msg("! [coop-corpse] probe: body %u did not appear on the host within 15 s", (u32)e.id);
+                    j.erase(j.begin() + i);
+                    continue;
+                }
+                e.due = Device.dwTimeGlobal + 250;
+                ++i;
+                continue;
+            }
+            if (e.stage == 0)
+            {
+                a->set_death_time();
+                a->m_bAllowDeathRemove = true; // the same two lines as game_sv_mp::AllowDeadBodyRemove: the corpse is removed after it was empty for 5 minutes (coop_corpse_can_remove)
+                cp_describe("probe: the body appeared", a, e.expect);
+                e.stage = 1;
+                e.due = Device.dwTimeGlobal + 3000;
+                ++i;
+                continue;
+            }
+            cp_describe("probe: 3 s later", a, e.expect);
+            for (u32 k = 0; k < a->inventory().m_all.size(); ++k) // COOP-DIAG TEMP corpse1: which items does the body hold on the host
+            {
+                CInventoryItem* it = a->inventory().m_all[k];
+                if (it)
+                    Msg("* [coop-corpse]   item %u: id=%u sect=%s", k, (u32)it->object().ID(), it->object().cNameSect().c_str());
+            }
+            j.erase(j.begin() + i);
+        }
+    }
+
+    static void cp_list()
+    {
+        IClient* sc = Level().Server ? Level().Server->GetServerClient() : nullptr;
+        u32 n = 0;
+        for (u32 i = 0, c = Level().Objects.o_count(); i < c; ++i)
+        {
+            CActor* a = smart_cast<CActor*>(Level().Objects.o_get_by_iterator(i));
+            if (!a)
+                continue;
+            CSE_Abstract* e = Level().Server ? Level().Server->ID_to_entity(a->ID()) : nullptr;
+            const char* own = "?";
+            if (e && e->owner)
+                own = (sc && (IClient*)e->owner == sc) ? "server" : (e->owner->ps ? e->owner->ps->getName() : "client");
+            const Fvector& p = a->Position();
+            Msg("* [coop-corpse] list: id=%u name=%s mp=%d alive=%d owner=%s children=%u items=%u pos=(%.1f %.1f %.1f) allow_remove=%d", (u32)a->ID(), a->cName().c_str(),
+                smart_cast<CActorMP*>(a) ? 1 : 0, a->g_Alive() ? 1 : 0, own, e ? (u32)e->children.size() : 0u, (u32)a->inventory().m_all.size(), p.x, p.y, p.z, a->m_bAllowDeathRemove ? 1 : 0);
+            ++n;
+        }
+        Msg("* [coop-corpse] list: %u actor object(s) on this machine", n);
+    }
+
+    // ---- COOP: corpse2 -- the corpses of the players are kept in the saved world (Nikita 2026-12-11, variant "V", the safe way) ------------------------------------
+    // A dead player body (CActorMP, health <= 0) with all its items is NOT in the A-Life registry (a registered CSE_ALifeCreatureActor may become THE hero of A-Life, see
+    // CALifeGraphRegistry::update), so the world save does not know it. The save callback (coop_saves.script -> level.coop_corpses_get) writes every such body with its items into ONE
+    // binary string (m_data.coop_saves.corpses): the spawn packet of the body and the item list in the format of a player record (see build()). A load puts the string back
+    // (level.coop_corpses_put). When the first player spawns, every corpse is created again by an ordinary spawn, one per 0.4 s: dead, owned by the server client, NOT a player body --
+    // exactly what the probe corpse1 does. The engine adds its own supplies to a new body (one more bolt): a look 2.5 s and 6 s later destroys what exceeds the saved list.
+    static const u32 CMAGIC = 0x31435043; // "CPC1"
+    static const u16 CVERSION = 2; // COOP: corpse3 -- version 2 adds the displayed name of the body (version 1 is still read)
+
+    struct cr_item
+    {
+        u8 flags, place, slot;
+        u16 src_id, parent, mag, chamber;
+        xr_vector<u8> blob;
+    };
+    struct cr_body
+    {
+        u16 old_id;
+        xr_string name; // COOP: corpse3 -- the displayed name of the body (the nick of a player), empty = keep the name of the saved entity
+        xr_vector<u8> blob;
+        xr_vector<cr_item> items;
+    };
+    static xr_vector<cr_body>& cr_held()
+    {
+        static xr_vector<cr_body> v;
+        return v;
+    }
+    struct cr_state
+    {
+        u32 next, done, due;
+        bool active;
+    };
+    static cr_state g_cr = { 0, 0, 0, false };
+    struct cr_trim
+    {
+        u16 body;
+        u32 due, stage;
+        xr_vector<xr_string> want; // the sections of the top-level items of the saved list (with repeats)
+    };
+    static xr_vector<cr_trim>& cr_trims()
+    {
+        static xr_vector<cr_trim> v;
+        return v;
+    }
+
+    // COOP: corpse4 -- the host looks at a restored body again and again (see cr_name_tick)
+    struct cr_name
+    {
+        u16 body;
+        xr_string name; // the saved displayed name
+        u32 due, stage;
+    };
+    static xr_vector<cr_name>& cr_names()
+    {
+        static xr_vector<cr_name> v;
+        return v;
+    }
+
+    static void cr_clear()
+    {
+        cr_held().clear();
+        cr_trims().clear();
+        cr_names().clear(); // COOP: corpse4
+        g_cr.next = g_cr.done = g_cr.due = 0;
+        g_cr.active = false;
+    }
+
+    // SAVE: all dead player bodies with all their items. The state of every item is refreshed from its game object first (net_Save -> Process_save), like build() does.
+    static u32 cr_collect(xr_vector<u8>& out, u32& n_items, u32& n_bad)
+    {
+        out.clear();
+        n_items = n_bad = 0;
+        if (!Level().Server)
+            return 0;
+        IClient* sc = Level().Server->GetServerClient();
+        if (!sc)
+            return 0;
+        xr_vector<u16> ids;
+        for (u32 i = 0, c = Level().Objects.o_count(); i < c; ++i)
+        {
+            CActor* a = smart_cast<CActor*>(Level().Objects.o_get_by_iterator(i));
+            if (!a || !smart_cast<CActorMP*>(a) || a->g_Alive())
+                continue;
+            ids.push_back(a->ID());
+        }
+        wr w(out);
+        w.put32(CMAGIC);
+        w.put16(CVERSION);
+        const size_t count_pos = out.size();
+        w.put16(0);
+        u16 nb = 0;
+        for (u32 bi = 0; bi < ids.size() && nb < 0xfff0; ++bi)
+        {
+            CSE_Abstract* e = Level().Server->ID_to_entity(ids[bi]);
+            CActor* a = smart_cast<CActor*>(Level().Objects.net_Find(ids[bi]));
+            if (!e || !a || e->ID_Parent != 0xffff)
+                continue;
+            e->o_Position.set(a->Position()); // the body is written where it lies now
+            auto pk = std::make_unique<NET_Packet>();
+            e->Spawn_Write(*pk, TRUE);
+            if (pk->write_failed() || pk->B.count < 8 || pk->B.count > 0xffff)
+            {
+                ++n_bad;
+                continue;
+            }
+            u8 nlen = 0; // COOP: corpse3 -- the name the body shows now (a live player has his nick there)
+            const char* nmp = "";
+            if (CInventoryOwner* nio = smart_cast<CInventoryOwner*>(a))
+            {
+                nmp = nio->Name();
+                if (!nmp || strstr(nmp, ":lname_") || xr_strlen(nmp) > 120)
+                    nmp = "";
+                nlen = (u8)xr_strlen(nmp);
+            }
+            w.put16(e->ID);
+            w.put8(nlen);
+            if (nlen)
+                w.raw(nmp, nlen);
+            w.put16((u16)pk->B.count);
+            w.raw(pk->B.data, pk->B.count);
+            const size_t icount_pos = out.size();
+            w.put16(0);
+            u16 count = 0;
+            xr_vector<walk_ent> todo;
+            for (size_t i = e->children.size(); i-- > 0;)
+                todo.push_back(walk_ent(e->children[i], NO_PARENT, 0));
+            while (!todo.empty())
+            {
+                const walk_ent cur = todo.back();
+                todo.pop_back();
+                CSE_Abstract* ie = Level().Server->ID_to_entity(cur.id);
+                if (!ie)
+                    continue;
+                if (cur.depth > 8 || count >= 0xfff0)
+                {
+                    ++n_bad;
+                    continue;
+                }
+                CObject* o = Level().Objects.net_Find(ie->ID);
+                CGameObject* go = o ? o->cast_game_object() : nullptr;
+                CInventoryItem* ii = o ? smart_cast<CInventoryItem*>(o) : nullptr;
+                if (go)
+                {
+                    auto sp = std::make_unique<NET_Packet>();
+                    u32 chunk = 0;
+                    sp->w_begin(M_SAVE_PACKET);
+                    sp->w_u16(ie->ID);
+                    sp->w_chunk_open16(chunk);
+                    go->net_Save(*sp);
+                    sp->w_chunk_close16(chunk);
+                    if (sp->write_failed())
+                    {
+                        ++n_bad;
+                    }
+                    else
+                    {
+                        u16 skip_header;
+                        sp->r_begin(skip_header);
+                        Level().Server->Process_save(*sp, sc->ID);
+                    }
+                }
+                auto ip = std::make_unique<NET_Packet>();
+                ie->Spawn_Write(*ip, TRUE);
+                if (ip->write_failed() || ip->B.count < 8 || ip->B.count > 0xffff)
+                {
+                    ++n_bad;
+                    continue;
+                }
+                u8 iflags = 0;
+                u16 mag = 0, chamber = 0;
+                if (CSE_ALifeItemWeapon* sw = smart_cast<CSE_ALifeItemWeapon*>(ie))
+                {
+                    iflags |= IF_WEAPON;
+                    CWeapon* wp = o ? smart_cast<CWeapon*>(o) : nullptr;
+                    if (wp)
+                    {
+                        mag = (u16)wp->GetAmmoElapsed();
+                        chamber = (u16)wp->GetAmmoChamberElapsed();
+                    }
+                    else
+                    {
+                        mag = sw->a_elapsed;
+                        chamber = sw->a_chamber_elapsed;
+                    }
+                }
+                w.put8(iflags);
+                w.put8(ii ? (u8)ii->CurrPlace() : 0xff);
+                w.put8(ii ? (u8)ii->CurrSlot() : 0xff);
+                w.put16(ie->ID);
+                w.put16(cur.parent);
+                w.put16((u16)ip->B.count);
+                w.raw(ip->B.data, ip->B.count);
+                if (iflags & IF_WEAPON)
+                {
+                    w.put16(mag);
+                    w.put16(chamber);
+                }
+                ++count;
+                for (size_t k = ie->children.size(); k-- > 0;)
+                    todo.push_back(walk_ent(ie->children[k], ie->ID, cur.depth + 1));
+            }
+            memcpy(&out[icount_pos], &count, 2);
+            n_items += count;
+            ++nb;
+        }
+        memcpy(&out[count_pos], &nb, 2);
+        w.put32(fnv1a(out.data(), out.size()));
+        return nb;
+    }
+
+    static bool cr_parse(const u8* d, size_t n, xr_vector<cr_body>& out, const char*& err)
+    {
+        out.clear();
+        if (!d || n < 4 + 2 + 2 + 4)
+        {
+            err = "too short";
+            return false;
+        }
+        u32 stored = 0;
+        memcpy(&stored, d + n - 4, 4);
+        if (stored != fnv1a(d, n - 4))
+        {
+            err = "hash mismatch (data damaged)";
+            return false;
+        }
+        rd r(d, n - 4);
+        if (r.get32() != CMAGIC)
+        {
+            err = "bad magic";
+            return false;
+        }
+        const u16 ver = r.get16();
+        if (ver != 1 && ver != CVERSION)
+        {
+            err = "unknown format version";
+            return false;
+        }
+        const u16 nb = r.get16();
+        for (u16 b = 0; b < nb && !r.bad; ++b)
+        {
+            out.push_back(cr_body());
+            cr_body& cb = out.back();
+            cb.old_id = r.get16();
+            if (ver >= 2) // COOP: corpse3
+            {
+                const u8 nl = r.get8();
+                const u8* np = r.take(nl);
+                if (!np)
+                {
+                    err = "bad name";
+                    return false;
+                }
+                if (nl)
+                    cb.name.assign(reinterpret_cast<const char*>(np), nl);
+            }
+            const u16 bs = r.get16();
+            const u8* bp = r.take(bs);
+            if (!bp || bs < 8)
+            {
+                err = "bad body";
+                return false;
+            }
+            cb.blob.assign(bp, bp + bs);
+            const u16 ic = r.get16();
+            for (u16 i = 0; i < ic && !r.bad; ++i)
+            {
+                cr_item it;
+                it.flags = r.get8();
+                it.place = r.get8();
+                it.slot = r.get8();
+                it.src_id = r.get16();
+                it.parent = r.get16();
+                const u16 sz = r.get16();
+                const u8* ip = r.take(sz);
+                it.mag = it.chamber = 0;
+                if (it.flags & IF_WEAPON)
+                {
+                    it.mag = r.get16();
+                    it.chamber = r.get16();
+                }
+                if (!ip || sz < 8 || r.bad)
+                {
+                    err = "bad item";
+                    return false;
+                }
+                it.blob.assign(ip, ip + sz);
+                cb.items.push_back(it);
+            }
+            if (r.bad || cb.items.size() != ic)
+            {
+                err = "truncated item list";
+                return false;
+            }
+            for (size_t i = 0; i < cb.items.size(); ++i) // the holder of an item comes before it
+            {
+                if (cb.items[i].parent == NO_PARENT)
+                    continue;
+                bool found = false;
+                for (size_t j = i; j-- > 0;)
+                {
+                    if (cb.items[j].src_id == cb.items[i].parent)
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found)
+                {
+                    err = "bad parent link";
+                    return false;
+                }
+            }
+        }
+        if (r.bad || out.size() != nb)
+        {
+            err = "truncated";
+            return false;
+        }
+        if (r.pos != r.n)
+        {
+            err = "unexpected bytes after the last corpse";
+            return false;
+        }
+        return true;
+    }
+
+    static bool cr_section(const xr_vector<u8>& blob, string64& nm)
+    {
+        nm[0] = 0;
+        auto in = std::make_unique<NET_Packet>();
+        if (blob.size() > sizeof(in->B.data))
+            return false;
+        CopyMemory(in->B.data, blob.data(), blob.size());
+        in->B.count = (u32)blob.size();
+        u16 skip;
+        in->r_begin(skip);
+        in->r_stringZ(nm);
+        return nm[0] != 0;
+    }
+
+    // LOAD: one corpse = the body (dead, server-owned) and its items, like SpawnItemToActor / make_item do it
+    static bool cr_restore_one(const cr_body& b)
+    {
+        IClient* sc = Level().Server ? Level().Server->GetServerClient() : nullptr;
+        game_sv_GameState* g = Level().Server ? Level().Server->game : nullptr;
+        if (!sc || !g || !sc->flags.bLocal)
+        {
+            Msg("! [coop-corpse2] no local server client: corpse %u was not created", (u32)b.old_id);
+            return false;
+        }
+        string64 nm;
+        if (!cr_section(b.blob, nm) || !pSettings->section_exist(nm))
+        {
+            Msg("! [coop-corpse2] corpse %u: unknown section '%s', not created", (u32)b.old_id, nm);
+            return false;
+        }
+        auto in = std::make_unique<NET_Packet>();
+        CopyMemory(in->B.data, b.blob.data(), b.blob.size());
+        in->B.count = (u32)b.blob.size();
+        u16 skip;
+        in->r_begin(skip);
+        string64 nm2;
+        in->r_stringZ(nm2);
+        CSE_Abstract* E = g->spawn_begin(nm);
+        if (!E)
+            return false;
+        E->Spawn_Read(*in);
+        if (!b.name.empty()) // COOP: corpse3 -- the name the body had (the nick of a player); every machine reads it from the spawn packet
+        {
+            if (CSE_ALifeTraderAbstract* ntr = smart_cast<CSE_ALifeTraderAbstract*>(E))
+            {
+                ntr->m_character_name_raw = b.name;
+                ntr->m_character_name = b.name;
+            }
+        }
+        CSE_ALifeCreatureActor* pA = smart_cast<CSE_ALifeCreatureActor*>(E);
+        if (!pA || pA->g_Alive())
+        {
+            Msg("! [coop-corpse2] corpse %u is not a dead actor body: refused (nothing created)", (u32)b.old_id);
+            F_entity_Destroy(E);
+            return false;
+        }
+        E->ID = 0xffff;
+        E->ID_Parent = 0xffff;
+        E->ID_Phantom = 0xffff;
+        E->RespawnTime = 0;
+        E->s_RP = 0xFE;
+        E->s_flags.assign(M_SPAWN_OBJECT_LOCAL); // owned by the server client, NOT a player body (no M_SPAWN_OBJECT_ASPLAYER)
+        CSE_Abstract* body = g->spawn_end(E, sc->ID);
+        if (!body)
+        {
+            Msg("! [coop-corpse2] corpse %u: spawn_end gave no entity", (u32)b.old_id);
+            return false;
+        }
+        xr_vector<u16> nid(b.items.size(), 0xffff);
+        xr_vector<xr_string> want;
+        u32 created = 0, failed = 0;
+        for (size_t i = 0; i < b.items.size(); ++i)
+        {
+            const cr_item& it = b.items[i];
+            u16 parent_id = body->ID;
+            if (it.parent != NO_PARENT)
+            {
+                parent_id = 0xffff;
+                for (size_t j = i; j-- > 0;)
+                {
+                    if (b.items[j].src_id == it.parent)
+                    {
+                        parent_id = nid[j];
+                        break;
+                    }
+                }
+                if (parent_id == 0xffff)
+                {
+                    ++failed; // the holder was not created
+                    continue;
+                }
+            }
+            string64 inm;
+            if (!cr_section(it.blob, inm) || !pSettings->section_exist(inm))
+            {
+                ++failed;
+                continue;
+            }
+            auto in2 = std::make_unique<NET_Packet>();
+            CopyMemory(in2->B.data, it.blob.data(), it.blob.size());
+            in2->B.count = (u32)it.blob.size();
+            u16 skip2;
+            in2->r_begin(skip2);
+            string64 inm2;
+            in2->r_stringZ(inm2);
+            CSE_Abstract* e2 = g->spawn_begin(inm);
+            if (!e2)
+            {
+                ++failed;
+                continue;
+            }
+            e2->Spawn_Read(*in2);
+            e2->ID = 0xffff;
+            e2->ID_Parent = parent_id;
+            e2->ID_Phantom = 0xffff;
+            e2->RespawnTime = 0;
+            e2->s_RP = 0xFE;
+            e2->s_flags.assign(M_SPAWN_OBJECT_LOCAL);
+            if ((it.flags & IF_WEAPON) && it.chamber > 0)
+            {
+                if (CSE_ALifeItemWeapon* sw = smart_cast<CSE_ALifeItemWeapon*>(e2))
+                    sw->a_elapsed = (u16)(it.mag + it.chamber); // the spawn record has no chamber: the engine refills it from the magazine
+            }
+            CSE_Abstract* ne = g->spawn_end(e2, sc->ID);
+            if (!ne)
+            {
+                ++failed;
+                continue;
+            }
+            nid[i] = ne->ID;
+            ++created;
+            if (it.parent == NO_PARENT)
+                want.push_back(xr_string(inm));
+        }
+        Msg("* [coop-corpse2] corpse restored: old id=%u -> new id=%u (%s, name=%s), %u of %u item(s) created, %u failed", (u32)b.old_id, (u32)body->ID, nm, b.name.empty() ? "(entity's own)" : b.name.c_str(), created, (u32)b.items.size(), failed);
+        cp_job j; // the host sets the death time and allows the removal of the empty corpse (like game_sv_mp::AllowDeadBodyRemove), and logs what it sees
+        j.id = body->ID;
+        j.born = Device.dwTimeGlobal;
+        j.due = Device.dwTimeGlobal + 300;
+        j.stage = 0;
+        j.expect = created;
+        cp_jobs().push_back(j);
+        cr_trim t;
+        t.body = body->ID;
+        t.due = Device.dwTimeGlobal + 2500;
+        t.stage = 0;
+        t.want = want;
+        cr_trims().push_back(t);
+        if (!b.name.empty()) // COOP: corpse4 -- the host checks the name of the body (cr_name_tick)
+        {
+            cr_name nn;
+            nn.body = body->ID;
+            nn.name = b.name;
+            nn.due = Device.dwTimeGlobal + 1500;
+            nn.stage = 0;
+            cr_names().push_back(nn);
+        }
+        return true;
+    }
+
+    // the engine gives a new body its own supplies (one bolt): what exceeds the saved list is destroyed (two looks)
+    static void cr_trim_tick()
+    {
+        xr_vector<cr_trim>& t = cr_trims();
+        for (u32 i = 0; i < t.size();)
+        {
+            cr_trim& e = t[i];
+            if (Device.dwTimeGlobal < e.due)
+            {
+                ++i;
+                continue;
+            }
+            CSE_Abstract* body = Level().Server->ID_to_entity(e.body);
+            if (!body)
+            {
+                t.erase(t.begin() + i);
+                continue;
+            }
+            xr_vector<u16> hid;
+            xr_vector<xr_string> hsec;
+            for (u32 k = 0; k < body->children.size(); ++k)
+            {
+                CSE_Abstract* c = Level().Server->ID_to_entity(body->children[k]);
+                if (!c)
+                    continue;
+                hid.push_back(c->ID);
+                hsec.push_back(xr_string(c->s_name.c_str()));
+            }
+            xr_vector<u8> dead(hid.size(), 0);
+            u32 trimmed = 0;
+            for (size_t k = hid.size(); k-- > 0;)
+            {
+                u32 want = 0, have = 0;
+                for (size_t q = 0; q < e.want.size(); ++q)
+                    if (e.want[q] == hsec[k])
+                        ++want;
+                for (size_t q = 0; q < hid.size(); ++q)
+                    if (!dead[q] && hsec[q] == hsec[k])
+                        ++have;
+                if (have <= want)
+                    continue;
+                CSE_Abstract* ce = Level().Server->ID_to_entity(hid[k]);
+                u32 below = 0;
+                if (!ce || !ce->owner || !tree_ok(ce, ce->owner, below))
+                {
+                    Msg("! [coop-corpse2] body %u: surplus item %u (%s) cannot be destroyed safely, left as it is", (u32)e.body, (u32)hid[k], hsec[k].c_str());
+                    continue;
+                }
+                NET_Packet P;
+                P.w_begin(M_EVENT);
+                P.w_u32(Device.dwTimeGlobal - 2 * NET_Latency);
+                P.w_u16(GE_DESTROY);
+                P.w_u16(hid[k]);
+                Level().Server->Process_event_destroy(P, ce->owner->ID, 0, hid[k], nullptr);
+                dead[k] = 1;
+                ++trimmed;
+            }
+            Msg("* [coop-corpse2] body %u (look %u): %u item(s) on the body, %u surplus item(s) destroyed", (u32)e.body, e.stage + 1, (u32)hid.size(), trimmed);
+            if (e.stage == 0)
+            {
+                e.stage = 1;
+                e.due = Device.dwTimeGlobal + 3500;
+                ++i;
+            }
+            else
+                t.erase(t.begin() + i);
+        }
+    }
+
+    // COOP: corpse4 -- the name of a restored corpse must be the saved one (the nick of a player). The spawn packet carries it (corpse3) and the clients show it, but the host showed a random
+    // stalker name (the server entity and the clients have the right one; the cause on the host is NOT found, probably the old name of the saved blob). The host looks at
+    // the body 4 times (1.5 s, 6 s, 20 s, 45 s after it was created) and puts the saved name back when it differs (the test of 2026-12-11: the first look found the wrong name, the next ones did not).
+    static void cr_name_tick()
+    {
+        xr_vector<cr_name>& t = cr_names();
+        for (u32 i = 0; i < t.size();)
+        {
+            cr_name& e = t[i];
+            if (Device.dwTimeGlobal < e.due)
+            {
+                ++i;
+                continue;
+            }
+            CSE_Abstract* se = Level().Server ? Level().Server->ID_to_entity(e.body) : nullptr;
+            if (!se)
+            {
+                t.erase(t.begin() + i);
+                continue;
+            }
+            CObject* go = Level().Objects.net_Find(e.body);
+            CInventoryOwner* io = go ? smart_cast<CInventoryOwner*>(go) : nullptr;
+            const xr_string want = TranslateName(e.name.c_str());
+            const char* cur = io ? io->Name() : nullptr;
+            const bool same = cur && (want == cur);
+            if (io && !same)
+            {
+                Msg("* [coop-corpse2] body %u (look %u): the host showed '%s', the saved name '%s' is put back", (u32)e.body, e.stage + 1, cur ? cur : "?", want.c_str());
+                io->ChangeName(e.name.c_str());
+            }
+            if (e.stage < 3)
+            {
+                static const u32 gap[3] = { 4500, 14000, 25000 };
+                e.due = Device.dwTimeGlobal + gap[e.stage];
+                ++e.stage;
+                ++i;
+            }
+            else
+                t.erase(t.begin() + i);
+        }
+    }
+
+    // the first spawn of a player after a load: the corpses of the save come back a few seconds later
+    static void cr_schedule()
+    {
+        if (g_cr.active || cr_held().empty())
+            return;
+        g_cr.active = true;
+        g_cr.next = 0;
+        g_cr.done = 0;
+        g_cr.due = Device.dwTimeGlobal + 5000;
+        Msg("* [coop-corpse2] %u corpse(s) of the save are created again in 5 s", (u32)cr_held().size());
+    }
+
+    // game thread (coop_rec_tick)
+    static void cr_tick()
+    {
+        if (!Level().Server)
+            return;
+        if (g_cr.active && Device.dwTimeGlobal >= g_cr.due)
+        {
+            xr_vector<cr_body>& held = cr_held();
+            if (g_cr.next >= held.size())
+            {
+                Msg("* [coop-corpse2] %u of %u corpse(s) of the save were created again", g_cr.done, (u32)held.size());
+                held.clear();
+                g_cr.active = false;
+            }
+            else
+            {
+                if (cr_restore_one(held[g_cr.next]))
+                    ++g_cr.done;
+                ++g_cr.next;
+                g_cr.due = Device.dwTimeGlobal + 400;
+            }
+        }
+        cr_trim_tick();
+        cr_name_tick(); // COOP: corpse4
+    }
+
     // ---- COOP: rec4a -- what happens when a player joins ----------------------------------------------------------------------------------
     // RespawnPlayer (the spawn after the connect and after every death) registers the player here (on_respawn). coop_rec_tick (game thread) calls pending_tick
     // every update; a few seconds later, when his body exists on the host (join_one):
@@ -2718,6 +3655,9 @@ namespace coop_prec
         const char* nick = cl->ps->getName();
         if (!nick || !nick[0] || xr_strlen(nick) > 60)
             return;
+        coop_time_reanchor_once(nick); // COOP: worldfix1 -- the first spawn after a coop load: the game clock goes back to the saved time (once)
+        wi_schedule(cl); // COOP: worldinfo1 -- his new body gets the shared story a moment after the spawn
+        cr_schedule(); // COOP: corpse2 -- the corpses of a loaded save come back after the first spawn
         xrCriticalSectionGuard guard(pending_cs());
         xr_vector<pending_join>& p = pending();
         pending_join* e = nullptr;
@@ -2968,6 +3908,8 @@ namespace coop_prec
     // a server starts: the journal of the earlier run is kept, the store and the join list are empty
     static void world_start()
     {
+        wi_clear(); // COOP: worldinfo1
+        cr_clear(); // COOP: corpse2
         journal_rotate();
         held().clear();
         {
@@ -3182,6 +4124,9 @@ void coop_rec_tick()
     if (!coop_prec::coop_host())
         return;
     coop_prec::pending_tick((s32)g_coop_start_money); // COOP: rec4a -- players who joined a few seconds ago
+    coop_prec::wi_tick(); // COOP: worldinfo1
+    coop_prec::cp_tick(); // COOP-DIAG TEMP corpse1
+    coop_prec::cr_tick(); // COOP: corpse2
     // COOP: rec4a -- a ROUND of snapshots: one player per second (fixed gap), a new round every g_coop_rec_period seconds
     static u32 s_next = 0, s_round_start = 0, s_cursor = 0;
     if (g_coop_rec_period <= 0 || Device.dwTimeGlobal < s_next)
@@ -3205,7 +4150,7 @@ void coop_rec_tick()
 }
 
 // COOP: rec4a -- called by game_sv_freemp::Create when a server starts: the store and the join list start empty
-void coop_rec_world_start() { coop_prec::world_start(); }
+void coop_rec_world_start() { coop_time_forget(); coop_prec::world_start(); } // COOP: worldfix1 (coop_time_forget)
 
 // COOP: rec4a -- called by game_sv_freemp::RespawnPlayer for every spawn of a player (after the connect and after every death)
 void coop_rec_on_respawn(xrClientData* cl)
@@ -3359,4 +4304,215 @@ void coop_rec_store_cmd(LPCSTR args)
     }
     else
         Msg("! [coop-rec3] usage: coop_rec_store [list | clear | unlock <nick> | journal | restore <nick>]");
+}
+
+// COOP: worldinfo1 -- called by CInventoryOwner::OnReceiveInfo / OnDisableInfo on EVERY machine: only the host, only for players (CActor)
+void coop_world_info_changed(const CInventoryOwner* who, shared_str info, bool added)
+{
+    if (coop_prec::g_wi_busy || !who || !info.size())
+        return;
+    if (!g_pGameLevel || !Level().Server || !coop_prec::coop_host())
+        return;
+    const CActor* a = smart_cast<const CActor*>(who);
+    if (!a)
+        return;
+    coop_prec::wi_changed(a, info, added);
+}
+
+// the shared story as text (names joined by new-line characters): saved with the world by coop_saves.script
+LPCSTR coop_world_infos_text()
+{
+    static xr_string s;
+    s.clear();
+    if (!g_pGameLevel || !Level().Server || !coop_prec::coop_host())
+        return "";
+    xr_vector<shared_str>& v = coop_prec::world_infos();
+    for (u32 i = 0; i < v.size(); ++i)
+    {
+        if (i)
+            s += '\n';
+        s += v[i].c_str();
+    }
+    return s.c_str();
+}
+
+// a world was loaded: the set of the save replaces the (empty) set of the new server
+void coop_world_infos_put(LPCSTR text)
+{
+    if (!text || !g_pGameLevel || !Level().Server || !coop_prec::coop_host())
+        return;
+    xr_vector<shared_str>& v = coop_prec::world_infos();
+    v.clear();
+    xr_string cur;
+    for (const char* p = text;; ++p)
+    {
+        if (*p == '\n' || *p == 0)
+        {
+            if (!cur.empty())
+                v.push_back(shared_str(cur.c_str()));
+            cur.clear();
+            if (*p == 0)
+                break;
+        }
+        else
+            cur += *p;
+    }
+    Msg("* [coop-worldinfo] %u info portion(s) of the shared story were loaded from the save", (u32)v.size());
+}
+
+// COOP-DIAG TEMP corpse1: coop_corpse_probe [nick|-] [section ...] | list   (host only), see coop_prec::cp_jobs
+void coop_corpse_probe_cmd(LPCSTR args)
+{
+    if (!g_pGameLevel || !Level().Server || !coop_prec::coop_host())
+    {
+        Msg("! [coop-corpse] works on the host of a coop game only");
+        return;
+    }
+    string256 buf;
+    buf[0] = 0;
+    if (args)
+        strncpy_s(buf, sizeof(buf), args, _TRUNCATE);
+    char* tok[10];
+    u32 nt = 0;
+    for (char* p = buf; *p && nt < 10;)
+    {
+        while (*p == ' ' || *p == '\t')
+            ++p;
+        if (!*p)
+            break;
+        tok[nt++] = p;
+        while (*p && *p != ' ' && *p != '\t')
+            ++p;
+        if (*p)
+            *p++ = 0;
+    }
+    if (nt > 0 && 0 == _stricmp(tok[0], "pack")) // COOP: corpse2 -- what a save would write now (nothing is written)
+    {
+        xr_vector<u8> blob;
+        u32 items = 0, bad = 0;
+        const u32 n = coop_prec::cr_collect(blob, items, bad);
+        xr_vector<coop_prec::cr_body> back;
+        const char* err = nullptr;
+        const bool ok = coop_prec::cr_parse(blob.data(), blob.size(), back, err);
+        Msg("* [coop-corpse2] pack test: %u corpse(s), %u item(s), %u bytes, %u problem(s); read back: %s (%u corpse(s))", n, items, (u32)blob.size(), bad, ok ? "OK" : (err ? err : "FAILED"), (u32)back.size());
+        return;
+    }
+    if (nt > 0 && 0 == _stricmp(tok[0], "list"))
+    {
+        coop_prec::cp_list();
+        return;
+    }
+    const char* nick = (nt > 0 && 0 != xr_strcmp(tok[0], "-")) ? tok[0] : "";
+    xrClientData* cl = coop_prec::find_player(nick);
+    CSE_ALifeCreatureActor* src = cl ? smart_cast<CSE_ALifeCreatureActor*>(cl->owner) : nullptr;
+    CActor* sa = src ? smart_cast<CActor*>(Level().Objects.net_Find(src->ID)) : nullptr;
+    if (!src || !sa || !sa->g_Alive())
+    {
+        Msg("! [coop-corpse] the player '%s' was not found or has no live body: nothing was created", nick[0] ? nick : "(host)");
+        return;
+    }
+    game_sv_freemp* fm = smart_cast<game_sv_freemp*>(Level().Server->game);
+    IClient* sc = Level().Server->GetServerClient();
+    if (!fm || !sc)
+    {
+        Msg("! [coop-corpse] no game_sv_freemp / no server client: nothing was created");
+        return;
+    }
+    CSE_Abstract* E = fm->spawn_begin("mp_actor");
+    CSE_ALifeCreatureActor* pA = smart_cast<CSE_ALifeCreatureActor*>(E);
+    if (!pA)
+    {
+        Msg("! [coop-corpse] section mp_actor is not a creature actor: nothing was created");
+        F_entity_Destroy(E);
+        return;
+    }
+    E->s_flags.assign(M_SPAWN_OBJECT_LOCAL); // owned by the server client, NOT a player body (no M_SPAWN_OBJECT_ASPLAYER)
+    Fvector p = sa->Position();
+    const Fvector& d = sa->Direction();
+    p.x += d.x * 2.f;
+    p.y += 0.2f;
+    p.z += d.z * 2.f;
+    E->o_Position.set(p);
+    E->o_Angle.set(src->o_Angle);
+    pA->o_model = src->o_model;
+    pA->o_torso = src->o_torso;
+    pA->s_team = src->s_team;
+    pA->set_health(-1.f); // dead
+    CSE_Visual* v = smart_cast<CSE_Visual*>(E);
+    CSE_Visual* sv = smart_cast<CSE_Visual*>(src);
+    if (v && sv && sv->get_visual() && sv->get_visual()[0])
+        v->set_visual(sv->get_visual()); // the same look as the player next to whom it lies
+    CSE_Abstract* body = fm->spawn_end(E, sc->ID);
+    if (!body)
+    {
+        Msg("! [coop-corpse] spawn_end gave no entity");
+        return;
+    }
+    static const char* const k_default[] = { "wpn_pm", "ammo_9x18_fmj", "medkit", "bread" };
+    u32 given = 0, asked = 0;
+    if (nt > 1)
+    {
+        for (u32 i = 1; i < nt; ++i)
+        {
+            ++asked;
+            if (fm->SpawnItemToActor(body->ID, tok[i]))
+                ++given;
+        }
+    }
+    else
+    {
+        for (u32 i = 0; i < 4; ++i)
+        {
+            ++asked;
+            if (fm->SpawnItemToActor(body->ID, k_default[i]))
+                ++given;
+        }
+    }
+    Msg("* [coop-corpse] probe: dead body id=%u created 2 m in front of %s, %u of %u item(s) spawned into it (server-owned, not in the A-Life registry)", (u32)body->ID, nick[0] ? nick : "(host)", given, asked);
+    coop_prec::cp_job j;
+    j.id = body->ID;
+    j.born = Device.dwTimeGlobal;
+    j.due = Device.dwTimeGlobal + 300;
+    j.stage = 0;
+    j.expect = given;
+    coop_prec::cp_jobs().push_back(j);
+}
+
+// COOP: corpse2 -- the corpses of the world as ONE binary string for the save (host only); false = none
+bool coop_corpses_get_data(xr_vector<u8>& out)
+{
+    out.clear();
+    if (!g_pGameLevel || !Level().Server || !coop_prec::coop_host())
+        return false;
+    u32 items = 0, bad = 0;
+    const u32 n = coop_prec::cr_collect(out, items, bad);
+    Msg("* [coop-corpse2] save: %u corpse(s), %u item(s), %u bytes, %u problem(s)", n, items, (u32)out.size(), bad);
+    if (n == 0)
+    {
+        out.clear();
+        return false;
+    }
+    return true;
+}
+
+// COOP: corpse2 -- a save was loaded: its corpses wait until the first player spawns (an empty string = none)
+void coop_corpses_put_data(const u8* d, size_t n)
+{
+    if (!g_pGameLevel || !Level().Server || !coop_prec::coop_host())
+        return;
+    coop_prec::cr_clear();
+    if (!d || n == 0)
+        return;
+    xr_vector<coop_prec::cr_body> v;
+    const char* err = nullptr;
+    if (!coop_prec::cr_parse(d, n, v, err))
+    {
+        Msg("! [coop-corpse2] the corpses of the save are refused: %s (none will be created)", err ? err : "?");
+        return;
+    }
+    u32 items = 0;
+    for (size_t i = 0; i < v.size(); ++i)
+        items += (u32)v[i].items.size();
+    coop_prec::cr_held() = v;
+    Msg("* [coop-corpse2] %u corpse(s) with %u item(s) were loaded from the save (%u bytes)", (u32)v.size(), items, (u32)n);
 }

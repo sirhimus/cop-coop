@@ -9,6 +9,11 @@
 #include "StdAfx.h"
 #include "alife_object_registry.h"
 #include "ai_debug.h"
+#include "Level.h" // COOP: worldfix1
+#include "xrServer.h" // COOP: worldfix1
+
+// COOP: worldfix1 -- how many children of the last save were NOT in the A-Life registry (see CALifeObjectRegistry::save)
+static u32 s_coop_unreg_saved = 0;
 
 CALifeObjectRegistry::CALifeObjectRegistry	(LPCSTR section)
 {
@@ -53,6 +58,20 @@ bool CALifeObjectRegistry::save				(IWriter &memory_stream, CSE_ALifeDynamicObje
 	ALife::OBJECT_VECTOR::const_iterator	E = object->children.end();
 	for ( ; I != E; ++I) {
 		CSE_ALifeDynamicObject	*child = this->object(*I,true);
+		// COOP: worldfix1 -- in coop an item put into a container by the coop code (spawn_begin/spawn_end: start kit, record apply, ...) is a server entity and a
+		// CHILD of its parent, but it is not in the A-Life registry. objects().object(id) is then null and the item (and everything the safe / crate / car trunk
+		// held) was silently left out of the save. The entity table of the server still has it: save it through its parent, the same way as a registered child.
+		if (!child && !IsGameTypeSingle() && g_pGameLevel && Level().Server)
+		{
+			CSE_Abstract* coop_e = Level().Server->ID_to_entity(*I);
+			child = (coop_e && coop_e->cast_inventory_item()) ? smart_cast<CSE_ALifeDynamicObject*>(coop_e) : nullptr; // items only: never a player body or a creature
+			if (child && child->can_save())
+			{
+				++s_coop_unreg_saved;
+				if (s_coop_unreg_saved <= 12) // COOP-DIAG TEMP worldfix1
+					Msg("* [coop-save239] unregistered child saved: id=%u sect=%s parent=%u", (u32)child->ID, child->s_name.c_str(), (u32)object->ID);
+			}
+		}
 		if (!child)
 			continue;
 
@@ -67,6 +86,7 @@ bool CALifeObjectRegistry::save				(IWriter &memory_stream, CSE_ALifeDynamicObje
 bool CALifeObjectRegistry::save				(IWriter &memory_stream)
 {
 	Msg							("* Saving objects...");
+	s_coop_unreg_saved = 0; // COOP: worldfix1
 	memory_stream.open_chunk	(OBJECT_CHUNK_DATA);
 
 	u32							position = memory_stream.tell();
@@ -96,6 +116,8 @@ bool CALifeObjectRegistry::save				(IWriter &memory_stream)
 	memory_stream.close_chunk	();
 	
 	Msg							("* %d objects are successfully saved",object_count);
+	if (s_coop_unreg_saved) // COOP: worldfix1
+		Msg("* [coop-save239] %u of the saved objects were not in the A-Life registry (children of registered parents): saved through the server entity table", s_coop_unreg_saved);
 	return true;
 }
 

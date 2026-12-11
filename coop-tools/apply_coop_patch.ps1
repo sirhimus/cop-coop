@@ -5410,11 +5410,17 @@ end
 -- give the player of THIS machine what the group knows; news only for the infos that are new for the group
 local function apply_known()
     if not db.actor then return end
-    local given, mechanics = 0, false
+    local given, mechanics, told = 0, false, 0 -- COOP: corpse1b (told = news shown for an info the engine had already delivered)
     for _, info in ipairs(known_list) do
         if given >= HEAL_PER_TICK then break end
         if has(info) then
-            news_wait[info] = nil
+            -- COOP: corpse1b -- the engine (worldinfo1) has already put the info into this player's registry: the news of the group is still due
+            if news_wait[info] then
+                news_wait[info] = nil
+                announce(info)
+                told = told + 1
+                if string.find(info, "^lz_nm_encyclopedia_") then mechanics = true end
+            end
         elseif give(info) then
             given = given + 1
             if news_wait[info] then
@@ -5426,7 +5432,7 @@ local function apply_known()
             if string.find(info, "^lz_nm_encyclopedia_") then mechanics = true end
         end
     end
-    if given > 0 then refresh_ui(mechanics) end
+    if given > 0 or told > 0 then refresh_ui(mechanics) end -- COOP: corpse1b
 end
 
 -- ---------------------------------------------------------------- edit 44 (M75b): messages for chosen players, the mark of the legendary stash, stash rewards of the PDA games, notes of the photographer

@@ -2510,6 +2510,7 @@ extern void coop_car_dump_cmd(); // COOP-DIAG TEMP svcdiag2
 extern void coop_save_test_cmd(LPCSTR args); // COOP-DIAG TEMP save0
 extern void coop_save_players_cmd(LPCSTR args); // COOP-DIAG TEMP save1a
 extern void coop_item_roundtrip_cmd(LPCSTR args); // COOP-DIAG TEMP rt1
+extern void coop_corpse_probe_cmd(LPCSTR args); // COOP-DIAG TEMP corpse1
 extern void coop_record_test_cmd(LPCSTR args); // COOP-DIAG TEMP rec1
 extern void coop_record_hold_cmd(LPCSTR args); // COOP-DIAG TEMP rec2
 extern void coop_record_apply_cmd(LPCSTR args); // COOP-DIAG TEMP rec2
@@ -2629,6 +2630,14 @@ public:
 	virtual void Save(IWriter* F) {}
 	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP diagnostics (host only): recreate one item of a player from its own net record; usage: coop_item_roundtrip <section> [nick]"); }
 };
+// COOP-DIAG TEMP corpse1: coop_corpse_probe [nick|-] [section ...] | list  (host only): makes a DEAD player body with items (see game_sv_freemp.cpp)
+class CCC_CoopCorpseProbe : public IConsole_Command {
+public:
+	CCC_CoopCorpseProbe(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; bLowerCaseArgs = FALSE; }
+	virtual void Execute(LPCSTR args) { coop_corpse_probe_cmd(args); }
+	virtual void Save(IWriter* F) {}
+	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP diagnostics (host only): coop_corpse_probe [nick|-] [section ...] makes a dead body with items 2 m in front of the player; 'list' shows the actors of this machine"); }
+};
 void CCC_RegisterCommands()
 {
 	// options
@@ -2649,6 +2658,7 @@ void CCC_RegisterCommands()
 	CMD1(CCC_CoopSave, "coop_save"); // COOP: rec3 (feature)
 	CMD1(CCC_CoopLoadSlot, "coop_load_slot"); // COOP: rec4b (feature)
 	CMD1(CCC_CoopRecStore, "coop_rec_store"); // COOP-DIAG TEMP rec3
+	CMD1(CCC_CoopCorpseProbe, "coop_corpse_probe"); // COOP-DIAG TEMP corpse1
 	CMD4(CCC_Integer, "coop_rec_period", &g_coop_rec_period, 0, 300); // COOP: rec3 -- seconds between rounds of player snapshots, 0 = off
 	CMD4(CCC_Integer, "coop_start_money", &g_coop_start_money, 0, 1000000); // COOP: rec4a -- money a newcomer (no record) gets once, 0 = none
 	CMD4(CCC_Integer, "coop_kit_always", &g_coop_kit_always, 0, 1); // COOP: rec4a -- 1 = start kit at every respawn (development), 0 = only for a player with no record

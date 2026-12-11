@@ -325,6 +325,62 @@ void CALifeUpdateManager::load			(LPCSTR game_name, bool no_assert, bool new_onl
 // "Continue" (CALifeStorageManager::load: header, time, spawns, objects, registry, and the Lua hook that puts the player records into the store), but a failure returns
 // false (the caller starts a new game) and the solo "Continue" slot (g_last_saved_game) stays as it was.
 extern bool coop_load_slot_take(LPSTR out_rel, u32 cap);
+// COOP: worldfix1 -- the game clock of a world that was loaded from a coop save. CALifeTimeManager::load sets m_start_time = Device.dwTimeGlobal, but the level load
+// and the connect of the players take real minutes afterwards and the clock (factor 10) runs meanwhile: the first player saw a world that was an hour older than the
+// save. coop_time_capture remembers the saved time when the load is over, coop_time_reanchor_once (the first player spawn of the loaded world) puts the clock back
+// to it by loading an in-memory GAME_TIME chunk (the same engine code as a normal load; the CURRENT time factors are kept).
+static bool g_coop_time_pending = false;
+static ALife::_TIME_ID g_coop_time_saved = 0;
+static u32 g_coop_time_anchor_ms = 0;
+
+static void coop_time_fmt(ALife::_TIME_ID t, char* out, u32 cap)
+{
+	const u32 d = (u32)(t % (ALife::_TIME_ID)86400000ull);
+	_snprintf_s(out, cap, _TRUNCATE, "%02u:%02u:%02u", d / 3600000u, (d / 60000u) % 60u, (d / 1000u) % 60u);
+}
+
+void coop_time_capture()
+{
+	if (!ai().get_alife())
+		return;
+	g_coop_time_saved = ai().alife().time_manager().game_time();
+	g_coop_time_anchor_ms = Device.dwTimeGlobal;
+	g_coop_time_pending = true;
+	string32 ts;
+	coop_time_fmt(g_coop_time_saved, ts, sizeof(ts));
+	Msg("* [coop-time] the world was loaded: game time %s (factor %.1f); the clock is put back to it when the first player spawns", ts, ai().alife().time_manager().time_factor());
+}
+
+// a new coop server starts (game_sv_freemp::Create, BEFORE the world is made or loaded): forget a pending re-anchor of an earlier world
+void coop_time_forget()
+{
+	g_coop_time_pending = false;
+}
+
+void coop_time_reanchor_once(const char* who)
+{
+	if (!g_coop_time_pending)
+		return;
+	g_coop_time_pending = false;
+	if (!ai().get_alife())
+		return;
+	CALifeTimeManager& tm = ai().get_alife()->time_manager();
+	const ALife::_TIME_ID before = tm.game_time();
+	CMemoryWriter w;
+	w.open_chunk(GAME_TIME_CHUNK_DATA);
+	w.w(&g_coop_time_saved, sizeof(g_coop_time_saved));
+	w.w_float(tm.time_factor());
+	w.w_float(tm.normal_time_factor());
+	w.close_chunk();
+	IReader r(w.pointer(), w.size());
+	tm.load(r);
+	string32 a, b;
+	coop_time_fmt(before, a, sizeof(a));
+	coop_time_fmt(g_coop_time_saved, b, sizeof(b));
+	const s64 lost_ms = (s64)before - (s64)g_coop_time_saved;
+	Msg("* [coop-time] first player (%s) spawned %u ms of real time after the load: the clock showed %s, it is put back to the saved %s (%.1f game minutes were lost to the loading)", who ? who : "?", Device.dwTimeGlobal - g_coop_time_anchor_ms, a, b, (double)lost_ms / 60000.0);
+}
+
 bool CALifeUpdateManager::coop_load_world()
 {
 	string128					rel;
@@ -343,6 +399,7 @@ bool CALifeUpdateManager::coop_load_world()
 		return					false;
 	}
 	Msg							("* [coop-load] the world was loaded from the coop save");
+	coop_time_capture(); // COOP: worldfix1
 	if (g_pGameLevel)
 		Level().OnAlifeSimulatorLoaded();
 	g_pGamePersistent->SetLoadStageTitle("st_server_connecting");

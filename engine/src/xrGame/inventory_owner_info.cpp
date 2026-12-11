@@ -19,6 +19,7 @@
 #include "../xrScripts/script_callback_ex.h"
 #include "game_object_space.h"
 #include "xrServer_Objects_ALife_Monsters.h"
+extern void coop_world_info_changed(const CInventoryOwner* who, shared_str info_id, bool added); // COOP: worldinfo1 (game_sv_freemp.cpp)
 
 void  CInventoryOwner::OnEvent (NET_Packet& P, u16 type)
 {
@@ -72,6 +73,7 @@ bool CInventoryOwner::OnReceiveInfo(shared_str info_id) const
 		Msg("[%s] Received Info [%s]", Name(), *info_id);
 #endif
 
+	coop_world_info_changed(this, info_id, true); // COOP: worldinfo1 -- the host puts the info into the shared story and gives it to the other players
 	return true;
 }
 #ifdef DEBUG
@@ -105,6 +107,7 @@ void CInventoryOwner::OnDisableInfo(shared_str info_id) const
 	KNOWN_INFO_VECTOR_IT it = std::find_if(known_info.begin(), known_info.end(), CFindByIDPred(info_id));
 	if( known_info.end() == it)	return;
 	known_info.erase(it);
+	coop_world_info_changed(this, info_id, false); // COOP: worldinfo1
 }
 
 void CInventoryOwner::TransferInfo(shared_str info_id, bool add_info) const

@@ -474,6 +474,22 @@ static luabind::internal_string coop_rec_check_lua(LPCSTR nick, const luabind::i
 	return luabind::internal_string(t);
 }
 static LPCSTR coop_rec_slot() { return coop_rec_get_slot(); }
+// COOP: worldinfo1 -- the shared story: the set of info portions of the world (host only), saved with the world by coop_saves.script. Implemented in game_sv_freemp.cpp.
+extern LPCSTR coop_world_infos_text();
+extern void coop_world_infos_put(LPCSTR text);
+static LPCSTR coop_world_infos_get_lua() { return coop_world_infos_text(); }
+static void coop_world_infos_put_lua(LPCSTR text) { coop_world_infos_put(text); }
+// COOP: corpse2 -- the corpses of the world inside the save (host only), as a BINARY string. Implemented in game_sv_freemp.cpp.
+extern bool coop_corpses_get_data(xr_vector<u8>& out);
+extern void coop_corpses_put_data(const u8* d, size_t n);
+static luabind::internal_string coop_corpses_get_lua()
+{
+	xr_vector<u8> v;
+	if (!coop_corpses_get_data(v) || v.empty())
+		return luabind::internal_string();
+	return luabind::internal_string(reinterpret_cast<const char*>(v.data()), v.size());
+}
+static void coop_corpses_put_lua(const luabind::internal_string& blob) { coop_corpses_put_data(reinterpret_cast<const u8*>(blob.data()), blob.size()); }
 
 // COOP: host. Called when a client's message arrives (game_sv_freemp.cpp)
 void coop_deliver_client_lua_message(u16 actor_id, LPCSTR msg)
@@ -1769,6 +1785,10 @@ void CLevel::script_register(lua_State *L)
 		def("coop_rec_clear",					coop_rec_clear), // COOP: rec3
 		def("coop_rec_check",					coop_rec_check_lua), // COOP: rec3
 		def("coop_rec_slot",					coop_rec_slot), // COOP: rec3
+		def("coop_world_infos_get",				coop_world_infos_get_lua), // COOP: worldinfo1
+		def("coop_world_infos_put",				coop_world_infos_put_lua), // COOP: worldinfo1
+		def("coop_corpses_get",					coop_corpses_get_lua), // COOP: corpse2
+		def("coop_corpses_put",					coop_corpses_put_lua), // COOP: corpse2
 
 		def("environment",						environment),
 		
