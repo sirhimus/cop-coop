@@ -38,6 +38,8 @@
 #        (a restored surge task asks before bind_stalker calls initialize(); the host log had a Lua error ipairs(nil) when it started from a coop save)
 #   48   Esc menu of the coop HOST: Save button (menu_main_mm_host in ui_mm_main*.xml, ui_main_menu.script; the window ui_coop_save.script and the DLL part UIMMShniaga.cpp come separately)
 #   49   Esc menu: the Q key (instant quit, no question) is ignored inside a coop session (ui_main_menu.script; a script edit only, no DLL)
+#   50   Esc menu of the coop HOST: Load button (menu_main_mm_host in ui_mm_main*.xml, 5th hover zone, ui_main_menu.script; the window is ui_coop_load.script, comes with the pack)
+#   51   Esc menu of the coop HOST = the solo pause menu (Lua buttons, group gaps, Load before Save; Save/Load open the coop windows); the solo Save window does not list savedgames\coop (ui_main_menu.script, ui_save_dialog.script)
 #   (13-15 patch one file in a chain; a file already at edit 14 or later is recognised, see Plan-LiteralChain)
 #
 # Usage (PowerShell):
@@ -63,6 +65,7 @@ $addon   = Join-Path $GameDir 'ixr_addons\zz_main' # COOP: dev.138 layout (was i
 $menuScr = Join-Path $addon 'scripts\ui_main_menu.script'
 $xml1    = Join-Path $addon 'configs\ui\ui_mm_main.xml'
 $xml2    = Join-Path $addon 'configs\ui\ui_mm_main_16.xml'
+$saveScr = Join-Path $addon 'scripts\ui_save_dialog.script'
 
 $pending  = @{}      # file path -> new text (already includes all planned edits for that file)
 $problems = 0
@@ -349,16 +352,16 @@ Plan-Literal $menuScr 'ui_main_menu.script: coop_solo_alife() helper' `
     'local function coop_solo_alife()' `
     "class `"main_menu`" (CUIScriptWnd)`n" `
     ("-- COOP: true only in a real solo A-Life game. The coop host has alife() too, but the menu must behave as in the non-solo case.`nlocal function coop_solo_alife()`n`treturn alife() ~= nil and IsGameTypeSingle()`nend`n`nclass `"main_menu`" (CUIScriptWnd)`n")
-Plan-Literal $menuScr 'ui_main_menu.script: use_instant_main_hover' `
-    'use_instant_main_hover = not coop_solo_alife()' `
+Plan-LiteralMultiAny @($menuScr) 'ui_main_menu.script: use_instant_main_hover' `
+    @('use_instant_main_hover = not coop_solo_alife()', 'use_instant_main_hover = not coop_pause_menu()') `
     'use_instant_main_hover = alife() == nil' `
     'use_instant_main_hover = not coop_solo_alife()'
-Plan-Literal $menuScr 'ui_main_menu.script: shniaga_node' `
-    'shniaga_node			= not coop_solo_alife() and' `
+Plan-LiteralMultiAny @($menuScr) 'ui_main_menu.script: shniaga_node' `
+    @('shniaga_node			= not coop_solo_alife() and', 'shniaga_node			= not coop_pause_menu() and') `
     'shniaga_node			= alife() == nil and' `
     'shniaga_node			= not coop_solo_alife() and'
-Plan-Literal $menuScr 'ui_main_menu.script: main_quit' `
-    'if not coop_solo_alife() and xml:NodeExist("main_quit", 0) then' `
+Plan-LiteralMultiAny @($menuScr) 'ui_main_menu.script: main_quit' `
+    @('if not coop_solo_alife() and xml:NodeExist("main_quit", 0) then', 'if not coop_pause_menu() and xml:NodeExist("main_quit", 0) then') `
     'if alife() == nil and xml:NodeExist("main_quit", 0) then' `
     'if not coop_solo_alife() and xml:NodeExist("main_quit", 0) then'
 Plan-Literal $menuScr 'ui_main_menu.script: condition at line ~297' `
@@ -6343,7 +6346,7 @@ Plan-Literal $xml2 'ui_mm_main_16.xml: Esc menu of the coop host (edit 48)' '<me
 Plan-Literal $menuScr 'ui_main_menu.script: coop_menu_host() helper (edit 48)' 'local function coop_menu_host()' `
     "class `"main_menu`" (CUIScriptWnd)`n" `
     "-- COOP: true for the HOST of a coop game when a level is loaded: its Esc menu has the Save button (the engine picks menu_main_mm_host by the same OnServer())`nlocal function coop_menu_host()`n`treturn (level.present and level.present()) and not IsGameTypeSingle() and OnServer() == true`nend`n`nclass `"main_menu`" (CUIScriptWnd)`n"
-Plan-Literal $menuScr 'ui_main_menu.script: 4 hover zones for the host (edit 48)' 'coop_menu_host() and 4 or 3' `
+Plan-Literal $menuScr 'ui_main_menu.script: 4 hover zones for the host (edit 48)' 'coop_menu_host() and' `
     "((level.present and level.present()) and 3 or 4)" `
     "((level.present and level.present()) and (coop_menu_host() and 4 or 3) or 4)"
 Plan-Literal $menuScr 'ui_main_menu.script: Save button callback (edit 48)' 'self.OnButton_coop_save_clicked,' `
@@ -6358,6 +6361,56 @@ Plan-Literal $menuScr 'ui_main_menu.script: Save window handler (edit 48)' 'func
 Plan-Literal $menuScr 'ui_main_menu.script: Q ignored in a coop session (edit 49)' 'COOP: Q quits the game at once' `
     "`t`tif dik == DIK_keys.DIK_Q then`n" `
     "`t`t-- COOP: Q quits the game at once, no question asked. In a coop session (a level is loaded in a multiplayer game: host and clients) it is ignored: one stray key would close the game and the server for everybody`n`t`tif dik == DIK_keys.DIK_Q and not (level.present() and false == IsGameTypeSingle()) then`n"
+
+# ---- Edit 50: Esc menu of the coop HOST: Load button (loadbtn1). The window is ui_coop_load.script (comes with the pack); here: the button in both XMLs, the 5th hover zone, the callback and the handler ----
+Plan-Literal $xml1 'ui_mm_main.xml: Load button of the coop host (edit 50)' 'btn_coop_load' `
+    "<btn name=`"btn_coop_save`" caption=`"pf_fa_save_game`"/>" `
+    "<btn name=`"btn_coop_load`" caption=`"pf_fa_load_game`"/>`n        <btn name=`"btn_coop_save`" caption=`"pf_fa_save_game`"/>"
+Plan-Literal $xml1 'ui_mm_main.xml: 5th hover zone (edit 50)' 'main_hover_hit_5 ' `
+    "</main_hover_hit_4>" `
+    "</main_hover_hit_4>`n    <main_hover_hit_5 x=`"76`" y=`"438`" width=`"260`" height=`"60`" stretch=`"1`"><texture>pf_fa_transparent</texture></main_hover_hit_5>"
+Plan-Literal $xml2 'ui_mm_main_16.xml: Load button of the coop host (edit 50)' 'btn_coop_load' `
+    "<btn name=`"btn_coop_save`" caption=`"pf_fa_save_game`"/>" `
+    "<btn name=`"btn_coop_load`" caption=`"pf_fa_load_game`"/>`n        <btn name=`"btn_coop_save`" caption=`"pf_fa_save_game`"/>"
+Plan-Literal $xml2 'ui_mm_main_16.xml: 5th hover zone (edit 50)' 'main_hover_hit_5 ' `
+    "</main_hover_hit_4>" `
+    "</main_hover_hit_4>`n    <main_hover_hit_5 x=`"76`" y=`"438`" width=`"260`" height=`"60`" stretch=`"1`"><texture>pf_fa_transparent</texture></main_hover_hit_5>"
+Plan-Literal $menuScr 'ui_main_menu.script: 5 hover zones for the host (edit 50)' 'coop_menu_host() and 5 or 3' `
+    "coop_menu_host() and 4 or 3" `
+    "coop_menu_host() and 5 or 3"
+Plan-Literal $menuScr 'ui_main_menu.script: Load button callback (edit 50)' 'self.OnButton_coop_load_clicked,' `
+    "self:AddCallback(`"btn_quit_to_mm`"," `
+    "self:AddCallback(`"btn_coop_load`",`tui_events.BUTTON_CLICKED,`t`t`t`tself.OnButton_coop_load_clicked,`t`tself) -- COOP: Load button of the coop host`n`tself:AddCallback(`"btn_quit_to_mm`","
+Plan-Literal $menuScr 'ui_main_menu.script: Load window handler (edit 50)' 'function main_menu:OnButton_coop_load_clicked()' `
+    "function main_menu:OnButton_load_clicked()`n" `
+    "-- COOP: Load window of the coop host (ui_coop_load.script)`nfunction main_menu:OnButton_coop_load_clicked()`n`tif self.coop_load_dlg == nil then`n`t`tself.coop_load_dlg = ui_coop_load.coop_load_dialog()`n`t`tself.coop_load_dlg.owner = self`n`tend`n`tself.coop_load_dlg:Refresh()`n`tself.coop_load_dlg:ShowDialog(true)`n`tself:HideDialog()`n`tself:Show(false)`nend`n`nfunction main_menu:OnButton_load_clicked()`n"
+
+# ---- Edit 51: layout (layoutfix1). The Esc menu of the coop HOST is the solo pause menu (coop_pause_menu): the same buttons and gaps, Load before Save; the Save and Load buttons open the coop windows.
+#      The solo Save window listed savedgames\coop (no FS_RootOnly, the Load window already has it): the coop saves are not solo saves ----
+Plan-Literal $menuScr 'ui_main_menu.script: coop_pause_menu helper (edit 51)' 'local function coop_pause_menu()' `
+    "class `"main_menu`" (CUIScriptWnd)`n" `
+    "-- COOP: layoutfix1 -- the solo pause menu (Lua buttons, the group gaps, Load before Save) is also the Esc menu of the coop HOST; Load and Save open the coop windows`nlocal function coop_pause_menu()`n`treturn coop_solo_alife() or (coop_menu_host() and alife() ~= nil)`nend`n`nclass `"main_menu`" (CUIScriptWnd)`n"
+Plan-Literal $menuScr 'ui_main_menu.script: instant hover only outside the pause menu (edit 51)' 'self.use_instant_main_hover = not coop_pause_menu()' `
+    "self.use_instant_main_hover = not coop_solo_alife()" `
+    "self.use_instant_main_hover = not coop_pause_menu()"
+Plan-Literal $menuScr 'ui_main_menu.script: shniaga node (edit 51)' '= not coop_pause_menu() and "shniaga_wnd" or "shniaga_wnd_pause"' `
+    "= not coop_solo_alife() and `"shniaga_wnd`" or `"shniaga_wnd_pause`"" `
+    "= not coop_pause_menu() and `"shniaga_wnd`" or `"shniaga_wnd_pause`""
+Plan-Literal $menuScr 'ui_main_menu.script: use_custom_pause_menu (edit 51)' 'self.use_custom_pause_menu = coop_pause_menu()' `
+    "self.use_custom_pause_menu = alife() ~= nil and IsGameTypeSingle()" `
+    "self.use_custom_pause_menu = coop_pause_menu()"
+Plan-Literal $menuScr 'ui_main_menu.script: no startup EXIT button in the pause menu (edit 51)' 'if not coop_pause_menu() and xml:NodeExist("main_quit", 0) then' `
+    "if not coop_solo_alife() and xml:NodeExist(`"main_quit`", 0) then" `
+    "if not coop_pause_menu() and xml:NodeExist(`"main_quit`", 0) then"
+Plan-Literal $menuScr 'ui_main_menu.script: Save button of the host (edit 51)' 'if coop_menu_host() then -- COOP: the Save button of the host' `
+    "function main_menu:OnButton_save_clicked()`n`tif self.save_dlg == nil then`n" `
+    "function main_menu:OnButton_save_clicked()`n`tif coop_menu_host() then -- COOP: the Save button of the host opens the coop window`n`t`tself:OnButton_coop_save_clicked()`n`t`treturn`n`tend`n`tif self.save_dlg == nil then`n"
+Plan-Literal $menuScr 'ui_main_menu.script: Load button of the host (edit 51)' 'if coop_menu_host() then -- COOP: the Load button of the host' `
+    "function main_menu:OnButton_load_clicked()`n`tif self.load_dlg ==nil then`n" `
+    "function main_menu:OnButton_load_clicked()`n`tif coop_menu_host() then -- COOP: the Load button of the host opens the coop window`n`t`tself:OnButton_coop_load_clicked()`n`t`treturn`n`tend`n`tif self.load_dlg ==nil then`n"
+Plan-Literal $saveScr 'ui_save_dialog.script: solo save list without savedgames\coop (edit 51)' 'FS.FS_RootOnly' `
+    "file_list_open_ex(`"$game_saves$`",FS.FS_ListFiles,`"*`"..saved_game_extension)" `
+    "file_list_open_ex(`"$game_saves$`",bit_or(FS.FS_ListFiles,FS.FS_RootOnly),`"*`"..saved_game_extension) -- COOP: root folder only: the coop saves (savedgames\coop) are not solo saves, as in the Load window"
 
 Write-Host ''
 if ($problems -gt 0) {

@@ -61,6 +61,7 @@ $rel = @(
     # COOP: main menu coop window (the button itself is added by apply_coop_patch.ps1, edit 8)
     'ixr_addons\zzzz_coop\scripts\ui_coop_menu.script',
     'ixr_addons\zzzz_coop\scripts\ui_coop_save.script', # COOP: Save window of the coop host (savebtn1)
+    'ixr_addons\zzzz_coop\scripts\ui_coop_load.script', # COOP: Load window of the coop host (layoutfix1)
     'ixr_addons\zzzz_coop\configs\ui\ui_mm_coop.xml',
     'ixr_addons\zzzz_coop\configs\ui\ui_mm_coop_16.xml',
     'ixr_addons\zzzz_coop\configs\text\rus\zz_pf_coop_menu.xml',
