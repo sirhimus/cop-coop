@@ -35,6 +35,11 @@ void CInventoryBox::OnEvent(NET_Packet& P, u16 type)
             P.r_u16(id);
 			CObject* itm = Level().Objects.net_Find(id);
 			VERIFY(itm);
+			if (itm == nullptr)	// COOP: release build has no VERIFY; an unknown item must not be dereferenced
+			{
+				Msg("! [coop] inventory box [%u]: take of unknown item [%u] ignored", u32(ID()), u32(id));
+				break;
+			}
 			m_items.push_back(id);
 			itm->H_SetParent(this);
 			itm->setVisible(FALSE);
@@ -64,7 +69,18 @@ void CInventoryBox::OnEvent(NET_Packet& P, u16 type)
 			xr_vector<u16>::iterator it;
 			it = std::find(m_items.begin(),m_items.end(),id);
 			VERIFY(it!=m_items.end());
-			m_items.erase(it);
+			// COOP: release build has no VERIFY: erase(end()) is undefined behaviour (crash in memmove when the host dropped the connection).
+			// A repeated reject of an item that is already gone is expected there; ignore such a duplicate, keep the normal path as it was.
+			if (itm == nullptr || it == m_items.end())
+			{
+				static u32 s_coop_dup_log = 0;
+				if (s_coop_dup_log++ < 10)
+					Msg("! [coop] inventory box [%u]: reject of item [%u] ignored (%s)", u32(ID()), u32(id), itm ? "item is not in the box list" : "item object not found");
+				if (itm == nullptr || itm->H_Parent() != this)
+					break;
+			}
+			if (it != m_items.end())
+				m_items.erase(it);
 
 			bool just_before_destroy = !P.r_eof() && P.r_u8();
 			bool dont_create_shell = (type==GE_TRADE_SELL) || just_before_destroy;
