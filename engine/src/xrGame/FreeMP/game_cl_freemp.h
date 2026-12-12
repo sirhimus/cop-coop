@@ -27,6 +27,10 @@ public:
 	virtual void TranslateGameMessage(u32 msg, NET_Packet& P);
 
 	virtual	bool OnKeyboardPress(int key);
+	// COOP: votel1 -- the vote 'load a save': the events go to Lua (coop_saves.vote_on_*), the window is a Lua message box
+	virtual void OnVoteStart(NET_Packet& P);
+	virtual void OnVoteStop(NET_Packet& P);
+	virtual void OnVoteEnd(NET_Packet& P);
 	virtual void OnConnected();
 
 	virtual bool OnKeyboardRelease(int key) override;

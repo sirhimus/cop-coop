@@ -111,9 +111,260 @@ function log_origin(args)
     end)
 end
 
+
+-- ===== COOP: votel1 -- the autosave and the vote "load a save" (F9) =====================================================================================
+-- Host: the engine calls autosave_tick() once a second (game_sv_freemp::Update). F9 on the host -> vote_f9() -> console "cl_votestart coopload <slot>".
+-- The engine (game_sv_mp::UpdateVote) counts the votes: more than half of ALL connected players say yes (a player who does not answer counts as "no", a tie = no),
+-- 60 s to decide; on success it runs "coop_vote_ok <slot>" -> vote_on_succeeded() on the host. vote_on_start / vote_on_stop / vote_on_end arrive on every machine
+-- (game_cl_freemp). A client answers in a message box; the host loads the slot after a 5 s countdown (F9 again = cancel). The host alone (no clients) is the same path.
+local SAVES_DIR = "coop\\"
+local AUTOSAVE_SLOTS = 3
+local AUTOSAVE_DEFAULT_MIN = 10
+local AUTOSAVE_MAX_MIN = 30
+local VOTE_COUNTDOWN_MS = 5000
+local NICK_FILE = "coop_last_nick.txt"
+local NICK_MAX = 20
+
+local vote_active = false
+local load_pending = nil -- { slot = name, at = time_global() ms }
+local as_next = nil -- time_global() ms of the next autosave (nil = the timer starts at the next tick)
+local as_last_tick = nil
+local as_err_logged = false
+local vote_dlg = nil
+
+local function LV(s)
+	L("[coop-vote] " .. tostring(s))
+end
+
+local function tr(id)
+	local ok, t = pcall(game.translate_string, id)
+	if ok and t then return t end
+	return id
+end
+
+local function tip(text)
+	pcall(function() news_manager.send_tip(db.actor, text, nil, nil, nil, nil) end)
+end
+
+-- the first %s of a string-table text is replaced by value
+local function fill(text, value)
+	return (string.gsub(text, "%%s", function() return tostring(value) end, 1))
+end
+
+-- the coop saves savedgames\coop\*.scop (not the sub folders), the newest first: { { name = "quicksave", stamp = "..." }, ... }
+local function save_list()
+	local list = {}
+	local ok, err = pcall(function()
+		local fl = getFS():file_list_open_ex("$game_saves$", FS.FS_ListFiles, SAVES_DIR .. "*.scop")
+		fl:Sort(FS.FS_sort_by_modif_down)
+		for i = 0, fl:Size() - 1 do
+			local file = fl:GetAt(i)
+			local full = file:NameFull()
+			local rest = string.sub(full, #SAVES_DIR + 1)
+			if string.sub(full, 1, #SAVES_DIR) == SAVES_DIR and not string.find(rest, "\\", 1, true) then
+				list[#list + 1] = { name = string.sub(rest, 1, #rest - 5), stamp = file:ModifDigitOnly() }
+			end
+		end
+	end)
+	if not ok then LV("save_list error: " .. tostring(err)) end
+	return list
+end
+
+-- "" (no nick: the engine takes the Windows user name) or "/name=<nick>": the same file as the Load window of the main menu (ui_coop_load.script)
+local function nick_option()
+	local f = io.open(getFS():update_path("$app_data_root$", NICK_FILE), "rb")
+	if not f then return "" end
+	local t = f:read(64)
+	f:close()
+	local nick = t and (t:match("^%s*(.-)%s*$") or "") or ""
+	if nick ~= "" and #nick <= NICK_MAX and nick:match("^[A-Za-z0-9_%-%.]+$") ~= nil then
+		return "/name=" .. nick
+	end
+	return ""
+end
+
+-- the same console commands as the Load button of the Load window (ui_coop_load.script, DoLoad); the engine puts KERNEL:disconnect before KERNEL:start itself
+local function vote_do_load(slot)
+	LV("loading the slot " .. tostring(slot))
+	local console = get_console()
+	console:execute("coop_load_slot " .. slot)
+	console:execute("start server(pripyat_full/freemp) client(localhost" .. nick_option() .. ")")
+end
+
+-- which autosave slot is written next: the first missing of autosave_1..3, else the oldest
+local function autosave_slot()
+	local have, order = {}, {}
+	for _, s in ipairs(save_list()) do -- newest first
+		local n = tonumber(string.match(s.name, "^autosave_(%d+)$") or "")
+		if n and n >= 1 and n <= AUTOSAVE_SLOTS and not have[n] then
+			have[n] = true
+			order[#order + 1] = n
+		end
+	end
+	for i = 1, AUTOSAVE_SLOTS do
+		if not have[i] then return "autosave_" .. i end
+	end
+	return "autosave_" .. order[#order]
+end
+
+-- called by the engine on the host once a second while a world is running
+function autosave_tick()
+	local ok, err = pcall(function()
+		if not OnServer() then return end
+		local now = time_global()
+		-- a gap between ticks = a new world (load / restart): the timer starts again, so a freshly loaded world is not saved at once
+		if as_last_tick == nil or now < as_last_tick or now - as_last_tick > 5000 then as_next = nil end
+		as_last_tick = now
+		-- the 5 s countdown of a won vote
+		if load_pending and now >= load_pending.at then
+			local slot = load_pending.slot
+			load_pending = nil
+			vote_do_load(slot)
+			return
+		end
+		local minutes = AUTOSAVE_DEFAULT_MIN
+		local rok, rv = pcall(coop_settings.get_int, "autosave_min", AUTOSAVE_DEFAULT_MIN)
+		if rok and rv then minutes = rv end
+		if minutes < 0 then minutes = 0 end
+		if minutes > AUTOSAVE_MAX_MIN then minutes = AUTOSAVE_MAX_MIN end
+		if minutes == 0 then as_next = nil return end
+		if as_next == nil then as_next = now + minutes * 60000 return end
+		if now < as_next then return end
+		if vote_active or load_pending then as_next = now + 15000 return end
+		if type(level.coop_clients_busy) == "function" and level.coop_clients_busy() > 0 then as_next = now + 15000 return end
+		local name = autosave_slot()
+		as_next = now + minutes * 60000
+		LV("autosave -> " .. name .. " (every " .. tostring(minutes) .. " min)")
+		get_console():execute("save " .. name)
+	end)
+	if not ok and not as_err_logged then
+		as_err_logged = true
+		LV("autosave_tick error: " .. tostring(err))
+	end
+end
+
+-- ---- the window of a client: Yes / No (no answer = No) ----
+class "coop_vote_dlg" (CUIScriptWnd)
+function coop_vote_dlg:__init() super()
+	self.message_box = CUIMessageBoxEx()
+	self:Register(self.message_box, "message_box")
+	self:AddCallback("message_box", ui_events.MESSAGE_BOX_YES_CLICKED, self.OnYes, self)
+	self:AddCallback("message_box", ui_events.MESSAGE_BOX_NO_CLICKED, self.OnNo, self)
+end
+function coop_vote_dlg:__finalize() end
+function coop_vote_dlg:Open(text)
+	self.message_box:InitMessageBox("message_box_yes_no")
+	self.message_box:SetText(text)
+	self.message_box:ShowDialog(true)
+end
+function coop_vote_dlg:Close()
+	pcall(function() self.message_box:HideDialog() end)
+end
+function coop_vote_dlg:OnYes()
+	LV("this player votes: yes")
+	get_console():execute("cl_voteyes")
+end
+function coop_vote_dlg:OnNo()
+	LV("this player votes: no")
+	get_console():execute("cl_voteno")
+end
+
+local function vote_close_dialog()
+	if vote_dlg then vote_dlg:Close() end
+end
+
+-- F9 on the host (engine: Level_input.cpp): the vote for the newest valid save; F9 during the 5 s countdown cancels the load
+function vote_f9()
+	local ok, err = pcall(function()
+		if not OnServer() then return end
+		if load_pending then
+			load_pending = nil
+			LV("the countdown was cancelled by the host")
+			pcall(function() coop_net.send("coopcancel", "") end)
+			tip(tr("coop_vote_cancelled"))
+			return
+		end
+		if vote_active then
+			tip(tr("coop_vote_busy"))
+			return
+		end
+		local slot = nil
+		for _, s in ipairs(save_list()) do
+			local vok, valid = pcall(valid_saved_game, SAVES_DIR .. s.name)
+			if vok and valid then slot = s break end
+		end
+		if not slot then
+			tip(tr("coop_vote_no_saves"))
+			return
+		end
+		LV("F9: the vote for the slot " .. slot.name .. " (" .. tostring(slot.stamp) .. ")")
+		get_console():execute("cl_votestart coopload " .. slot.name)
+	end)
+	if not ok then LV("vote_f9 error: " .. tostring(err)) end
+end
+
+-- the engine, every machine: a vote was started (cmd = "coopload <slot>")
+function vote_on_start(cmd, starter, ms)
+	local ok, err = pcall(function()
+		local slot = string.match(tostring(cmd or ""), "^coopload%s+(.-)%s*$")
+		if not slot or slot == "" then return end
+		vote_active = true
+		LV("a vote of " .. tostring(starter) .. ": load " .. slot .. ", " .. tostring(ms) .. " ms to decide")
+		if OnServer() then
+			tip(fill(tr("coop_vote_started_host"), slot))
+			return
+		end
+		vote_close_dialog()
+		if vote_dlg == nil then vote_dlg = coop_vote_dlg() end
+		vote_dlg:Open(fill(tr("coop_vote_ask"), slot))
+	end)
+	if not ok then LV("vote_on_start error: " .. tostring(err)) end
+end
+
+function vote_on_stop()
+	vote_active = false
+	vote_close_dialog()
+end
+
+function vote_on_end()
+	vote_active = false
+	vote_close_dialog()
+end
+
+-- the host only (engine: the console command coop_vote_ok): the vote won; 5 s later autosave_tick loads the slot
+function vote_on_succeeded(args)
+	local ok, err = pcall(function()
+		local slot = string.match(tostring(args or ""), "^%s*(.-)%s*$")
+		if not slot or slot == "" then return end
+		vote_active = false
+		load_pending = { slot = slot, at = time_global() + VOTE_COUNTDOWN_MS }
+		LV("the vote is won: the slot " .. slot .. " is loaded in " .. tostring(VOTE_COUNTDOWN_MS / 1000) .. " s")
+		tip(fill(tr("coop_vote_countdown_host"), slot))
+		pcall(function() coop_net.send("coopload", slot) end)
+	end)
+	if not ok then LV("vote_on_succeeded error: " .. tostring(err)) end
+end
+
+-- clients: messages of the host (coop_net)
+local function client_load_notice(slot)
+	if OnServer() then return end
+	vote_close_dialog()
+	tip(fill(tr("coop_vote_countdown"), slot))
+end
+local function client_cancel_notice()
+	if OnServer() then return end
+	tip(tr("coop_vote_cancelled"))
+end
+local function vote_register()
+	coop_net.register("coopload", client_load_notice)
+	coop_net.register("coopcancel", client_cancel_notice)
+end
+-- ===== end of votel1 =====================================================================================================================================
+
 function on_game_start()
     if registered then return end
     registered = true
+    pcall(vote_register) -- COOP: votel1
     RegisterScriptCallback("save_state", on_save_state)
     RegisterScriptCallback("load_state", on_load_state)
     L("script loaded")

@@ -233,6 +233,14 @@ void CLevel::IR_OnKeyboardPress	(int key)
 		Console->Execute("save");
 		return;
 	}
+	// COOP: votel1 -- F9 on the coop HOST starts the vote 'load the newest save' (Lua picks the slot). is_binded(): the quick-load action is not in the multiplayer key group, like quick-save above.
+	if (!IsGameTypeSingle() && OnServer() && is_binded(kQUICK_LOAD, key))
+	{
+		luabind::functor<void> coop_f9;
+		if (ai().script_engine().functor("coop_saves.vote_f9", coop_f9))
+			coop_f9();
+		return;
+	}
 	if ( game && game->OnKeyboardPress(get_binded_action(key)) )	return;
 
 	if (m_isKeyPress)

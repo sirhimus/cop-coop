@@ -470,7 +470,7 @@ void	game_sv_GameState::ReadOptions				(shared_str &options)
 		Console->ExecuteScript(MAPROT_LIST);
 	
 	g_sv_base_iVotingEnabled = get_option_i(*options,"vote",(g_sv_base_iVotingEnabled));
-	g_sv_base_iVotingEnabled = 0; // COOP: voting is always off in coop (ignore saved sv_vote_enabled from user.ltx)
+	g_sv_base_iVotingEnabled = 0x0002; // COOP: votel1 -- the only vote that exists in coop: the host asks to load a save (the flVoteRestart bit); every other vote stays off; sv_vote_enabled from user.ltx is ignored
 	//---------------------------
 	//Convert old vote param
 	if (g_sv_base_iVotingEnabled != 0)

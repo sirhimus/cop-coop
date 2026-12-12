@@ -879,6 +879,18 @@ void game_sv_freemp::Update()
 	inherited::Update();
 	if (Phase() == GAME_PHASE_INPROGRESS)
 		coop_rec_tick(); // COOP: rec3 -- keeps the records of the players fresh (one player per step)
+	// COOP: votel1 -- once a second the Lua side checks the autosave timer and the 5 s countdown of a won vote (coop_saves.autosave_tick). Host only (this is the server loop), the world is running.
+	if (Phase() == GAME_PHASE_INPROGRESS)
+	{
+		static u32 s_coop_autosave_next = 0;
+		if (Device.dwTimeGlobal >= s_coop_autosave_next)
+		{
+			s_coop_autosave_next = Device.dwTimeGlobal + 1000;
+			luabind::functor<void> coop_autosave_tick;
+			if (ai().script_engine().functor("coop_saves.autosave_tick", coop_autosave_tick))
+				coop_autosave_tick();
+		}
+	}
 	// COOP: world tick. The solo hero used to drive the world managers (weather, stash manager, surge...) from the first second of the server. He stays offline
 	// now (coop_ghost_online 0), so the host's server loop calls coop_actor.coop_world_tick about 10 times a second, with or without a player actor.
 	{
@@ -4186,6 +4198,35 @@ bool coop_rec_spawn_place(LPCSTR nick, u32 cid, Fvector& P, float& yaw)
     return coop_prec::spawn_place(nick, cid, P, yaw);
 }
 bool coop_rec_is_host() { return coop_prec::coop_host(); }
+
+// COOP: votel1 -- the vote 'load a save' succeeded: game_sv_mp::UpdateVote executed 'coop_vote_ok <slot>' on the server; the Lua side counts 5 seconds down and loads the slot
+void coop_vote_ok_cmd(LPCSTR args)
+{
+	if (IsGameTypeSingle() || !OnServer() || !args || !args[0])
+		return;
+	luabind::functor<void> coop_f;
+	if (ai().script_engine().functor("coop_saves.vote_on_succeeded", coop_f))
+		coop_f(args);
+}
+
+// COOP: votel1 -- how many connected clients are NOT ready yet (connecting / loading the level): the autosave waits while somebody is joining
+u32 coop_clients_not_ready()
+{
+	if (IsGameTypeSingle() || !OnServer() || !Level().Server)
+		return 0;
+	struct coop_count_t
+	{
+		u32 n;
+		void operator()(IClient* client)
+		{
+			xrClientData* cl = static_cast<xrClientData*>(client);
+			if (cl && !cl->net_Ready)
+				++n;
+		}
+	} coop_count{ 0 };
+	Level().Server->ForEachClientDo(coop_count);
+	return coop_count.n;
+}
 
 u32 coop_rec_n() { return coop_prec::coop_host() ? (u32)coop_prec::held().size() : 0; }
 

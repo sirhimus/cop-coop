@@ -1071,6 +1071,7 @@ struct _votecommands		{
 };
 
 _votecommands	votecommands[] = {
+	{ "coopload",	"coop_vote_ok",					flVoteRestart},	// COOP: votel1 -- the vote of the host: load a save (see console command coop_vote_ok)
 	{ "restart",		"g_restart"	,				flVoteRestart},
 	{ "restart_fast",	"g_restart_fast",			flVoteRestartFast	},
 	{ "kick",			"sv_kick",					flVoteKick			},
@@ -1121,6 +1122,8 @@ struct SearcherClientByName
 void game_sv_mp::OnVoteStart				(LPCSTR VoteCommand, ClientID sender)
 {
 	if (!IsVotingEnabled()) return;
+	// COOP: votel1 -- only the host may start a vote (the vote is: load a save); a client could send the packet by hand
+	if (!m_server->GetServerClient() || sender != m_server->GetServerClient()->ID) return;
 	char	CommandName[256];	CommandName[0]=0;
 	char	CommandParams[256];	CommandParams[0]=0;
 	string1024 resVoteCommand = "";
@@ -1320,11 +1323,15 @@ void		game_sv_mp::UpdateVote				()
 	u32 NumAgainst = (vote_stats.NumToCount - vote_stats.NumAgreed);
 
 	bool VoteSucceed = false;
+	// COOP: votel1 -- the rule of the project: more than half of ALL connected players must say yes; an unanswered player counts as 'no'; a tie = no.
+	// States of m_bCurrentVoteAgreed: 1 = yes (the starter too), 0 = no, 2 = not answered. coop_cannot_win: even if everybody who has not answered said yes, there is no majority.
+	const u32 coop_unanswered = vote_stats.NumToCount - vote_stats.NumAgreed - vote_stats.NumParticipated;
+	const bool coop_cannot_win = (2 * (vote_stats.NumAgreed + coop_unanswered) <= vote_stats.NumToCount);
 	u32 CurTime = Level().timeServer();
 	
-	if (m_uVoteStartTime + u32(g_sv_mp_fVoteTime*60000) > CurTime)
+	if (!coop_cannot_win && m_uVoteStartTime + u32(g_sv_mp_fVoteTime*60000) > CurTime) // COOP: votel1: an impossible vote ends at once (the failure branch below)
 	{
-		if (vote_stats.NumAgreed > (NumAgainst + vote_stats.NumParticipated))
+		if (vote_stats.NumToCount > 0 && 2 * vote_stats.NumAgreed > vote_stats.NumToCount) // COOP: votel1: a majority of all connected players = decided at once
 		{
 			VoteSucceed = true;
 		} else {
@@ -1333,10 +1340,10 @@ void		game_sv_mp::UpdateVote				()
 	}
 	else
 	{
-		if (g_sv_mp_bCountParticipants) 
+		if (false /* COOP: votel1: only the share of ALL connected players counts, not of the participants */) 
 			VoteSucceed = (float(vote_stats.NumAgreed)/float(vote_stats.NumParticipated + NumAgainst)) >= g_sv_mp_fVoteQuota;
 		else
-			VoteSucceed = (float(vote_stats.NumAgreed)/float(vote_stats.NumToCount)) >= g_sv_mp_fVoteQuota;
+			VoteSucceed = vote_stats.NumToCount > 0 && 2 * vote_stats.NumAgreed > vote_stats.NumToCount; // COOP: votel1: strictly more than half (a tie fails)
 	};
 
 	SetVotingActive(false);

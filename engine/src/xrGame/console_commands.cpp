@@ -2598,6 +2598,15 @@ public:
 	virtual void Save(IWriter* F) {}
 	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP diagnostics: log the body values of the local actor of THIS machine"); }
 };
+// COOP: votel1: coop_vote_ok <slot> -- executed by the SERVER when the vote 'load a save' succeeded (game_sv_mp::UpdateVote); Lua counts 5 seconds down and loads the slot
+extern void coop_vote_ok_cmd(LPCSTR args);
+class CCC_CoopVoteOk : public IConsole_Command {
+public:
+	CCC_CoopVoteOk(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = FALSE; }
+	virtual void Execute(LPCSTR args) { coop_vote_ok_cmd(args); }
+	virtual void Save(IWriter* F) {}
+	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP (host only, internal): the vote for loading a save succeeded"); }
+};
 // COOP: rec3: coop_save [name] (host only): the same as F5 / "save <name>" in a coop game: saves the world AND the players into savedgames\coop\<name> (default: quicksave)
 class CCC_CoopSave : public IConsole_Command {
 public:
@@ -2656,6 +2665,7 @@ void CCC_RegisterCommands()
 	CMD1(CCC_CoopRecordCompare, "coop_record_compare"); // COOP-DIAG TEMP rec2
 	CMD1(CCC_CoopBodyDump, "coop_body_dump"); // COOP-DIAG TEMP rec2
 	CMD1(CCC_CoopSave, "coop_save"); // COOP: rec3 (feature)
+	CMD1(CCC_CoopVoteOk, "coop_vote_ok"); // COOP: votel1
 	CMD1(CCC_CoopLoadSlot, "coop_load_slot"); // COOP: rec4b (feature)
 	CMD1(CCC_CoopRecStore, "coop_rec_store"); // COOP-DIAG TEMP rec3
 	CMD1(CCC_CoopCorpseProbe, "coop_corpse_probe"); // COOP-DIAG TEMP corpse1

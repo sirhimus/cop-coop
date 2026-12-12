@@ -474,6 +474,9 @@ static luabind::internal_string coop_rec_check_lua(LPCSTR nick, const luabind::i
 	return luabind::internal_string(t);
 }
 static LPCSTR coop_rec_slot() { return coop_rec_get_slot(); }
+// COOP: votel1 -- level.coop_clients_busy(): clients that are connecting / loading (host only, else 0); the autosave waits for them
+extern u32 coop_clients_not_ready();
+static int coop_clients_busy() { return (int)coop_clients_not_ready(); }
 // COOP: worldinfo1 -- the shared story: the set of info portions of the world (host only), saved with the world by coop_saves.script. Implemented in game_sv_freemp.cpp.
 extern LPCSTR coop_world_infos_text();
 extern void coop_world_infos_put(LPCSTR text);
@@ -1785,6 +1788,7 @@ void CLevel::script_register(lua_State *L)
 		def("coop_rec_clear",					coop_rec_clear), // COOP: rec3
 		def("coop_rec_check",					coop_rec_check_lua), // COOP: rec3
 		def("coop_rec_slot",					coop_rec_slot), // COOP: rec3
+		def("coop_clients_busy",				coop_clients_busy), // COOP: votel1
 		def("coop_world_infos_get",				coop_world_infos_get_lua), // COOP: worldinfo1
 		def("coop_world_infos_put",				coop_world_infos_put_lua), // COOP: worldinfo1
 		def("coop_corpses_get",					coop_corpses_get_lua), // COOP: corpse2

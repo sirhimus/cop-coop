@@ -254,6 +254,34 @@ void game_cl_freemp::TranslateGameMessage(u32 msg, NET_Packet& P)
 	};
 }
 
+// COOP: votel1 -- client side of the vote 'load a save'. The packet of the start: command string, name of the player who started it, time to decide (ms).
+void game_cl_freemp::OnVoteStart(NET_Packet& P)
+{
+	inherited::OnVoteStart(P);
+	string1024 coop_cmd = "";
+	string256 coop_starter = "";
+	P.r_stringZ(coop_cmd);
+	P.r_stringZ(coop_starter);
+	const u32 coop_ms = P.r_u32();
+	luabind::functor<void> coop_f;
+	if (ai().script_engine().functor("coop_saves.vote_on_start", coop_f))
+		coop_f(static_cast<LPCSTR>(coop_cmd), static_cast<LPCSTR>(coop_starter), static_cast<int>(coop_ms));
+}
+void game_cl_freemp::OnVoteStop(NET_Packet& P)
+{
+	inherited::OnVoteStop(P);
+	luabind::functor<void> coop_f;
+	if (ai().script_engine().functor("coop_saves.vote_on_stop", coop_f))
+		coop_f();
+}
+void game_cl_freemp::OnVoteEnd(NET_Packet& P)
+{
+	inherited::OnVoteEnd(P);
+	luabind::functor<void> coop_f;
+	if (ai().script_engine().functor("coop_saves.vote_on_end", coop_f))
+		coop_f();
+}
+
 bool game_cl_freemp::OnKeyboardPress(int key)
 {
 	switch (key)
