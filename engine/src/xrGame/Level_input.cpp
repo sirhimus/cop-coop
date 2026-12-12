@@ -226,6 +226,13 @@ void CLevel::IR_OnKeyboardPress	(int key)
 #endif //DEBUG
 		)	return;
 
+	// COOP: savebtn3 -- F5 on the coop HOST. quick_save belongs to the solo key group, get_binded_action() never returns it in a coop (multiplayer) game: the key came out as
+	// vote_begin, which game_cl_freemp swallows, so the rec3 code below never ran. is_binded() looks at the binding of the action itself (a key rebound in the solo options works too).
+	if (!IsGameTypeSingle() && OnServer() && is_binded(kQUICK_SAVE, key))
+	{
+		Console->Execute("save");
+		return;
+	}
 	if ( game && game->OnKeyboardPress(get_binded_action(key)) )	return;
 
 	if (m_isKeyPress)

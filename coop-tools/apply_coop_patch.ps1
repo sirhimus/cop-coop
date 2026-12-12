@@ -36,6 +36,8 @@
 #   46   pf_guardian_compass_buffs.script (ixr_addons\zz_main): game_object has no __eq, compare by id (coop_same); before dev.138 the whole file came with the pack
 #   47   surge_manager.script (the weather addon of Cord, ixr_addons\ixray-paradox-weather-unit*): get_nearest_cover returns nil while covers/ini are not set yet
 #        (a restored surge task asks before bind_stalker calls initialize(); the host log had a Lua error ipairs(nil) when it started from a coop save)
+#   48   Esc menu of the coop HOST: Save button (menu_main_mm_host in ui_mm_main*.xml, ui_main_menu.script; the window ui_coop_save.script and the DLL part UIMMShniaga.cpp come separately)
+#   49   Esc menu: the Q key (instant quit, no question) is ignored inside a coop session (ui_main_menu.script; a script edit only, no DLL)
 #   (13-15 patch one file in a chain; a file already at edit 14 or later is recognised, see Plan-LiteralChain)
 #
 # Usage (PowerShell):
@@ -6329,6 +6331,33 @@ function CSurgeManager:get_nearest_cover()
 '@
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $files47 'surge_manager.script: get_nearest_cover guard (edit 47)' 'if self.covers == nil or self.ini == nil then return nil end' $o $n
+
+# ---- Edit 48: Esc menu of the coop HOST: Save button. The engine (UIMMShniaga.cpp, savebtn1) takes the list menu_main_mm_host for the host, every other player keeps menu_main_mm;
+#      the window itself (ui_coop_save.script) comes with the pack ----
+Plan-Literal $xml1 'ui_mm_main.xml: Esc menu of the coop host (edit 48)' '<menu_main_mm_host ' `
+    "</menu_main_mm>" `
+    "</menu_main_mm>`n`n    <!-- COOP: Esc menu of the coop HOST (the engine takes it instead of menu_main_mm when OnServer(); the Save window is ui_coop_save.script) -->`n    <menu_main_mm_host btn_height=`"60`" font=`"ui_font_pf_fa_menu`" align=`"l`" a=`"255`" r=`"214`" g=`"210`" b=`"199`">`n        <btn name=`"btn_ret`" caption=`"pf_fa_return_game`"/>`n        <btn name=`"btn_coop_save`" caption=`"pf_fa_save_game`"/>`n        <btn name=`"btn_options`" caption=`"pf_fa_settings`"/>`n        <btn name=`"btn_quit_to_mm`" caption=`"pf_fa_disconnect`"/>`n    </menu_main_mm_host>"
+Plan-Literal $xml2 'ui_mm_main_16.xml: Esc menu of the coop host (edit 48)' '<menu_main_mm_host ' `
+    "</menu_main_mm>" `
+    "</menu_main_mm>`n`n    <!-- COOP: Esc menu of the coop HOST (the engine takes it instead of menu_main_mm when OnServer(); the Save window is ui_coop_save.script) -->`n    <menu_main_mm_host btn_height=`"60`" font=`"ui_font_pf_fa_menu`" align=`"l`" a=`"255`" r=`"214`" g=`"210`" b=`"199`">`n        <btn name=`"btn_ret`" caption=`"pf_fa_return_game`"/>`n        <btn name=`"btn_coop_save`" caption=`"pf_fa_save_game`"/>`n        <btn name=`"btn_options`" caption=`"pf_fa_settings`"/>`n        <btn name=`"btn_quit_to_mm`" caption=`"pf_fa_disconnect`"/>`n    </menu_main_mm_host>"
+Plan-Literal $menuScr 'ui_main_menu.script: coop_menu_host() helper (edit 48)' 'local function coop_menu_host()' `
+    "class `"main_menu`" (CUIScriptWnd)`n" `
+    "-- COOP: true for the HOST of a coop game when a level is loaded: its Esc menu has the Save button (the engine picks menu_main_mm_host by the same OnServer())`nlocal function coop_menu_host()`n`treturn (level.present and level.present()) and not IsGameTypeSingle() and OnServer() == true`nend`n`nclass `"main_menu`" (CUIScriptWnd)`n"
+Plan-Literal $menuScr 'ui_main_menu.script: 4 hover zones for the host (edit 48)' 'coop_menu_host() and 4 or 3' `
+    "((level.present and level.present()) and 3 or 4)" `
+    "((level.present and level.present()) and (coop_menu_host() and 4 or 3) or 4)"
+Plan-Literal $menuScr 'ui_main_menu.script: Save button callback (edit 48)' 'self.OnButton_coop_save_clicked,' `
+    "self:AddCallback(`"btn_quit_to_mm`"," `
+    "self:AddCallback(`"btn_coop_save`",`tui_events.BUTTON_CLICKED,`t`t`t`tself.OnButton_coop_save_clicked,`t`tself) -- COOP: Save button of the coop host`n`tself:AddCallback(`"btn_quit_to_mm`","
+Plan-Literal $menuScr 'ui_main_menu.script: Save window handler (edit 48)' 'function main_menu:OnButton_coop_save_clicked()' `
+    "function main_menu:OnButton_load_clicked()`n" `
+    "-- COOP: Save window of the coop host (ui_coop_save.script)`nfunction main_menu:OnButton_coop_save_clicked()`n`tif self.coop_save_dlg == nil then`n`t`tself.coop_save_dlg = ui_coop_save.coop_save_dialog()`n`t`tself.coop_save_dlg.owner = self`n`tend`n`tself.coop_save_dlg:Refresh()`n`tself.coop_save_dlg:ShowDialog(true)`n`tself:HideDialog()`n`tself:Show(false)`nend`n`nfunction main_menu:OnButton_load_clicked()`n"
+
+# ---- Edit 49: Esc menu: the Q key is ignored inside a coop session. In ui_main_menu.script Q is an instant "quit" (no question); a stray press by the host closes the game and the server for everybody.
+#      Solo and the start menu keep it (same test as the Esc check above it: a level is loaded and the game is not single) ----
+Plan-Literal $menuScr 'ui_main_menu.script: Q ignored in a coop session (edit 49)' 'COOP: Q quits the game at once' `
+    "`t`tif dik == DIK_keys.DIK_Q then`n" `
+    "`t`t-- COOP: Q quits the game at once, no question asked. In a coop session (a level is loaded in a multiplayer game: host and clients) it is ignored: one stray key would close the game and the server for everybody`n`t`tif dik == DIK_keys.DIK_Q and not (level.present() and false == IsGameTypeSingle()) then`n"
 
 Write-Host ''
 if ($problems -gt 0) {

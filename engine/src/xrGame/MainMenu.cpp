@@ -552,7 +552,9 @@ void CMainMenu::OnFrame()
 		
 		if(g_pGameLevel && m_Flags.test(flActive))
 		{
-			Device.seqFrame.Remove	(g_pGameLevel);
+			// COOP: savebtn2 -- only what Screenshot() added (solo): in a coop game the level stays in seqFrame
+			if (IsGameTypeSingle())
+				Device.seqFrame.Remove	(g_pGameLevel);
 			Device.seqRender.Remove	(g_pGameLevel);
 		};
 
@@ -591,7 +593,9 @@ void CMainMenu::Screenshot(IRender_interface::ScreenshotMode mode, LPCSTR name)
 		m_Flags.set					(flGameSaveScreenshot, TRUE);
 		xr_strcpy(m_screenshot_name,name);
 		if(g_pGameLevel && m_Flags.test(flActive)){
-			Device.seqFrame.Add		(g_pGameLevel);
+			// COOP: savebtn2 -- Activate() takes the level out of seqFrame only in a solo game; in a coop game it keeps updating behind the menu, a second entry and the Remove in OnFrame would stop it for good
+			if (IsGameTypeSingle())
+				Device.seqFrame.Add		(g_pGameLevel);
 			Device.seqRender.Add	(g_pGameLevel);
 		};
 		m_screenshotFrame			= Device.dwFrame+1;

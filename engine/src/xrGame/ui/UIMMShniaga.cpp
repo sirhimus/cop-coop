@@ -84,7 +84,13 @@ void CUIMMShniaga::InitShniaga(CUIXml& xml_doc, LPCSTR path)
 				CreateList	(m_buttons, xml_doc, "menu_main_single");
 		}
 		else
-			CreateList		(m_buttons, xml_doc, "menu_main_mm");
+		{
+			// COOP: savebtn1 -- the HOST of a coop game has its own Esc menu with a Save button (menu_main_mm_host in ui_mm_main.xml); a client keeps menu_main_mm
+			if (OnServer() && xml_doc.NavigateToNode("menu_main_mm_host", 0))
+				CreateList	(m_buttons, xml_doc, "menu_main_mm_host");
+			else
+				CreateList	(m_buttons, xml_doc, "menu_main_mm");
+		}
 	}
 
     ShowMain				();

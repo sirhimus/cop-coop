@@ -25,6 +25,7 @@
 #include "save_pair_transaction.h"
 #include "alife_simulator.h" // COOP-DIAG TEMP save0
 #include "../xrEngine/string_table.h"
+#include <filesystem> // COOP: quick5 -- last_write_time of the quick save files
 
 XRCORE_API string_path g_bug_report_file;
 
@@ -289,6 +290,49 @@ void coop_save_test_cmd(LPCSTR args)
     Msg("* [coop-save0] lua file:  %s exists=%d size=%d", full, FS.exist(full) ? 1 : 0, FS.file_length(full));
 }
 
+// COOP: quick5 -- F5 / "save" without a name in a coop game: quick saves rotate through quicksave_1 .. quicksave_N, N = m_iQuickSavesCount (5, the same number as in solo).
+// The first free number is taken; when all are taken, the OLDEST file (by modification time) is overwritten. Solo counts 1..5 in memory and starts at [1] again after every launch;
+// here the files decide, so a restart of the game never overwrites the newest quick save. name = string64.
+extern int m_iQuickSavesCount;
+static void coop_quick_slot(LPSTR name)
+{
+    const int count = m_iQuickSavesCount < 1 ? 1 : (m_iQuickSavesCount > 9 ? 9 : m_iQuickSavesCount);
+    int pick = 1;
+    bool have_oldest = false;
+    std::filesystem::file_time_type oldest{};
+    for (int k = 1; k <= count; ++k)
+    {
+        string64 nm;
+        xr_sprintf(nm, "quicksave_%d", k);
+        string128 rel;
+        xr_strconcat(rel, "coop\\", nm, IXRAY_DEF_SAVE_EXTENSION);
+        string_path full;
+        FS.update_path(full, "$game_saves$", rel);
+#ifdef IXR_WINDOWS
+        const std::filesystem::path pth(Platform::ANSI_TO_TCHAR_U8(full));
+#else
+        const std::filesystem::path pth(full);
+#endif
+        std::error_code ec;
+        const std::filesystem::file_time_type ft = std::filesystem::last_write_time(pth, ec);
+        if (ec)
+        {
+            pick = k; // no such file: a free slot
+            break;
+        }
+        if (!have_oldest || ft < oldest)
+        {
+            oldest = ft;
+            have_oldest = true;
+            pick = k;
+        }
+    }
+    string64 res;
+    xr_sprintf(res, "quicksave_%d", pick);
+    strncpy_s(name, 64, res, _TRUNCATE);
+    Msg("* [coop-save] quick save slot: %s", name);
+}
+
 // COOP: rec3 -- the coop save. Used by F5 / the Save dialog / "save <name>" on the host (see CCC_ALifeSave) and by the command coop_save.
 // Saves the world AND the records of the players (the Lua module coop_saves puts them into the .scop_data) into savedgames\coop\<name>.scop + .scop_data.
 // The solo "Continue" save (g_last_saved_game) is left as it was. Returns 0 = this machine is not a coop host with A-Life (nothing done), 1 = saved, -1 = failed.
@@ -358,8 +402,8 @@ int coop_save_do(LPCSTR args, LPSTR out_name)
             Msg("! [coop-save] the slot name needs latin letters, digits, _ or - : '%s'", args);
             return -1;
         }
-        xr_strcpy(name, "quicksave");
-        n = 9;
+        coop_quick_slot(name); // COOP: quick5 -- quicksave_1 .. quicksave_5 instead of one "quicksave"
+        n = (u32)xr_strlen(name);
     }
     strncpy_s(out_name, 64, name, _TRUNCATE);
 
