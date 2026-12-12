@@ -6409,8 +6409,8 @@ Plan-Literal $menuScr 'ui_main_menu.script: Load button of the host (edit 51)' '
     "function main_menu:OnButton_load_clicked()`n`tif self.load_dlg ==nil then`n" `
     "function main_menu:OnButton_load_clicked()`n`tif coop_menu_host() then -- COOP: the Load button of the host opens the coop window`n`t`tself:OnButton_coop_load_clicked()`n`t`treturn`n`tend`n`tif self.load_dlg ==nil then`n"
 Plan-Literal $saveScr 'ui_save_dialog.script: solo save list without savedgames\coop (edit 51)' 'FS.FS_RootOnly' `
-    "file_list_open_ex(`"$game_saves$`",FS.FS_ListFiles,`"*`"..saved_game_extension)" `
-    "file_list_open_ex(`"$game_saves$`",bit_or(FS.FS_ListFiles,FS.FS_RootOnly),`"*`"..saved_game_extension) -- COOP: root folder only: the coop saves (savedgames\coop) are not solo saves, as in the Load window"
+    "file_list_open_ex(`"`$game_saves`$`",FS.FS_ListFiles,`"*`"..saved_game_extension)" `
+    "file_list_open_ex(`"`$game_saves`$`",bit_or(FS.FS_ListFiles,FS.FS_RootOnly),`"*`"..saved_game_extension) -- COOP: root folder only: the coop saves (savedgames\coop) are not solo saves, as in the Load window"
 
 Write-Host ''
 if ($problems -gt 0) {
