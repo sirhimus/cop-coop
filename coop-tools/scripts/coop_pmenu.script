@@ -13,6 +13,7 @@ local MAX_AMOUNT = 999999999
 
 local menu_wnd = nil
 local money_wnd = nil
+local med_wnd = nil
 
 local function clog(msg)
     pcall(function()
@@ -205,6 +206,9 @@ function coop_pmenu_wnd:Click()
     if sec == "money" then
         money_wnd = money_wnd or coop_money_wnd()
         money_wnd:Open(tid, nick)
+    elseif sec == "help" then
+        med_wnd = med_wnd or coop_med_wnd()
+        med_wnd:Open(tid, nick)
     else
         tip(tr("coop_pm_soon"))
     end
@@ -329,7 +333,7 @@ function coop_money_wnd:OnKeyboard(dik, action)
 end
 
 -- ================================================================ money: the answers of the host (shown on the machine of the player the line is for)
-local ERR_TEXT = {far = "coop_pm_err_far", gone = "coop_pm_err_gone", dead = "coop_pm_err_dead", money = "coop_pm_err_money", bad = "coop_pm_err_bad"}
+local ERR_TEXT = {far = "coop_pm_err_far", gone = "coop_pm_err_gone", dead = "coop_pm_err_dead", money = "coop_pm_err_money", bad = "coop_pm_err_bad", item = "coop_pm_err_item", busy = "coop_pm_err_busy"}
 
 local function show_res(ok, a, nick)
     if ok then
@@ -413,9 +417,351 @@ coop_net.register("pmres", on_pmres)
 coop_net.register("pmrecv", on_pmrecv)
 
 -- ================================================================ the key
+-- ================================================================ "Help": bandages and medkits (window + net)
+-- Flow: helper window -> "pheal|<patient id>|<item id>" to the host -> the host checks and sends "pmedfx" to the PATIENT (his machine applies the effect: level.coop_med_apply)
+-- -> the patient answers "pmedres" to the host -> the host sends "pmedok" to the HELPER -> his machine spends the item (level.coop_med_consume). Items of a refused or failed help are not spent.
+local MED_CLASSES = {II_MEDKI = true, II_BANDG = true}
+local MED_ROWS = 5
+local ROW_X, ROW_Y0, ROW_STEP, ROW_W, ROW_H = 24, 66, 54, 472, 50
+local ICON_BOX_W, ICON_BOX_H = 50, 44
+
+local function is_med_section(sect)
+    if not sect then return false end
+    local ini = system_ini()
+    if not ini:section_exist(sect) then return false end
+    -- COOP: med3 -- in multiplayer sections medicine has class S_FOOD (the same as food), so bandages and medkits are recognised by the section name
+    if sect == "bandage" or string.sub(sect, 1, 6) == "medkit" or string.sub(sect, 1, 7) == "antirad" then return true end -- COOP: med4 (+ anti-rad)
+    if not ini:line_exist(sect, "class") then return false end
+    return MED_CLASSES[ini:r_string(sect, "class")] == true
+end
+
+local function item_title(sect)
+    local ini = system_ini()
+    if sect and ini:section_exist(sect) and ini:line_exist(sect, "inv_name") then return tr(ini:r_string(sect, "inv_name")) end
+    return tostring(sect)
+end
+
+-- bandages and medkits of MY inventory: one entry per section {section, count}
+local function collect_meds()
+    local list, bysec = {}, {}
+    pcall(function()
+        db.actor:iterate_inventory(function(owner, item)
+            local sect = item:section()
+            if is_med_section(sect) then
+                local e = bysec[sect]
+                if not e then
+                    e = {section = sect, count = 0}
+                    bysec[sect] = e
+                    list[#list + 1] = e
+                end
+                e.count = e.count + 1
+            end
+        end, db.actor)
+    end)
+    table.sort(list, function(a, b) return a.section < b.section end)
+    return list
+end
+
+local function find_med_id(sect)
+    local found = nil
+    pcall(function()
+        db.actor:iterate_inventory(function(owner, item)
+            if not found and item:section() == sect then found = item:id() end
+        end, db.actor)
+    end)
+    return found
+end
+
+class "coop_med_wnd" (CUIScriptWnd)
+
+function coop_med_wnd:__init() super()
+    local xml = CScriptXmlInit()
+    xml:ParseFile("ui_coop_pmenu.xml")
+    xml:InitWindow("med_dialog", 0, self)
+    xml:InitStatic("med_dialog:shade", self)
+    self.form = xml:InitStatic("med_dialog:form", self)
+    self.caption = xml:InitTextWnd("med_dialog:form:caption", self.form)
+    self.prompt = xml:InitTextWnd("med_dialog:form:prompt", self.form)
+    self.rows = {}
+    for i = 1, MED_ROWS do
+        local base = "med_dialog:form:row_" .. i
+        local wnd = xml:InitStatic(base, self.form)
+        self.rows[i] = {
+            wnd = wnd,
+            sel = nil,
+            icon = nil,
+            name = nil,
+            count = nil
+        }
+        xml:InitStatic(base .. ":bg", wnd)
+        self.rows[i].sel = xml:InitStatic(base .. ":sel", wnd)
+        self.rows[i].icon = xml:InitStatic(base .. ":icon", wnd)
+        self.rows[i].name = xml:InitTextWnd(base .. ":name", wnd)
+        self.rows[i].count = xml:InitTextWnd(base .. ":count", wnd)
+    end
+    self.empty = xml:InitTextWnd("med_dialog:form:empty", self.form)
+    self.btn_apply = xml:Init3tButton("med_dialog:form:apply_button", self.form)
+    self:Register(self.btn_apply, "pm_med_apply")
+    self.btn_cancel = xml:Init3tButton("med_dialog:form:cancel_button", self.form)
+    self:Register(self.btn_cancel, "pm_med_cancel")
+    self:AddCallback("pm_med_apply", ui_events.BUTTON_CLICKED, self.Apply, self)
+    self:AddCallback("pm_med_cancel", ui_events.BUTTON_CLICKED, self.Cancel, self)
+    self.open = false
+    self.list = {}
+    self.sel = 0
+    self:SetAutoDelete(false)
+end
+
+function coop_med_wnd:__finalize()
+end
+
+-- the icon of the item (the grid cell of ui_icon_equipment, fitted into the box; the width is corrected for wide screens like the wheel)
+function coop_med_wnd:SetIcon(control, sect, a)
+    local ini = system_ini()
+    local function number(key, fallback)
+        return ini:line_exist(sect, key) and (tonumber(ini:r_string(sect, key)) or fallback) or fallback
+    end
+    local gx, gy = number("inv_grid_x", 0), number("inv_grid_y", 0)
+    local gw, gh = number("inv_grid_width", 1), number("inv_grid_height", 1)
+    local scale = math.max(number("inv_scale", 1), 0.01)
+    local w, h = math.max(gw * 50 * scale, 1), math.max(gh * 50 * scale, 1)
+    local texture = ini:line_exist(sect, "icons_texture") and ini:r_string(sect, "icons_texture") or "ui\\ui_icon_equipment"
+    if not pcall(function() control:InitTexture(texture) end) then control:InitTexture("ui\\ui_icon_equipment") end
+    control:SetTextureRect(Frect():set(gx * 50 * scale, gy * 50 * scale, gx * 50 * scale + w, gy * 50 * scale + h))
+    local factor = math.min(ICON_BOX_W / w, ICON_BOX_H / h, 1)
+    local dw, dh = w * factor, h * factor
+    control:SetStretchTexture(true)
+    control:SetWndPos(vector2():set(4 + (ICON_BOX_W - dw) * 0.5 * a, (ROW_H - dh) * 0.5))
+    control:SetWndSize(vector2():set(dw * a, dh))
+    control:Show(true)
+end
+
+function coop_med_wnd:ShowSel()
+    for i = 1, MED_ROWS do
+        self.rows[i].sel:Show(i == self.sel)
+    end
+end
+
+function coop_med_wnd:Open(tid, nick)
+    self.tid = tid
+    self.nick = nick
+    self.caption:SetText(tr("coop_pm_med_caption") .. " " .. nick)
+    self.prompt:SetText(tr("coop_pm_med_prompt"))
+    self.list = collect_meds()
+    local a = aspect_x()
+    for i = 1, MED_ROWS do
+        local r = self.rows[i]
+        local e = self.list[i]
+        if e then
+            r.wnd:Show(true)
+            r.name:SetText(item_title(e.section))
+            r.count:SetText(e.count > 1 and ("x" .. tostring(e.count)) or "")
+            self:SetIcon(r.icon, e.section, a)
+        else
+            r.wnd:Show(false)
+        end
+    end
+    self.sel = (#self.list > 0) and 1 or 0
+    self:ShowSel()
+    self.empty:SetText(tr("coop_pm_med_empty"))
+    self.empty:Show(#self.list == 0)
+    pcall(function() self.btn_apply:Enable(#self.list > 0) end)
+    self.t_check = time_global()
+    self.open = true
+    self:ShowDialog(true)
+end
+
+function coop_med_wnd:Close()
+    if not self.open then return end
+    self.open = false
+    self:HideDialog()
+end
+
+function coop_med_wnd:Cancel()
+    self:Close()
+end
+
+function coop_med_wnd:Apply()
+    if not self.open then return end
+    local e = self.list[self.sel]
+    if not e then return end
+    local item_id = find_med_id(e.section)
+    local tid = self.tid
+    self:Close()
+    if not item_id then
+        tip(tr("coop_pm_med_gone"))
+        return
+    end
+    request_heal(tid, item_id)
+end
+
+function coop_med_wnd:RowAt(cx, cy)
+    local fp = self.form:GetWndPos()
+    local rx, ry = cx - fp.x - ROW_X, cy - fp.y
+    if rx < 0 or rx > ROW_W then return nil end
+    for i = 1, #self.list do
+        local y0 = ROW_Y0 + (i - 1) * ROW_STEP
+        if ry >= y0 and ry <= y0 + ROW_H then return i end
+    end
+    return nil
+end
+
+function coop_med_wnd:Update()
+    CUIScriptWnd.Update(self)
+    if not self.open then return end
+    if time_global() - self.t_check >= 500 then
+        self.t_check = time_global()
+        if not player_near(self.tid, MAX_KEEP) then
+            self:Close()
+            tip(tr("coop_pm_walked_away"))
+        end
+    end
+end
+
+function coop_med_wnd:OnKeyboard(dik, action)
+    CUIScriptWnd.OnKeyboard(self, dik, action)
+    if self.open and action == ui_events.WINDOW_KEY_PRESSED then
+        if dik_to_bind(dik) == key_bindings.kQUIT or dik == DIK_keys.DIK_ESCAPE then
+            self:Cancel()
+        elseif dik == 40 or dik == DIK_keys.DIK_RETURN then
+            self:Apply()
+        elseif dik == DIK_keys.MOUSE_1 then
+            local cur = GetCursorPosition()
+            local i = self:RowAt(cur.x, cur.y)
+            if i then
+                self.sel = i
+                self:ShowSel()
+            end
+        end
+    end
+    return true
+end
+
+-- ---- the answer for the HELPER (his machine): the item is spent only when the patient really got the effect
+local function show_med_result(ok, item_id, extra, nick)
+    if ok then
+        local sect = nil
+        local o = level.object_by_id(item_id)
+        if o then sect = o:section() end
+        local spent = false
+        pcall(function() spent = level.coop_med_consume(item_id, my_id()) end) -- COOP: med5
+        clog("[coop-pmenu] medicine given: " .. tostring(sect) .. " to " .. tostring(nick) .. ", item spent on my side: " .. tostring(spent))
+        tip(string.format(tr("coop_pm_med_done"), item_title(sect), tostring(nick)))
+    else
+        tip(tr(ERR_TEXT[tostring(extra)] or "coop_pm_err_bad"))
+    end
+end
+
+local function notify_med_res(helper_id, ok, item_id, extra, nick)
+    if helper_id == my_id() then
+        show_med_result(ok, item_id, extra, nick)
+    else
+        if ok then -- COOP: med5 -- the host spends its own copy of the item too (the item may belong to the HOST machine: then only the host can destroy it)
+            local hspent = false
+            pcall(function() hspent = level.coop_med_consume(item_id, helper_id) end)
+            clog("[coop-pmenu] medicine given by " .. tostring(helper_id) .. ": host copy of item " .. tostring(item_id) .. " spent: " .. tostring(hspent))
+        end
+        coop_net.send("pmedok", tostring(helper_id) .. "|" .. tostring(item_id) .. "|" .. (ok and "1" or "0") .. "|" .. tostring(extra) .. "|" .. tostring(nick))
+    end
+end
+
+-- ---- the PATIENT (his machine): the effect of the medicine; the answer goes to the host
+local function patient_apply(helper_id, item_id, sect, helper_nick)
+    local ok = false
+    if is_med_section(sect) and db.actor and is_alive(db.actor) then
+        pcall(function() ok = (level.coop_med_apply(sect) == true) end)
+    end
+    clog("[coop-pmenu] medicine on me: " .. tostring(sect) .. " from " .. tostring(helper_nick) .. ", applied=" .. tostring(ok))
+    local reply = tostring(helper_id) .. "|" .. tostring(item_id) .. "|" .. (ok and "1" or "0") .. "|" .. nick_of(db.actor)
+    if is_host() then
+        on_pmedres(my_id(), reply)
+    else
+        coop_net.send_host("pmedres", reply)
+    end
+    if ok then tip(string.format(tr("coop_pm_med_got"), tostring(helper_nick), item_title(sect))) end
+end
+
+-- HOST: the answer of the patient -> the helper
+function on_pmedres(actor_id, payload)
+    if not is_host() then return end
+    local hid, iid, ok, pnick = string.match(payload or "", "^(%d+)|(%d+)|(%d)|(.*)$")
+    hid, iid = tonumber(hid), tonumber(iid)
+    if not hid or not iid then return end
+    local good = (ok == "1")
+    local aid = tonumber(actor_id)
+    if good and aid and aid ~= my_id() then -- COOP: med5 -- the patient is a client: the same medicine goes to the SERVER copy of that player
+        local o = level.object_by_id(iid)
+        local applied = false
+        if o then pcall(function() applied = (level.coop_med_apply_remote(aid, o:section()) == true) end) end
+        clog("[coop-pmenu] medicine on server copy of " .. tostring(aid) .. ": " .. tostring(applied))
+    end
+    notify_med_res(hid, good, iid, good and "ok" or "busy", pnick)
+end
+
+-- HOST: a player (or the host himself) asks to give a medicine to another player
+function on_pheal(actor_id, payload)
+    if not is_host() then return end
+    actor_id = tonumber(actor_id)
+    local tid, item_id = string.match(payload or "", "^(%d+)|(%d+)$")
+    tid, item_id = tonumber(tid), tonumber(item_id)
+    local function refuse(reason)
+        clog("[coop-pmenu] help refused: helper=" .. tostring(actor_id) .. " patient=" .. tostring(tid) .. " item=" .. tostring(item_id) .. " reason=" .. reason)
+        if actor_id then notify_med_res(actor_id, false, item_id or 0, reason, "") end
+    end
+    if not actor_id or not tid or not item_id or tid == actor_id then return refuse("bad") end
+    local pl = players()
+    local giver, target = level.object_by_id(actor_id), level.object_by_id(tid)
+    if not giver or not target or not pl[actor_id] or not pl[tid] then return refuse("gone") end
+    if not is_alive(giver) or not is_alive(target) then return refuse("dead") end
+    local okd, d = pcall(function() return giver:position():distance_to(target:position()) end)
+    if not okd or d > MAX_HOST then return refuse("far") end
+    local item = level.object_by_id(item_id)
+    if not item then return refuse("item") end
+    local parent = item:parent()
+    if not parent or parent:id() ~= actor_id then return refuse("item") end
+    local sect = item:section()
+    if not is_med_section(sect) then return refuse("item") end
+    clog("[coop-pmenu] help: " .. nick_of(giver) .. " (" .. tostring(actor_id) .. ") -> " .. nick_of(target) .. " (" .. tostring(tid) .. ") with " .. tostring(sect) .. " (item " .. tostring(item_id) .. ")")
+    if tid == my_id() then
+        patient_apply(actor_id, item_id, sect, nick_of(giver))
+    else
+        coop_net.send("pmedfx", tostring(tid) .. "|" .. tostring(actor_id) .. "|" .. tostring(item_id) .. "|" .. tostring(sect) .. "|" .. nick_of(giver))
+    end
+end
+
+function request_heal(tid, item_id)
+    local payload = tostring(tid) .. "|" .. tostring(item_id)
+    if is_host() then
+        on_pheal(my_id(), payload)
+    else
+        coop_net.send_host("pheal", payload)
+    end
+end
+
+-- clients: the lines of the host that are meant for this machine
+local function on_pmedfx(payload)
+    if is_host() then return end
+    local tid, hid, iid, sect, nick = string.match(payload or "", "^(%d+)|(%d+)|(%d+)|([^|]+)|(.*)$")
+    if not tid or tonumber(tid) ~= my_id() then return end
+    patient_apply(tonumber(hid), tonumber(iid), sect, nick)
+end
+
+local function on_pmedok(payload)
+    if is_host() then return end
+    local hid, iid, ok, extra, nick = string.match(payload or "", "^(%d+)|(%d+)|(%d)|([^|]*)|(.*)$")
+    if not hid or tonumber(hid) ~= my_id() then return end
+    clog("[coop-pmenu] pmedok received: item " .. tostring(iid) .. " ok=" .. tostring(ok)) -- COOP: med5
+    show_med_result(ok == "1", tonumber(iid), extra, nick)
+end
+
+coop_net.register_client("pheal", on_pheal)
+coop_net.register_client("pmedres", on_pmedres)
+coop_net.register("pmedfx", on_pmedfx)
+coop_net.register("pmedok", on_pmedok)
+
 -- called by the ENGINE (CActor::ActorUse, ActorInput.cpp, COOP: pmenu3) when F is pressed while looking at a live other player in range
 local function use_player_impl(tid)
-    if (menu_wnd and menu_wnd.open) or (money_wnd and money_wnd.open) then return end
+    if (menu_wnd and menu_wnd.open) or (money_wnd and money_wnd.open) or (med_wnd and med_wnd.open) then return end
     if not db.actor or not is_alive(db.actor) then return end
     if level.main_input_receiver and level.main_input_receiver() then return end
     if pf_runtime_editor and pf_runtime_editor.is_active and pf_runtime_editor.is_active() then return end

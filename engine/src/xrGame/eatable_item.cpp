@@ -305,6 +305,40 @@ void CEatableItem::EatableEffects()
 	}
 }
 
+// COOP: med1 -- radial menu "Help". The helper's item: one use is spent and the item is destroyed when empty (the same end as CEatableItem::EatableEffects); the effect goes to the OTHER player.
+void CEatableItem::CoopSpendUse()
+{
+	if (m_iRemainingUses != (-1))
+	{
+		if (m_iRemainingUses > 0)
+		{
+			--m_iRemainingUses;
+		}
+		else
+		{
+			m_iRemainingUses = 0;
+		}
+	}
+
+	if (IsUsingCondition())
+	{
+		if (m_iMaxUses > 0)
+			SetCondition((float)(m_iRemainingUses / m_iMaxUses));
+		else
+			SetCondition(0);
+	}
+
+	if (CurrentGameUI() && GetMaxUses() > 1)
+	{
+		CurrentGameUI()->ActorMenu().RefreshCurrentItemCell();
+	}
+
+	if (Empty() && CanDelete())
+	{
+		object().DestroyObject();
+	}
+}
+
 float CEatableItem::Weight() const
 {
 	float res = inherited::Weight();

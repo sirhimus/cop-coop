@@ -60,6 +60,7 @@ static LPCSTR game_application_session()
 #include "../xrEngine/XR_IOConsole.h"
 #include "Inventory.h"
 #include "InventoryOwner.h" // COOP: talk12
+#include "eatable_item.h" // COOP: med1
 #include "trade_parameters.h" // COOP: talk12
 #include "../xrScripts/exports/script_ini_file.h" // COOP: talk12
 #include "ShootingObject.h"
@@ -789,6 +790,78 @@ static bool coop_give_item(int actor_id, LPCSTR section)
 	if (game_sv_freemp* coop_srv = smart_cast<game_sv_freemp*>(Level().Server->game))
 		return coop_srv->SpawnItemToActor(static_cast<u16>(actor_id), section) != nullptr;
 	return false;
+}
+
+// COOP: med1 -- radial menu "Help". level.coop_med_apply(section): on the machine of the PATIENT: the effects of a medicine section as if he had used the item himself
+// (health, bleeding, radiation ... and boosters: the same calls as CEatableItem::UseBy / EatableEffects). false = nothing applied (an earlier medicine still acts, wrong section, no actor).
+static bool coop_med_apply(LPCSTR sect)
+{
+	CActor* actor = Level().CurrentControlEntity() ? Level().CurrentControlEntity()->cast_actor() : nullptr;
+	if (IsGameTypeSingle() || !actor || !sect || !sect[0] || !pSettings->section_exist(sect))
+		return false;
+	SMedicineInfluenceValues V;
+	V.Load(sect);
+	Msg("- COOP med: apply [%s] on local actor [%d]: health %.3f (+%.3f) radiation %.3f (%+.3f) wounds_heal %.2f time %.2f", sect, (int)actor->ID(), actor->conditions().GetHealth(), V.fHealth, actor->conditions().GetRadiation(), V.fRadiation, V.fWoundsHeal, V.fTimeTotal);
+	if (!actor->conditions().ApplyInfluence(V, sect, true))
+	{
+		Msg("- COOP med: apply [%s] refused (an earlier medicine is still in progress)", sect);
+		return false;
+	}
+	for (u8 i = 0; i < (u8)eBoostMaxCount; i++)
+	{
+		if (pSettings->line_exist(sect, ef_boosters_section_names[i]))
+		{
+			SBooster B;
+			B.Load(sect, (EBoostParams)i);
+			actor->conditions().ApplyBooster(B, sect, true);
+		}
+	}
+	return true;
+}
+
+// COOP: med5 -- level.coop_med_apply_remote(actor_id, section): HOST only. After the patient (a client) applied the medicine on his own machine, the same medicine goes to the SERVER copy of that player
+// (the original game does both for a self-use of a client: the owner applies it, the server runs CEatableItem::UseBy on the remote actor).
+static bool coop_med_apply_remote(int actor_id, LPCSTR sect)
+{
+	if (IsGameTypeSingle() || !OnServer() || actor_id < 0 || actor_id > 65535 || !sect || !sect[0] || !pSettings->section_exist(sect))
+		return false;
+	CObject* obj = Level().Objects.net_Find(static_cast<u16>(actor_id));
+	CActor* actor = (obj && !obj->getDestroy()) ? smart_cast<CActor*>(obj) : nullptr;
+	if (!actor || obj == Level().CurrentControlEntity())
+		return false;
+	SMedicineInfluenceValues V;
+	V.Load(sect);
+	Msg("- COOP med: server copy of [%d]: [%s] health %.3f (+%.3f) radiation %.3f (%+.3f)", actor_id, sect, actor->conditions().GetHealth(), V.fHealth, actor->conditions().GetRadiation(), V.fRadiation);
+	const bool ok = actor->conditions().ApplyInfluence(V, sect, false);
+	for (u8 i = 0; i < (u8)eBoostMaxCount; i++)
+	{
+		if (pSettings->line_exist(sect, ef_boosters_section_names[i]))
+		{
+			SBooster B;
+			B.Load(sect, (EBoostParams)i);
+			actor->conditions().ApplyBooster(B, sect, false);
+		}
+	}
+	return ok;
+}
+
+// COOP: med1 -- level.coop_med_consume(item_id): on the machine of the HELPER (the owner of the item): one use is spent, the item is destroyed when empty. false = no such item in MY inventory.
+// COOP: med5 -- now level.coop_med_consume(item_id, helper_id) works on ANY machine: only the machine that OWNS the item (Local()) can destroy it (GE_DESTROY is checked on the server by owner),
+// the other machines only keep the counters in step. The host calls it for the item of a client helper, the helper's own machine calls it too.
+static bool coop_med_consume(int item_id, int helper_id)
+{
+	if (IsGameTypeSingle() || item_id < 0 || item_id > 65535 || helper_id < 0 || helper_id > 65535)
+		return false;
+	CObject* obj = Level().Objects.net_Find(static_cast<u16>(item_id));
+	CEatableItem* item = (obj && !obj->getDestroy()) ? smart_cast<CEatableItem*>(obj) : nullptr;
+	if (!item || !item->object().H_Parent() || item->object().H_Parent()->ID() != static_cast<u16>(helper_id))
+	{
+		Msg("- COOP med: consume item [%d] of [%d]: not found or not his (%s)", item_id, helper_id, obj ? obj->cName().c_str() : "no object");
+		return false;
+	}
+	Msg("- COOP med: consume item [%d]%s of [%d]: local=%d server=%d uses %d", item_id, obj->cName().c_str(), helper_id, (int)obj->Local(), (int)OnServer(), (int)item->GetRemainingUses());
+	item->CoopSpendUse();
+	return true;
 }
 
 // COOP: host only. -1 = unknown or stale report, 0 = exposed, 1 = in a shelter
@@ -2103,6 +2176,9 @@ void CLevel::script_register(lua_State *L)
 		def("coop_trade_apply",					coop_trade_apply_lua), // COOP: talk12
 		def("coop_tasks_dump",					coop_tasks_dump), // COOP: talk2
 		def("coop_give_item",					coop_give_item), // COOP: talk1
+		def("coop_med_apply",					coop_med_apply), // COOP: med1
+		def("coop_med_apply_remote",			coop_med_apply_remote), // COOP: med5
+		def("coop_med_consume",				coop_med_consume), // COOP: med1
 		def("coop_world_infos_get",				coop_world_infos_get_lua), // COOP: worldinfo1
 		def("coop_world_infos_put",				coop_world_infos_put_lua), // COOP: worldinfo1
 		def("coop_corpses_get",					coop_corpses_get_lua), // COOP: corpse2

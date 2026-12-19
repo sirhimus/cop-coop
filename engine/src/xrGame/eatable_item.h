@@ -46,6 +46,7 @@ public:
 	
 	virtual	void			Hit(SHit* pHDS);
 	virtual void			EatableEffects();
+	void				CoopSpendUse(); // COOP: med1 -- one use of this item is spent (the helper of the radial menu "Help"): the end of EatableEffects without the effect
 
 	bool Empty() const { return m_iRemainingUses == 0; };
 	IC bool CanDelete() const { return m_bRemoveAfterUse == 1; };
