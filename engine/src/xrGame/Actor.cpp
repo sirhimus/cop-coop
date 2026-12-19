@@ -2225,6 +2225,7 @@ void CActor::shedule_Update	(u32 DT)
 				if (!IsPlayerPtr->IsWaunded && IsPlayerPtr->g_Alive()) // COOP: a dead player stays a lootable person (corpse search window); only live non-wounded players are skipped
 				{
 					m_pPersonWeLookingAt = nullptr;
+					if (!IsGameTypeSingle()) m_sDefaultObjAction = "pf_fa_coop_interact"; // COOP: pmenu1 -- hint "Interact (F)" on a live other player (F opens the radial menu of coop_pmenu.script)
 				}
                                 else if (!IsPlayerPtr->g_Alive() && m_pPersonWeLookingAt && !m_pPersonWeLookingAt->deadbody_closed_status())
                                 {

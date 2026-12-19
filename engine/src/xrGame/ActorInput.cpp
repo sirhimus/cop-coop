@@ -41,6 +41,8 @@
 #include "../xrEngine/XR_IOConsole.h"
 #include "ui/UIMainIngameWnd.h"
 #include "ui/UIHudStatesWnd.h"
+#include "ai_space.h" // COOP: pmenu3
+#include "../xrScripts/script_engine.h" // COOP: pmenu3
 
 extern u32 hud_adj_mode;
 
@@ -852,6 +854,21 @@ void CActor::ActorUse()
 				
 	if(character_physics_support()->movement()->PHCapture())
 		character_physics_support()->movement()->PHReleaseObject();
+
+	// COOP: pmenu3 -- F on a live OTHER player opens the radial menu (Lua coop_pmenu.on_use_player). The Lua key_press callback of the actor does not work for this: the addons of Cord
+	// (pf_st_watch, pf_npc_editor) replace it at start. The range is the one of the hint "Interact (F)" (m_pObjectWeLookingAt is cleared out of range). Gamepad A comes here too.
+	if (!IsGameTypeSingle() && m_pObjectWeLookingAt)
+	{
+		CEntityAlive* coop_ea = m_pObjectWeLookingAt->cast_entity_alive();
+		CActor* coop_pl = coop_ea ? coop_ea->cast_actor() : nullptr;
+		if (coop_pl && coop_pl != this && coop_pl->g_Alive())
+		{
+			luabind::functor<void> coop_pm;
+			if (ai().script_engine().functor("coop_pmenu.on_use_player", coop_pm))
+				coop_pm((u32)coop_pl->ID());
+			return;
+		}
+	}
 
 	// COP_ENGINE_PATCH: COP-ENG-051 - dispatch visual interaction areas through
 	// CCar::Use even when the HUD ray missed the car's physics primitive.

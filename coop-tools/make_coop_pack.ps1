@@ -56,6 +56,7 @@ $rel = @(
     'gamedata\configs\coop_irc.ltx',
     'gamedata\scripts\coop_stats.script',
     'gamedata\scripts\coop_talk.script', # COOP: talk1 -- the dialog with a story NPC for all players
+    'gamedata\scripts\coop_pmenu.script', # COOP: pmenu1 -- radial menu on another player (F): give money, help, gear
     'gamedata\scripts\coop_task.script', # COOP: tasks1 -- the tasks of the host are common for all players (with the map marks)
     'gamedata\configs\mod_script_zz_coop_stats.ltx',
     'gamedata\configs\ui\coop_options.xml',
@@ -80,7 +81,14 @@ $rel = @(
     'ixr_addons\zzzz_coop\configs\ui\textures_descr\ui_pf_coop.xml',
     # COOP: texts of the group journey (ids coop_pf_*, apply_coop_patch.ps1 edit 42 puts the ids into the scripts of Cord)
     'ixr_addons\zzzz_coop\configs\text\rus\zz_pf_coop_messages.xml',
-    'ixr_addons\zzzz_coop\configs\text\eng\zz_pf_coop_messages.xml'
+    'ixr_addons\zzzz_coop\configs\text\eng\zz_pf_coop_messages.xml',
+    # COOP: pmenu1 -- radial menu on another player: windows, icons (made by mkicons.py), texts
+    'ixr_addons\zzzz_coop\configs\ui\ui_coop_pmenu.xml',
+    'ixr_addons\zzzz_coop\configs\ui\ui_coop_pmenu_16.xml',
+    'ixr_addons\zzzz_coop\configs\ui\textures_descr\ui_coop_pmenu.xml',
+    'ixr_addons\zzzz_coop\textures\ui\ui_coop_pmenu.dds',
+    'ixr_addons\zzzz_coop\configs\text\rus\zz_pf_coop_pmenu.xml',
+    'ixr_addons\zzzz_coop\configs\text\eng\zz_pf_coop_pmenu.xml'
 )
 
 $miss = @($rel | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Fork $_)) })

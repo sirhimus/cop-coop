@@ -605,6 +605,8 @@ function coop_actor_binder:become_local()
             if h then h(self, dik) end
         end, self)
     end)
+    -- COOP: pmenu1. Radial menu on another player (F): the engine calls coop_pmenu.on_use_player (ActorInput.cpp, pmenu3); loading the script here registers its host handlers.
+    pcall(function() coop_pmenu.on_local_actor() end)
     coop_weather_start() -- COOP: M40
     self.was_dead = false
     self.watch_pending = true -- COOP: watch after reconnect
