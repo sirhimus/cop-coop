@@ -180,6 +180,10 @@ protected:
 	bool						m_item_info_view;
 	bool						m_highlight_clear;
 	u32							m_trade_partner_inventory_state;
+	// COOP: talk12 -- the host may refuse a deal after the window has already removed the items: the trade lists are rebuilt from the real inventories a bit later
+	u32							m_coop_trade_resync_at;
+	u32							m_coop_trade_resync_end;
+	u8							m_coop_trade_resync_left;
 
 private:
 	struct SkinTexture
@@ -392,6 +396,8 @@ protected:
 	float						CalcItemsWeight				(CUIDragDropListEx* pList);
 	u32							CalcItemsPrice				(CUIDragDropListEx* pList, CTrade* pTrade, bool bBuying);
 	void						UpdatePrices				();
+	void						CoopTradeArmResync			(); // COOP: talk12
+	void						CoopTradeResync				(); // COOP: talk12
 	bool						CanMoveToPartner			(PIItem pItem);
 	void						TransferItems				(CUIDragDropListEx* pSellList, CUIDragDropListEx* pBuyList, CTrade* pTrade, bool bBuying);
 	void						TransferItemsMp             (CUIDragDropListEx* pSellList, CUIDragDropListEx* pBuyList, CTrade* pTrade, bool bBuying);

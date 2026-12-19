@@ -6525,12 +6525,160 @@ end
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $files52 'pf_dynamic_stashes.script: detector request / answer functions (edit 52)' 'function coop_on_detector_request(actor_id)' $o $n
 
+# ---- Edit 53 (talk14): the server A-Life, the Yanov / bunker residents for a CLIENT, the hint news for everybody.
+#      (a) gamedata\levels\pripyat_full\alife.spawn = a copy of gamedata\spawns\all.spawn (~100 MB). Without it the server has NO A-Life (log: "alife.spawn not found! No A-life"):
+#          every level.spawn anomaly spawns online for ever (FPS 30-40) and the coop A-Life switch cannot work. It is the file install_coop.ps1 -WithALife copies (the copy below is made with the patcher, so the updater does it too).
+#      (b) pf_yanov_station / pf_yanov_freedom_residents / pf_scientist_bunker looked at db.actor (= the HOST only): a client alone at Yanov never got the residents. Any living player counts now
+#          (coop_actor.any_player_near_xz in the coop pack).
+#      (c) the news "the Hawaiian gave the coordinates" (pf_dynamic_stashes: reveal_hint_slot, reveal_detector_slot) is also sent to every client over the "tip" channel of coop_net.script.
+$files53_0 = @((Join-Path $GameDir 'gamedata\scripts\pf_yanov_station.script'))
+$o = @'
+    local position = actor:position()
+    local x = position.x - station_center.x
+    local z = position.z - station_center.z
+    return x * x + z * z <= activation_distance_sqr
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    local position = actor:position()
+    local x = position.x - station_center.x
+    local z = position.z - station_center.z
+    if x * x + z * z <= activation_distance_sqr then return true end
+    -- COOP: talk14 yanovA: in coop db.actor is the HOST only. A client alone at Yanov (host far away) must wake the residents too: any living player counts.
+    local ok, near = pcall(function() return coop_actor.any_player_near_xz(station_center.x, station_center.z, activation_distance_sqr) end)
+    return ok and near == true
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files53_0 'pf_yanov_station.script: the residents wake up near ANY player (edit 53)' '-- COOP: talk14 yanovA' $o $n
+$files53_1 = @((Join-Path $GameDir 'gamedata\scripts\pf_yanov_station.script'))
+$o = @'
+    if object ~= nil and db.actor ~= nil then
+        if db.actor:is_talking() then return false end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    if object ~= nil then
+        -- COOP: talk14 yanovB: do not release a resident in front of ANY player (the host may be far away, a client may stand next to it)
+        local okp, nearp = pcall(function() return coop_actor.any_player_near_xz(resident.position.x, resident.position.z, nimble_release_distance_sqr) end)
+        if okp and nearp == true then return false end
+    end
+    if object ~= nil and db.actor ~= nil then
+        if db.actor:is_talking() then return false end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files53_1 'pf_yanov_station.script: a resident is not released in front of ANY player (edit 53)' '-- COOP: talk14 yanovB' $o $n
+$files53_2 = @((Join-Path $GameDir 'gamedata\scripts\pf_yanov_freedom_residents.script'))
+$o = @'
+    local position = actor:position()
+    local x = position.x - settings.station_center.x
+    local z = position.z - settings.station_center.z
+    return x * x + z * z <= settings.activation_distance_sqr
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    local position = actor:position()
+    local x = position.x - settings.station_center.x
+    local z = position.z - settings.station_center.z
+    if x * x + z * z <= settings.activation_distance_sqr then return true end
+    -- COOP: talk14 residA: db.actor is the HOST only; any living player near the station counts (a client alone at Yanov).
+    local ok, near = pcall(function() return coop_actor.any_player_near_xz(settings.station_center.x, settings.station_center.z, settings.activation_distance_sqr) end)
+    return ok and near == true
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files53_2 'pf_yanov_freedom_residents.script: the sitters wake up near ANY player (edit 53)' '-- COOP: talk14 residA' $o $n
+$files53_3 = @((Join-Path $GameDir 'gamedata\scripts\pf_scientist_bunker.script'))
+$o = @'
+    local position = actor:position()
+    local x = position.x - bunker_center.x
+    local z = position.z - bunker_center.z
+    return x * x + z * z <= activation_distance_sqr
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    local position = actor:position()
+    local x = position.x - bunker_center.x
+    local z = position.z - bunker_center.z
+    if x * x + z * z <= activation_distance_sqr then return true end
+    -- COOP: talk14 bunkerA: db.actor is the HOST only; any living player near the bunker counts (a client alone there).
+    local ok, near = pcall(function() return coop_actor.any_player_near_xz(bunker_center.x, bunker_center.z, activation_distance_sqr) end)
+    return ok and near == true
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files53_3 'pf_scientist_bunker.script: the residents wake up near ANY player (edit 53)' '-- COOP: talk14 bunkerA' $o $n
+$files53_4 = @((Join-Path $GameDir 'ixr_addons\zz_main\scripts\pf_dynamic_stashes.script'),(Join-Path $GameDir 'gamedata\scripts\pf_dynamic_stashes.script'))
+$o = @'
+	if not silent then
+		news_manager.send_tip(db.actor, message or HINT_MESSAGE, nil, "pf_stash", nil, nil)
+	end
+	return true
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+	if not silent then
+		news_manager.send_tip(db.actor, message or HINT_MESSAGE, nil, "pf_stash", nil, nil)
+		pcall(coop_net.send, "tip", message or HINT_MESSAGE) -- COOP: talk14 hintnewsA: every player sees the hint news (the host above, the clients over the "tip" channel of coop_net.script)
+	end
+	return true
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files53_4 'pf_dynamic_stashes.script: the hint news goes to every player (edit 53)' '-- COOP: talk14 hintnewsA' $o $n
+$files53_5 = @((Join-Path $GameDir 'ixr_addons\zz_main\scripts\pf_dynamic_stashes.script'),(Join-Path $GameDir 'gamedata\scripts\pf_dynamic_stashes.script'))
+$o = @'
+	news_manager.send_tip(db.actor, HINT_MESSAGE, nil, "pf_stash", nil, nil)
+	return true
+end
+
+function impl.hint_point_context(tier)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+	news_manager.send_tip(db.actor, HINT_MESSAGE, nil, "pf_stash", nil, nil)
+	pcall(coop_net.send, "tip", HINT_MESSAGE) -- COOP: talk14 hintnewsB: every player sees it
+	return true
+end
+
+function impl.hint_point_context(tier)
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files53_5 'pf_dynamic_stashes.script: the detector discovery news goes to every player (edit 53)' '-- COOP: talk14 hintnewsB' $o $n
+$alifeSrc  = Join-Path $GameDir 'gamedata\spawns\all.spawn'
+$alifeDst  = Join-Path $GameDir 'gamedata\levels\pripyat_full\alife.spawn'
+$alifeTodo = $false
+if (Test-Path -LiteralPath $alifeSrc) {
+    $sI = Get-Item -LiteralPath $alifeSrc
+    $needCopy = $true
+    if (Test-Path -LiteralPath $alifeDst) {
+        $dI = Get-Item -LiteralPath $alifeDst
+        if (($dI.Length -eq $sI.Length) -and ($dI.LastWriteTimeUtc -eq $sI.LastWriteTimeUtc)) { $needCopy = $false }
+    }
+    if (-not (Test-Path -LiteralPath (Split-Path -Parent $alifeDst))) {
+        Write-Host '[WARN]    alife.spawn: the folder gamedata\levels\pripyat_full does not exist - not copied (is the mod installed?)'
+        $needCopy = $false
+    }
+    if ($needCopy) {
+        Write-Host ("[WILL]    alife.spawn: copy gamedata\spawns\all.spawn -> gamedata\levels\pripyat_full\alife.spawn (" + [int]($sI.Length / 1MB) + " MB, the A-Life of the server)")
+        $alifeTodo = $true
+    } else {
+        Write-Host '[ALREADY] alife.spawn (the A-Life of the server)'
+    }
+} else {
+    Write-Host '[WARN]    alife.spawn: gamedata\spawns\all.spawn not found - start the game once from the Kord launcher and run the updater again (without alife.spawn the host has no A-Life)'
+}
+
 Write-Host ''
 if ($problems -gt 0) {
     Write-Host "NOTHING CHANGED: $problems problem(s) above. Wrong mod version or files already edited by hand?"
     exit 1
 }
-if ($pending.Count -eq 0) {
+if (($pending.Count -eq 0) -and (-not $alifeTodo)) {
     Write-Host 'Nothing to do: every edit is already applied.'
     exit 0
 }
@@ -6544,6 +6692,15 @@ foreach ($f in @($pending.Keys)) {
     if ((Test-Path -LiteralPath $f) -and -not (Test-Path -LiteralPath $bak)) { Copy-Item -LiteralPath $f -Destination $bak }
     [System.IO.File]::WriteAllBytes($f, $enc.GetBytes($pending[$f]))
     Write-Host "[DONE]    $f"
+}
+if ($alifeTodo) {
+    try {
+        Copy-Item -LiteralPath $alifeSrc -Destination $alifeDst -Force
+        (Get-Item -LiteralPath $alifeDst).LastWriteTimeUtc = (Get-Item -LiteralPath $alifeSrc).LastWriteTimeUtc
+        Write-Host "[DONE]    $alifeDst"
+    } catch {
+        Write-Host ("[WARN]    alife.spawn was not copied (is the game running?): " + $_.Exception.Message)
+    }
 }
 Write-Host ''
 Write-Host "DONE: $($pending.Count) file(s) patched. Backups: *.bak_coop next to each file."

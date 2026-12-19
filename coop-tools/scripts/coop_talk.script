@@ -184,8 +184,22 @@ function host_end()
 end
 
 -- every 0.1 s (coop_actor.coop_host_tick)
+-- COOP: talk8 -- the talk of the HOST player with an NPC makes the NPC busy for the clients (their hint says "busy", F gives the message)
+local host_talk_npc = 0
+function host_talk_busy_tick()
+    if not level.coop_host_talk_npc then return end
+    local cur = level.coop_host_talk_npc()
+    if cur == host_talk_npc then return end
+    if host_talk_npc ~= 0 then coop_net.send("rtbusy", tostring(host_talk_npc) .. "|0") end
+    if cur ~= 0 then coop_net.send("rtbusy", tostring(cur) .. "|1") end
+    host_talk_npc = cur
+end
+
 function host_tick()
     patch_actions()
+    pcall(rt_host_tick) -- COOP: talk4 (class B: the talks of the clients)
+    pcall(host_talk_busy_tick) -- COOP: talk8
+    pcall(function() coop_net.npcspot_host_tick() end) -- COOP: talk8 (the map icons of NPC go to the clients)
     local s = session
     if not s then return end
     local ok, err = pcall(function()
@@ -208,19 +222,24 @@ end
 
 -- ================================================================ CLIENT
 -- every frame on a local actor (coop_actor_binder:update); it only makes sure that this script is loaded and its handlers are registered
-function client_tick() end
+function client_tick()
+    pcall(function() coop_net.npcspot_client_tick() end) -- COOP: talk8 (the map icons of NPC from the host)
+end
 
 -- the engine: a client pressed F on an NPC
 function client_f(npc_id)
     local ok, err = pcall(function()
         local o = level.object_by_id(npc_id)
         if o == nil then return end
-        local prof = profile_of(o)
         local now = time_global()
-        if STORY_PROFILES[prof] == true and now - f_msg_t > 2000 then
-            f_msg_t = now
-            tip(tr("pf_fa_coop_talk_host_only"))
+        if is_story_npc(o) then
+            if now - f_msg_t > 2000 then
+                f_msg_t = now
+                tip(tr("pf_fa_coop_talk_host_only"))
+            end
+            return
         end
+        rt_client_request(o, npc_id) -- COOP: talk4 (class B: an ordinary NPC, the host runs the dialog)
     end)
     if not ok then clog("[coop-talk] client_f error: " .. tostring(err)) end
 end
@@ -283,3 +302,327 @@ coop_net.register("talkline", on_line)
 coop_net.register("talkicon", on_icon)
 coop_net.register("talkend", on_end)
 coop_net.register("talkmsg", on_msg)
+
+-- ================================================================ CLASS B (talk4): the talk of a CLIENT with an ordinary (not story) NPC
+-- WHAT IT DOES
+--  * Client: F on an ordinary NPC (engine: CActor::RunTalkDialog -> client_f) sends "rtreq|<npc id>" to the host. Nothing else is decided on the client.
+--  * Host: checks (the NPC and the player are alive, not a story NPC, close enough, the NPC is not busy), then asks the engine to run the dialog WITHOUT a window between the NPC and the
+--    actor object of that client (level.coop_rtalk_begin). The engine puts every line and every choice into a queue; this script sends the queue to the client (coop_net tag "rtev").
+--    db.actor is the client's actor while the dialog runs (the scripts of Kord read db.actor): the conditions, the actions, the rewards and the tasks are ONE truth, the host's.
+--  * Client: the live mirror window (engine, UITalkWnd.cpp, talk4) shows the lines (with the voice) and the choices; a click sends "rtpick|<id>" to the host; leaving sends "rtleave|".
+--  * Busy: while somebody talks to an NPC (the host's window or a client's talk) nobody else can start: the hint under the crosshair says "busy" and F shows the same text.
+--  * Not in this stage: trade, repair, upgrades (the buttons of the window are hidden).
+-- NET (host -> clients): rtbegin|<player id>|<npc id>, rtev|<player id>\1<kind>\1... (L = a line, QC/Q/QE = the list of choices), rthb|<player id> (every second), rtend|<player id>\1<reason>,
+--   rtbusy|<npc id>|<0/1>, rtdeny|<player id>\1<reason>.  (client -> host): rtreq|<npc id>, rtpick|<choice id>, rtleave|.
+local SEP = "\1"
+local RT_MAX_DIST = 12                       -- metres, the player to the NPC (the client has checked the look and the range itself; the host only refuses an absurd request)
+local rt = {}                                -- HOST: the talks by player id: { npc = id, t0, last_hb }
+local rt_last_req = {}                       -- HOST: anti flood per player
+local rt_client = nil                        -- CLIENT: { npc = id } while this player has the window of such a talk
+local rt_wait_t = -100000                    -- CLIENT: anti flood of the F key
+local rt_qn = 0                              -- CLIENT: the number of the choice in the list
+
+local function my_id()
+    local id = -1
+    pcall(function() id = db.actor:id() end)
+    return id
+end
+
+-- run fn() with db.actor = the object of the player <actor_id> (the scripts of Kord read db.actor everywhere); db.actor is always restored
+local function as_player(actor_id, fn)
+    local real = level.object_by_id(actor_id)
+    if real == nil then return false, "gone" end
+    local saved = db.actor
+    db.actor = real
+    -- COOP: talk7 -- the scripts of Kord keep the memory of the player in db.storage[db.actor:id()].pstor (xr_logic.pstor_retrieve / pstor_store). Only the LOCAL actor of the host has such an entry
+    -- (coop_actor.become_local); a remote player has none -> "attempt to index a nil value" (xr_logic:1272). A temporary entry for the time of the call, with the SAME shared memory table as the host.
+    local temp = false
+    if db.storage[actor_id] == nil then
+        local pst = nil
+        pcall(function() pst = coop_saves.host_pstor() end)
+        db.storage[actor_id] = { pstor = pst or {} }
+        temp = true
+    end
+    local ok, res = xpcall(fn, debug.traceback)
+    if temp then db.storage[actor_id] = nil end
+    db.actor = saved
+    return ok, res
+end
+
+local function rt_flush(actor_id)
+    for _ = 1, 64 do
+        local ev = level.coop_rtalk_poll(actor_id)
+        if ev == nil or ev == "" then return end
+        coop_net.send("rtev", tostring(actor_id) .. SEP .. ev)
+    end
+end
+
+local function rt_deny(actor_id, reason)
+    coop_net.send("rtdeny", tostring(actor_id) .. SEP .. tostring(reason))
+end
+
+local function rt_end(actor_id, reason)
+    local s = rt[actor_id]
+    if not s then return end
+    rt[actor_id] = nil
+    pcall(level.coop_rtalk_end, actor_id)
+    coop_net.send("rtend", tostring(actor_id) .. SEP .. tostring(reason or ""))
+    coop_net.send("rtbusy", tostring(s.npc) .. "|0")
+    clog("[coop-talk] class B end player=" .. tostring(actor_id) .. " npc=" .. tostring(s.npc) .. " reason=" .. tostring(reason))
+end
+
+-- ---- HOST ----
+-- COOP: talk12 -- the trade tables + discounts of the NPC for the client (a client proxy has no trade_manager data): "<npc id>;<info>;<buy discount>;<sell discount>"
+local function trade_pack(npc)
+    local nid = npc:id()
+    local info = ""
+    if level.coop_trade_info then
+        local ok, r = pcall(level.coop_trade_info, nid)
+        if ok and type(r) == "string" then info = r end
+    end
+    local bd, sd = 1, 1
+    local ok1, v1 = pcall(function() return trade_manager.get_buy_discount(nid) end)
+    if ok1 and type(v1) == "number" and v1 > 0 then bd = v1 end
+    local ok2, v2 = pcall(function() return trade_manager.get_sell_discount(nid) end)
+    if ok2 and type(v2) == "number" and v2 > 0 then sd = v2 end
+    return string.format("%d;%s;%.4f;%.4f", nid, info, bd, sd)
+end
+
+-- COOP: talk13 -- the category menu of Savka (pf_hf_savka_trade.open_category) for a CLIENT. The dialog actions run on the host with db.actor = the client; the original function does what only the
+-- host can do (the restock) and calls actor:switch_to_trade(), which does nothing on the host for a client now (engine). Here the host tells the client to run open_category on ITS machine:
+-- the category filter of the trade window lives in the Lua of the machine that shows the window.
+local savka_patched = false
+local function patch_savka_trade()
+    if savka_patched then return end
+    local ok, m = pcall(function() return pf_hf_savka_trade end)
+    if not ok or type(m) ~= "table" or type(m.open_category) ~= "function" then return end
+    savka_patched = true
+    local orig_open = m.open_category
+    m.open_category = function(first_speaker, second_speaker, category)
+        local res = orig_open(first_speaker, second_speaker, category)
+        local aid = nil
+        pcall(function() aid = db.actor:id() end)
+        if res and aid and rt[aid] then
+            coop_net.send("rtcat", tostring(aid) .. "|" .. tostring(rt[aid].npc) .. "|" .. tostring(category))
+            clog("[coop-talk] category " .. tostring(category) .. " -> player " .. tostring(aid))
+        end
+        return res
+    end
+    clog("[coop-talk] Savka open_category wrapped")
+end
+
+local function on_rtreq(actor_id, payload)
+    if alife() == nil or not level.coop_rtalk_begin then return end
+    actor_id = tonumber(actor_id)
+    local npc_id = tonumber(payload)
+    if not actor_id or not npc_id then return end
+    local now = time_global()
+    if rt_last_req[actor_id] and now - rt_last_req[actor_id] < 700 then return end
+    rt_last_req[actor_id] = now
+    if rt[actor_id] then return end
+    local npc = level.object_by_id(npc_id)
+    local pl = level.object_by_id(actor_id)
+    if npc == nil or pl == nil or not is_alive(npc) or not is_alive(pl) then return end
+    if is_story_npc(npc) then return end -- the story NPC have the shared dialog of the host (class A)
+    if pl:position():distance_to(npc:position()) > RT_MAX_DIST then return end
+    pcall(level.coop_rtalk_end, actor_id) -- COOP: talk7 -- no Lua session: whatever the engine still holds for this player is a leftover of a failed start
+    if level.coop_rtalk_busy(npc_id) then
+        rt_deny(actor_id, "busy")
+        return
+    end
+    if db.storage[npc_id] == nil then clog("[coop-talk] class B: the NPC " .. tostring(npc_id) .. " has no db.storage entry") end
+    pcall(patch_savka_trade) -- COOP: talk13
+    local ok, code = as_player(actor_id, function() return level.coop_rtalk_begin(npc_id, actor_id) end)
+    if not ok or type(code) ~= "number" then
+        -- COOP: talk7 -- a Lua error inside the dialog scripts: the engine may have given back a message instead of a number; either way the half-started session must go
+        clog("[coop-talk] class B begin error: " .. tostring(code))
+        pcall(level.coop_rtalk_end, actor_id)
+        return
+    end
+    if code ~= 0 then
+        clog("[coop-talk] class B not started player=" .. tostring(actor_id) .. " npc=" .. tostring(npc_id) .. " code=" .. tostring(code))
+        pcall(level.coop_rtalk_end, actor_id)
+        if code == 1 then rt_deny(actor_id, "busy") end
+        return
+    end
+    rt[actor_id] = { npc = npc_id, t0 = now, last_hb = now }
+    coop_net.send("rtbusy", tostring(npc_id) .. "|1")
+    coop_net.send("rttrade", trade_pack(npc)) -- COOP: talk12
+    -- COOP: talk16 -- may this NPC trade / upgrade? These flags are set by the Lua of the HOST only (pf_trade_access.script, xr_meet.script); the copy of the NPC on a client keeps the default
+    -- "trade allowed", so the window of the client offered trade with Nimble, Zverobay and Azot. Unknown = no.
+    local okf, tf, uf = pcall(function() return npc:is_trade_enabled(), npc:is_inv_upgrade_enabled() end)
+    coop_net.send("rtflag", tostring(npc_id) .. "|" .. ((okf and tf) and "1" or "0") .. "|" .. ((okf and uf) and "1" or "0"))
+    coop_net.send("rtbegin", tostring(actor_id) .. "|" .. tostring(npc_id))
+    rt_flush(actor_id)
+    clog("[coop-talk] class B begin player=" .. tostring(actor_id) .. " npc=" .. tostring(npc_id) .. " (" .. profile_of(npc) .. ")")
+end
+
+local function on_rtpick(actor_id, payload)
+    actor_id = tonumber(actor_id)
+    if not actor_id or not rt[actor_id] then return end
+    local pick = tostring(payload or "")
+    local ok, res = as_player(actor_id, function() return level.coop_rtalk_pick(actor_id, pick) end)
+    if not ok then clog("[coop-talk] class B pick error (" .. pick .. "): " .. tostring(res)) end
+    rt_flush(actor_id)
+end
+
+local function on_rtleave(actor_id, payload)
+    actor_id = tonumber(actor_id)
+    if actor_id and rt[actor_id] then rt_end(actor_id, "left") end
+end
+
+-- every 0.1 s (host_tick): a talk ends when the NPC or the player is gone or dead; the heartbeat keeps the window of the client alive
+function rt_host_tick()
+    if next(rt) == nil then return end
+    local now = time_global()
+    for aid, s in pairs(rt) do
+        local npc = level.object_by_id(s.npc)
+        local pl = level.object_by_id(aid)
+        if npc == nil or pl == nil or not is_alive(npc) or not is_alive(pl) then
+            rt_end(aid, "npc or player gone or dead")
+        elseif now - s.t0 > 1500 and not pl:is_talking() then
+            rt_end(aid, "the player is not talking any more (npc is_talking=" .. tostring(npc:is_talking()) .. ")")
+        elseif now - s.last_hb >= 1000 then
+            s.last_hb = now
+            coop_net.send("rthb", tostring(aid))
+        end
+    end
+end
+
+-- ---- CLIENT ----
+-- called by client_f for an ordinary NPC
+function rt_client_request(o, npc_id)
+    local now = time_global()
+    if now - rt_wait_t < 800 or rt_client then return end
+    rt_wait_t = now
+    if level.coop_talk_npc_busy and level.coop_talk_npc_busy(npc_id) then
+        tip(tr("pf_fa_coop_talk_busy"))
+        return
+    end
+    coop_net.send_host("rtreq", tostring(npc_id))
+end
+
+-- the engine: the player clicked a choice / left the window of the talk; F on a busy NPC at the host
+function client_pick(id)
+    pcall(function()
+        if rt_client then coop_net.send_host("rtpick", tostring(id)) end
+    end)
+end
+
+function client_left()
+    pcall(function()
+        if rt_client then
+            rt_client = nil
+            coop_net.send_host("rtleave", "")
+        end
+    end)
+end
+
+function busy_tip()
+    pcall(function() tip(tr("pf_fa_coop_talk_busy")) end)
+end
+
+local function on_rtbegin(payload)
+    if alife() ~= nil then return end
+    local aid, npc = string.match(payload or "", "^(%d+)|(%d+)$")
+    if not aid or tonumber(aid) ~= my_id() then return end
+    local started = false
+    if level.coop_talk_remote then started = level.coop_talk_remote(tonumber(npc)) end
+    if started then
+        rt_client = { npc = tonumber(npc) }
+    else
+        coop_net.send_host("rtleave", "")
+    end
+    clog("[coop-talk] class B window npc=" .. tostring(npc) .. ": " .. tostring(started))
+end
+
+local function on_rtev(payload)
+    if alife() ~= nil or not rt_client then return end
+    local aid, kind, rest = string.match(payload or "", "^(%d+)\1([^\1]*)\1?(.*)$")
+    if not aid or tonumber(aid) ~= my_id() then return end
+    if kind == "L" then
+        local who, raw = string.match(rest, "^([^\1]*)\1(.*)$")
+        if who then level.coop_talk_rline(who == "1", raw) end
+    elseif kind == "QC" then
+        rt_qn = 0
+        level.coop_talk_rq_clear()
+    elseif kind == "Q" then
+        local id, raw, icon, ltx, fin = string.match(rest, "^([^\1]*)\1([^\1]*)\1([^\1]*)\1([^\1]*)\1([^\1]*)$")
+        if id then
+            level.coop_talk_rq_add(raw, id, rt_qn, icon, ltx == "1", fin == "1")
+            rt_qn = rt_qn + 1
+        end
+    elseif kind == "QE" then
+        level.coop_talk_rq_done()
+    end
+end
+
+local function on_rtend(payload)
+    if alife() ~= nil then return end
+    local aid = string.match(payload or "", "^(%d+)")
+    if not aid or tonumber(aid) ~= my_id() then return end
+    rt_client = nil
+    if level.coop_talk_watch then level.coop_talk_watch(0, false) end
+end
+
+local function on_rthb(payload)
+    if alife() ~= nil then return end
+    if tonumber(payload) == my_id() and level.coop_talk_ping then level.coop_talk_ping() end
+end
+
+local function on_rtbusy(payload)
+    if alife() ~= nil or not level.coop_talk_set_busy then return end
+    local npc, flag = string.match(payload or "", "^(%d+)|(%d)$")
+    if npc then level.coop_talk_set_busy(tonumber(npc), flag == "1") end
+end
+
+local function on_rtdeny(payload)
+    if alife() ~= nil then return end
+    local aid, why = string.match(payload or "", "^(%d+)\1(.*)$")
+    if not aid or tonumber(aid) ~= my_id() then return end
+    if why == "busy" then tip(tr("pf_fa_coop_talk_busy")) end
+end
+
+coop_net.register_client("rtreq", on_rtreq)
+coop_net.register_client("rtpick", on_rtpick)
+coop_net.register_client("rtleave", on_rtleave)
+coop_net.register("rtbegin", on_rtbegin)
+coop_net.register("rtev", on_rtev)
+coop_net.register("rtend", on_rtend)
+coop_net.register("rthb", on_rthb)
+coop_net.register("rtbusy", on_rtbusy)
+coop_net.register("rtdeny", on_rtdeny)
+
+-- COOP: talk12 -- client: the host sent the trade tables of the NPC the client is going to talk to
+local function on_rttrade(payload)
+    if alife() ~= nil or not level.coop_trade_apply then return end
+    local id, info, bd, sd = string.match(payload or "", "^(%d+);([^;]*);([^;]*);([^;]*)$")
+    if not id then return end
+    level.coop_trade_apply(tonumber(id), info, tonumber(bd) or 1, tonumber(sd) or 1)
+end
+coop_net.register("rttrade", on_rttrade)
+
+-- COOP: talk16 -- client: the host says whether this NPC may trade / upgrade; the talk window reads these flags of the NPC copy (CUITalkWnd::InitTalkDialog / Update, the key of the trade button)
+local function on_rtflag(payload)
+    if alife() ~= nil then return end
+    local nid, tf, uf = string.match(payload or "", "^(%d+)|(%d)|(%d)$")
+    if not nid then return end
+    local npc = level.object_by_id(tonumber(nid))
+    if npc == nil then return end
+    pcall(function() if tf == "1" then npc:enable_trade() else npc:disable_trade() end end)
+    pcall(function() if uf == "1" then npc:enable_inv_upgrade() else npc:disable_inv_upgrade() end end)
+    clog("[coop-talk] flags of npc " .. nid .. ": trade=" .. tf .. " upgrade=" .. uf)
+end
+coop_net.register("rtflag", on_rtflag)
+
+-- COOP: talk13 -- client: the host chose a category of Savka for this player: open the trade window with that filter
+local function on_rtcat(payload)
+    if alife() ~= nil then return end
+    local aid, npc_s, category = string.match(payload or "", "^(%d+)|(%d+)|(.+)$")
+    if not aid or tonumber(aid) ~= my_id() or not rt_client then return end
+    local npc = level.object_by_id(tonumber(npc_s))
+    if npc == nil then return end
+    local ok, res = pcall(function() return pf_hf_savka_trade.open_category(npc, nil, category) end)
+    clog("[coop-talk] category " .. tostring(category) .. ": " .. tostring(ok) .. " " .. tostring(res))
+end
+coop_net.register("rtcat", on_rtcat)

@@ -1437,11 +1437,54 @@ void CScriptGameObject::make_object_visible_somewhen(CScriptGameObject* object)
 	}
 }
 
+// COOP: talk12 -- the host remembers where the buy/sell tables of an NPC come from, so a client can build the same tables (level.coop_trade_info / coop_trade_apply)
+static bool coop_starts_with_nocase(LPCSTR s, LPCSTR prefix)
+{
+	for (; *prefix; ++s, ++prefix)
+	{
+		if (!*s)
+			return false;
+		char a = *s, b = *prefix;
+		if (a == '/') a = '\\';
+		if (b == '/') b = '\\';
+		if (tolower((unsigned char)a) != tolower((unsigned char)b))
+			return false;
+	}
+	return true;
+}
+
+static LPCSTR coop_rel_cfg_path(LPCSTR full)
+{
+	if (!full)
+		return nullptr;
+	string_path root;
+	FS.update_path(root, "$game_config$", "");
+	const size_t n = xr_strlen(root);
+	if (n && coop_starts_with_nocase(full, root))
+		return full + n;
+	for (LPCSTR p = full; *p; ++p)
+		if ((*p == '\\' || *p == '/') && coop_starts_with_nocase(p, "\\configs\\"))
+			return p + 9;
+	return nullptr;
+}
+
+static void coop_trade_remember(CTradeParameters& tp, CInifile* ini, LPCSTR section, bool buy)
+{
+	LPCSTR rel = ini ? coop_rel_cfg_path(ini->fname()) : nullptr;
+	if (ini && !rel && ini->fname() && ini->fname()[0]) // a table made from a string (Savka) has no file: the client keeps the default tables for it, the host price counts
+		Msg("! COOP trade: cannot make a path relative to $game_config$ of [%s]", ini->fname());
+	shared_str& f = buy ? tp.coop_buy_file : tp.coop_sell_file;
+	shared_str& s = buy ? tp.coop_buy_section : tp.coop_sell_section;
+	f = rel ? rel : "";
+	s = (rel && section) ? section : "";
+}
+
 void CScriptGameObject::sell_condition(CScriptIniFile* ini_file, LPCSTR section)
 {
 	if (CInventoryOwner* inventory_owner = object().cast_inventory_owner())
 	{
 		inventory_owner->trade_parameters().process(CTradeParameters::action_sell(0), *ini_file, section);
+		coop_trade_remember(inventory_owner->trade_parameters(), ini_file, section, false); // COOP: talk12
 	}
 	else
 	{
@@ -1466,6 +1509,7 @@ void CScriptGameObject::buy_condition(CScriptIniFile* ini_file, LPCSTR section)
 	if (CInventoryOwner* inventory_owner = object().cast_inventory_owner())
 	{
 		inventory_owner->trade_parameters().process(CTradeParameters::action_buy(0), *ini_file, section);
+		coop_trade_remember(inventory_owner->trade_parameters(), ini_file, section, true); // COOP: talk12
 	}
 	else
 	{

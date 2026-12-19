@@ -1,6 +1,7 @@
 #include "StdAfx.h"
 #include "LevelGameDef.h"
 #include "ai_space.h"
+#include "patrol_path_storage.h" // COOP: paths1
 #include "../xrScripts/script_engine.h" // COOP
 #include "../xrScripts/script_process.h"
 #include "../xrScripts/script_engine.h"
@@ -25,6 +26,7 @@ BOOL CLevel::Load_GameSpecific_Before()
 	g_pGamePersistent->LoadTitle();
 	string_path fn_game;
 
+	bool coop_paths_from_spawn = false; // COOP: paths1 -- true when a coop client took its patrol paths from alife.spawn (they must not be thrown away below)
 	// COOP: on a pure coop client (not the host) Lua errors from solo scripts are logged, not fatal
 	g_script_errors_nonfatal = (GamePersistent().GameType() != eGameIDSingle && !OnServer());
 	Msg("* [coop] Lua errors nonfatal on this machine: %d", (int)g_script_errors_nonfatal);
@@ -38,6 +40,7 @@ BOOL CLevel::Load_GameSpecific_Before()
 		chunk = spawn->open_chunk(3);
 		R_ASSERT2(chunk, "Spawn version mismatch - REBUILD SPAWN!");
 		ai().patrol_path_storage(*chunk);
+		coop_paths_from_spawn = true; // COOP: paths1
 		chunk->close();
 
 		m_chunk = spawn->open_chunk(4);
@@ -55,7 +58,12 @@ BOOL CLevel::Load_GameSpecific_Before()
 		if (!g_dedicated_server && ai().get_game_graph() && FS.exist(fn_game, "$level$", "level.game"))
 		{
 			IReader* stream = FS.r_open(fn_game);
-			ai().patrol_path_storage_raw(*stream);
+			// COOP: paths1 -- alife.spawn holds paths that level.game has not (pf_yanov_lampadka_flames_*: "There is no patrol path" on a client) and level.game holds paths that
+			// alife.spawn has not (pf_bunker_ozersky_*). A client that already loaded alife.spawn keeps its storage and only ADDS the paths of level.game (a path with the same name is replaced by the level.game copy, as before).
+			if (coop_paths_from_spawn)
+				ai().patrol_paths_raw().load_raw(ai().get_level_graph(), ai().get_cross_table(), ai().get_game_graph(), *stream);
+			else
+				ai().patrol_path_storage_raw(*stream);
 			FS.r_close(stream);
 		}
 	}

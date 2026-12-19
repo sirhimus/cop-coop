@@ -31,6 +31,9 @@ CUIActorMenu::CUIActorMenu()
 {
 	m_currMenuMode					= mmUndefined;
 	m_trade_partner_inventory_state = 0;
+	m_coop_trade_resync_at = 0; // COOP: talk12
+	m_coop_trade_resync_end = 0;
+	m_coop_trade_resync_left = 0;
 
 	LoadCallbackGlobals(m_isItemDropped, m_onItemDropped, "OnItemDropped");
 	LoadCallbackGlobals(m_isCanMoveToPartner, m_onCanMoveToPartner, "OnCanMoveToPartner");

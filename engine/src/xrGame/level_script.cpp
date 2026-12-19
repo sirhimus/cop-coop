@@ -59,6 +59,9 @@ static LPCSTR game_application_session()
 #include "player_hud.h"
 #include "../xrEngine/XR_IOConsole.h"
 #include "Inventory.h"
+#include "InventoryOwner.h" // COOP: talk12
+#include "trade_parameters.h" // COOP: talk12
+#include "../xrScripts/exports/script_ini_file.h" // COOP: talk12
 #include "ShootingObject.h"
 #include "Weapon.h"
 #include "raypick.h"
@@ -579,6 +582,144 @@ static void coop_talk_ping_lua() { coop_talk_watch_ping(); }
 static void coop_talk_line_lua(LPCSTR speaker, LPCSTR text, bool i_am) { coop_talk_mirror_line(speaker, text, i_am); } // COOP: talk2
 static void coop_talk_iconed_lua(LPCSTR caption, LPCSTR text, LPCSTR texture_name, LPCSTR templ_name) { coop_talk_mirror_iconed(caption, text, texture_name, templ_name); } // COOP: talk3
 static void coop_talk_set_host_lua(int host_id) { coop_talk_set_host((host_id >= 0 && host_id <= 65535) ? static_cast<u16>(host_id) : u16(0)); } // COOP: talk2
+
+// ---- COOP: talk4 -- class B (a client talks to an ordinary NPC): the host runs the dialog without a window, the client has the live mirror window (UITalkWnd.cpp, coop_talk.script) ----
+extern bool coop_talk_remote_begin(u16 npc_id);
+extern void coop_talk_rline(bool i_am, LPCSTR raw_text);
+extern void coop_talk_rq_clear();
+extern void coop_talk_rq_add(LPCSTR raw_text, LPCSTR id, int number, LPCSTR icon, bool icon_ltx, bool finalizer);
+extern void coop_talk_rq_done();
+extern void coop_talk_set_busy(u16 npc_id, bool on);
+extern bool coop_talk_npc_busy(u16 npc_id);
+extern int coop_rtalk_begin(u16 npc_id, u16 pl_id);
+extern bool coop_rtalk_pick(u16 pl_id, LPCSTR id);
+extern LPCSTR coop_rtalk_poll(u16 pl_id);
+extern void coop_rtalk_end(u16 pl_id);
+extern bool coop_rtalk_busy(u16 npc_id);
+
+// the engine asks Lua: a client clicked a choice / left the talk window; F on a busy NPC at the host
+void coop_talk_client_pick(LPCSTR id)
+{
+	luabind::functor<void> coop_f;
+	if (ai().script_engine().functor("coop_talk.client_pick", coop_f))
+		coop_f(id ? id : "");
+}
+
+void coop_talk_client_left()
+{
+	luabind::functor<void> coop_f;
+	if (ai().script_engine().functor("coop_talk.client_left", coop_f))
+		coop_f();
+}
+
+void coop_talk_busy_tip()
+{
+	luabind::functor<void> coop_f;
+	if (ai().script_engine().functor("coop_talk.busy_tip", coop_f))
+		coop_f();
+}
+
+static u16 coop_u16(int v) { return (v >= 0 && v <= 65535) ? static_cast<u16>(v) : u16(0); }
+static bool coop_talk_remote_lua(int npc_id) { return coop_talk_remote_begin(coop_u16(npc_id)); }
+static void coop_talk_rq_add_lua(LPCSTR raw_text, LPCSTR id, int number, LPCSTR icon, bool icon_ltx, bool finalizer) { coop_talk_rq_add(raw_text, id, number, icon, icon_ltx, finalizer); }
+static void coop_talk_set_busy_lua(int npc_id, bool on) { coop_talk_set_busy(coop_u16(npc_id), on); }
+static bool coop_talk_npc_busy_lua(int npc_id) { return coop_talk_npc_busy(coop_u16(npc_id)); }
+static int coop_rtalk_begin_lua(int npc_id, int pl_id) { return coop_rtalk_begin(coop_u16(npc_id), coop_u16(pl_id)); }
+static bool coop_rtalk_pick_lua(int pl_id, LPCSTR id) { return coop_rtalk_pick(coop_u16(pl_id), id); }
+static LPCSTR coop_rtalk_poll_lua(int pl_id) { return coop_rtalk_poll(coop_u16(pl_id)); }
+static void coop_rtalk_end_lua(int pl_id) { coop_rtalk_end(coop_u16(pl_id)); }
+static bool coop_rtalk_busy_lua(int npc_id) { return coop_rtalk_busy(coop_u16(npc_id)); }
+// ---- COOP: talk12 -- the trade tables of an NPC, host -> client. A client has only a proxy of the NPC (no xr_logic, so trade_manager never set its tables): without
+// them the prices of the client window differ from the host and the NPC "sells" items it does not trade (the PDA of Hawaiian).
+// level.coop_trade_info(npc_id) (host): "<buy ltx>|<buy section>|<sell ltx>|<sell section>|<buy item condition factor>"; "-" = nothing; the ltx path is relative to $game_config$.
+static LPCSTR coop_trade_info_lua(int npc_id)
+{
+	static xr_string out;
+	out.clear();
+	if (!g_pGameLevel || IsGameTypeSingle() || !OnServer())
+		return out.c_str();
+	CObject* o = Level().Objects.net_Find(coop_u16(npc_id));
+	CInventoryOwner* io = o ? smart_cast<CInventoryOwner*>(o) : nullptr;
+	if (!io)
+		return out.c_str();
+	const CTradeParameters& tp = io->trade_parameters();
+	string32 fbuf;
+	xr_sprintf(fbuf, "%.3f", tp.buy_item_condition_factor);
+	out += tp.coop_buy_file.size() ? tp.coop_buy_file.c_str() : "-";
+	out += "|";
+	out += tp.coop_buy_section.size() ? tp.coop_buy_section.c_str() : "-";
+	out += "|";
+	out += tp.coop_sell_file.size() ? tp.coop_sell_file.c_str() : "-";
+	out += "|";
+	out += tp.coop_sell_section.size() ? tp.coop_sell_section.c_str() : "-";
+	out += "|";
+	out += fbuf;
+	return out.c_str();
+}
+
+// level.coop_trade_apply(npc_id, info, buy_discount, sell_discount) (client): builds the tables of the proxy from what coop_trade_info gave on the host
+static bool coop_trade_apply_one(CTradeParameters& tp, LPCSTR file, LPCSTR section, bool buy)
+{
+	if (!file[0] || !section[0] || !xr_strcmp(file, "-") || !xr_strcmp(section, "-"))
+		return false;
+	string_path full;
+	FS.update_path(full, "$game_config$", file);
+	if (!FS.exist(full))
+	{
+		Msg("! COOP trade: the table file %s does not exist on this machine", file);
+		return false;
+	}
+	CScriptIniFile ini(file, TRUE, TRUE, FALSE);
+	if (!ini.section_exist(section))
+	{
+		Msg("! COOP trade: no section [%s] in %s", section, file);
+		return false;
+	}
+	if (buy)
+		tp.process(CTradeParameters::action_buy(0), ini, section);
+	else
+		tp.process(CTradeParameters::action_sell(0), ini, section);
+	return true;
+}
+
+static bool coop_trade_apply_lua(int npc_id, LPCSTR info, float buy_discount, float sell_discount)
+{
+	if (!g_pGameLevel || IsGameTypeSingle() || OnServer() || !info)
+		return false;
+	CObject* o = Level().Objects.net_Find(coop_u16(npc_id));
+	CInventoryOwner* io = o ? smart_cast<CInventoryOwner*>(o) : nullptr;
+	if (!io)
+		return false;
+	CTradeParameters& tp = io->trade_parameters();
+	string256 bf, bs, sf, ss;
+	string32 fa;
+	_GetItem(info, 0, bf, '|');
+	_GetItem(info, 1, bs, '|');
+	_GetItem(info, 2, sf, '|');
+	_GetItem(info, 3, ss, '|');
+	_GetItem(info, 4, fa, '|');
+	const bool ok_buy = coop_trade_apply_one(tp, bf, bs, true);
+	const bool ok_sell = coop_trade_apply_one(tp, sf, ss, false);
+	if (fa[0] && xr_strcmp(fa, "-"))
+		tp.buy_item_condition_factor = (float)atof(fa);
+	tp.coop_buy_discount = (buy_discount > 0.f && buy_discount < 100.f) ? buy_discount : 1.f;
+	tp.coop_sell_discount = (sell_discount > 0.f && sell_discount < 100.f) ? sell_discount : 1.f;
+	Msg("- COOP trade: tables of [%d]%s: buy %d (%s [%s]) sell %d (%s [%s]) factor %.2f discounts %.2f/%.2f", npc_id, o->cName().c_str(), (int)ok_buy, bf, bs, (int)ok_sell, sf, ss, tp.buy_item_condition_factor, tp.coop_buy_discount, tp.coop_sell_discount);
+	return ok_buy || ok_sell;
+}
+
+// COOP: talkhint1 -- level.coop_host_talk_npc(): the id of the NPC that the HOST player talks to right now (0 = none); Lua tells the clients (rtbusy) so their hint says "busy"
+static int coop_host_talk_npc_lua()
+{
+	if (IsGameTypeSingle() || !OnServer() || !g_pGameLevel)
+		return 0;
+	CActor* a = Actor();
+	if (!a || !a->IsTalking())
+		return 0;
+	CInventoryOwner* partner = a->GetTalkPartner();
+	CGameObject* go = partner ? smart_cast<CGameObject*>(partner) : nullptr;
+	return go ? (int)go->ID() : 0;
+}
 
 // COOP: talk2 -- level.coop_tasks_dump(): the tasks of the LOCAL actor as one string (Lua: coop_task.script mirrors them from the host to the clients).
 // Records are separated by \x02, fields by \x01: id, state (0 fail, 1 in progress, 2 completed), type, priority, icon, title, description, map location type, map object id (65535 = none).
@@ -1936,6 +2077,21 @@ void CLevel::script_register(lua_State *L)
 		def("coop_talk_line",					coop_talk_line_lua), // COOP: talk2
 		def("coop_talk_iconed",					coop_talk_iconed_lua), // COOP: talk3
 		def("coop_talk_set_host",				coop_talk_set_host_lua), // COOP: talk2
+		def("coop_talk_remote",					coop_talk_remote_lua), // COOP: talk4
+		def("coop_talk_rline",					coop_talk_rline), // COOP: talk4
+		def("coop_talk_rq_clear",				coop_talk_rq_clear), // COOP: talk4
+		def("coop_talk_rq_add",					coop_talk_rq_add_lua), // COOP: talk4
+		def("coop_talk_rq_done",					coop_talk_rq_done), // COOP: talk4
+		def("coop_talk_set_busy",				coop_talk_set_busy_lua), // COOP: talk4
+		def("coop_talk_npc_busy",				coop_talk_npc_busy_lua), // COOP: talk4
+		def("coop_rtalk_begin",					coop_rtalk_begin_lua), // COOP: talk4
+		def("coop_rtalk_pick",					coop_rtalk_pick_lua), // COOP: talk4
+		def("coop_rtalk_poll",					coop_rtalk_poll_lua), // COOP: talk4
+		def("coop_rtalk_end",					coop_rtalk_end_lua), // COOP: talk4
+		def("coop_rtalk_busy",					coop_rtalk_busy_lua), // COOP: talk4
+		def("coop_host_talk_npc",				coop_host_talk_npc_lua), // COOP: talkhint1
+		def("coop_trade_info",					coop_trade_info_lua), // COOP: talk12
+		def("coop_trade_apply",					coop_trade_apply_lua), // COOP: talk12
 		def("coop_tasks_dump",					coop_tasks_dump), // COOP: talk2
 		def("coop_give_item",					coop_give_item), // COOP: talk1
 		def("coop_world_infos_get",				coop_world_infos_get_lua), // COOP: worldinfo1

@@ -24,7 +24,11 @@ public:
 	typedef _show_parameters*	action_show;
 
 public:
-	float						buy_item_condition_factor;
+	float                       buy_item_condition_factor = 0.7f; // COOP: talk12 -- it was never initialised (garbage on a client proxy); 0.7 = the default of trade_manager.script
+	// COOP: talk12 -- the host remembers WHERE the tables of this NPC come from (ltx path relative to $game_config$ + section) and its discounts;
+	// a client proxy runs no xr_logic, so it rebuilds the very same tables from this (level.coop_trade_apply). Empty = the default tables.
+	shared_str                  coop_buy_file, coop_buy_section, coop_sell_file, coop_sell_section;
+	float                       coop_buy_discount = 1.f, coop_sell_discount = 1.f;
 
 private:
 	static CTradeParameters		*m_instance;

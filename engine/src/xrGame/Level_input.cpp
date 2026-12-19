@@ -23,6 +23,7 @@
 #include "../xrEngine/xr_input.h"
 #include "saved_game_wrapper.h"
 extern bool coop_talk_watch_active(); // COOP: talk1
+extern bool coop_talk_remote_active(); // COOP: talk4
 
 #include "../Include/xrRender/DebugRender.h"
 #include "../xrScripts/script_callback_ex.h"
@@ -189,7 +190,7 @@ void CLevel::IR_OnKeyboardPress	(int key)
 
 	case kQUIT: 
 		{
-			if (coop_talk_watch_active()) // COOP: talk1 -- a client listens to a shared dialog of the host: Esc must not open the main menu in the middle of it
+			if (coop_talk_watch_active() && !coop_talk_remote_active()) // COOP: talk1, talk4 (a live talk of a client may be left with Esc) -- a client listens to a shared dialog of the host: Esc must not open the main menu in the middle of it
 				return;
 			if(b_ui_exist && CurrentGameUI()->TopInputReceiver() )
 			{

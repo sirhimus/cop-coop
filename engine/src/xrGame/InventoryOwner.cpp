@@ -170,9 +170,12 @@ BOOL CInventoryOwner::net_Spawn		(CSE_Abstract* DC)
 }
 #include "map_manager.h"
 extern void coop_talk_watch_owner_destroyed(CInventoryOwner* io); // COOP: talk1
+extern void coop_rtalk_owner_destroyed(CInventoryOwner* io); // COOP: talk4
+extern bool coop_rtalk_quiet; // COOP: talk4b
 void CInventoryOwner::net_Destroy()
 {
 	coop_talk_watch_owner_destroyed(this); // COOP: talk1 -- a client that listens to a dialog with this NPC lets go of him first
+	coop_rtalk_owner_destroyed(this); // COOP: talk4 -- a talk of a client with this object (or of this player) ends before the talk partner pointer dangles
 	CAttachmentOwner::net_Destroy();
 	
 	inventory().Clear();
@@ -301,6 +304,7 @@ void CInventoryOwner::StopTalk()
 {
 	m_pTalkPartner			= nullptr;
 	m_bTalking				= false;
+	if (coop_rtalk_quiet) return; // COOP: talk4b -- the talk of a client ends on the host without closing the talk window of the host
 
 	if (CurrentGameUI() == nullptr)
 		return;

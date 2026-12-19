@@ -117,6 +117,8 @@ void CActor::UpdateAvailableDialogs(CPhraseDialogManager* partner)
 extern int coop_talk_host_gate(u16 npc_id);
 extern void coop_talk_host_abort(u16 npc_id);
 extern void coop_talk_client_f(u16 npc_id);
+extern bool coop_talk_npc_busy(u16 npc_id); // COOP: talk4
+extern void coop_talk_busy_tip(); // COOP: talk4
 
 void CActor::TryToTalk()
 {
@@ -142,6 +144,7 @@ void CActor::RunTalkDialog(CInventoryOwner* talk_partner, bool disable_break)
 	if (!IsGameTypeSingle() && talk_partner && talk_partner->cast_game_object())
 	{
 		coop_talk_npc = talk_partner->cast_game_object()->ID();
+		if (coop_talk_npc_busy(coop_talk_npc)) { coop_talk_busy_tip(); return; } // COOP: talk4 -- another player talks to this NPC: "the character is busy"
 		coop_talk_gate = coop_talk_host_gate(coop_talk_npc);
 		if (coop_talk_gate == 2)
 			return;

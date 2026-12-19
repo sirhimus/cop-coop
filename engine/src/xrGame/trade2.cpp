@@ -280,9 +280,16 @@ u32	CTrade::GetItemPrice(PIItem pItem, bool b_buying, bool b_free)
 		ai().script_engine().functor("trade_manager.get_sell_discount", func);
 	}
 
-	if (func)
+	if (func && OnServer())
 	{
 		result = iFloor(result * func(pThis.inv_owner->cast_game_object()->ID()));
+	}
+	else if (!OnServer())
+	{
+		// COOP: talk12 -- a client has only a proxy of the NPC: trade_manager has no data for it, the Lua call raised an error and returned 0, so every price became 1 ruble.
+		// The host sends the discounts of the NPC when the talk starts (level.coop_trade_apply); the price of the host is the one that counts anyway.
+		const CTradeParameters& coop_tp = pThis.inv_owner->trade_parameters();
+		result = iFloor(result * (b_buying ? coop_tp.coop_buy_discount : coop_tp.coop_sell_discount));
 	}
 
 	clamp<u32>(result, 1, 1000000);

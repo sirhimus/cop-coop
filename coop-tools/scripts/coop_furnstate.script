@@ -24,6 +24,10 @@ local TAG_DOOR = "furndoor" -- COOP: furnstate2: client -> host, the id of a hin
 local DOORS = true -- COOP: furnstate2: false = hinged doors stay local as before (kill switch)
 local DOOR_CHECK_MS, DOOR_RETRY_MS, DOOR_MAX_TRY = 250, 1500, 3 -- client: how it moves its hinge to the host value
 local DOOR_REQ_MIN_MS, DOOR_HOST_MIN_MS, DOOR_RANGE = 300, 400, 8 -- client: one request per door; host: one use per door; host: the player must be this close (m)
+local TAG_PHD = "phdoor" -- COOP: phdoor1: host -> clients, the states of LEVEL doors (physic_door + ph_door scheme, not furniture): "id:1" = closed, "id:0" = open, records joined by "/"
+local PH_DOORS = true -- COOP: phdoor1: false = level doors stay local as before (kill switch)
+local PHD_POLL_MS, PHD_SNAP_MS = 150, 10000 -- COOP: phdoor1: host: how often the doors are compared with what the clients were told / how often the doors that differ from their first state are repeated
+local PHD_CHECK_MS, PHD_RETRY_MS, PHD_MAX_TRY = 100, 1200, 3 -- COOP: phdoor1: client: how it moves its door to the host state (at most PHD_MAX_TRY uses per value)
 local POLL_MS = 200 -- host: how often Kord's table is compared with what the clients were told
 local SNAP_MS = 15000 -- host: snapshot period
 local FLUSH_MS = 100 -- client: queued writes leave at most this often (a volume slider writes every frame)
@@ -313,6 +317,64 @@ local function host_on_req(actor_id, payload)
     host_snapshot()
 end
 
+-- COOP: phdoor1. LEVEL doors (physic_door with the ph_door scheme of the level, not furniture): each machine runs the door logic and the hinge motor on its own, so a door opened by one player
+-- stayed closed for the others. Same rule as for the hinged furniture doors: the host is the truth. A client use is only a request (furndoor, the id), the host does the real use
+-- (the use callback of the ph_door scheme with its own actor), the host compares the state of its doors every PHD_POLL_MS and broadcasts the changes ("phdoor"), and the doors that
+-- differ from their first state again every PHD_SNAP_MS (a late joiner, a door that came online later); a client moves a door to the host state with the original use callback.
+local phd = { first = {}, told = {}, furn = {}, next_poll = 0, next_snap = 0, err = false }
+local function phd_action(id)
+    local st = db.storage and db.storage[id]
+    local pd = type(st) == "table" and st.ph_door or nil
+    local a = type(pd) == "table" and pd.door_action or nil
+    if a and a.initialized and type(a.st) == "table" and type(a.st.closed) == "boolean" then return a end
+    return nil
+end
+local function phd_furniture(id) -- cached; true = a piece of furniture (the furniture mirror handles it), nil = the object is not online (unknown yet)
+    local f = phd.furn[id]
+    if f == nil then
+        local object = level.object_by_id(id)
+        if not object then return nil end
+        f = false
+        pcall(function()
+            local def = pf_hf_furniture.definition(object:section())
+            f = (def ~= nil and def.kind == "door")
+        end)
+        phd.furn[id] = f
+    end
+    return f
+end
+local function phd_poll()
+    local changes = {}
+    for id, st in pairs(db.storage) do
+        if type(id) == "number" and type(st) == "table" and type(st.ph_door) == "table" then
+            local a = phd_action(id)
+            if a and phd_furniture(id) == false then
+                local closed = a.st.closed
+                local told = phd.told[id]
+                if told == nil then
+                    phd.first[id] = closed
+                    phd.told[id] = closed
+                elseif told ~= closed then
+                    phd.told[id] = closed
+                    changes[#changes + 1] = id .. ":" .. (closed and "1" or "0")
+                end
+            end
+        end
+    end
+    for _, text in ipairs(chunk_records(changes)) do
+        coop_net.send(TAG_PHD, text)
+    end
+end
+local function phd_snapshot()
+    local recs = {}
+    for id, told in pairs(phd.told) do
+        if told ~= phd.first[id] then recs[#recs + 1] = id .. ":" .. (told and "1" or "0") end
+    end
+    for _, text in ipairs(chunk_records(recs)) do
+        coop_net.send(TAG_PHD, text)
+    end
+end
+
 -- COOP: furnstate2. A client used a hinged door: the host does the real use, the new door_closed goes out with the next poll (like any other change)
 local function host_on_door(actor_id, payload)
     if alife() == nil then return end
@@ -331,10 +393,25 @@ local function host_on_door(actor_id, payload)
     local object = level.object_by_id(id)
     if not object then return end
     local def = pf_hf_furniture.definition(object:section())
-    if not def or def.kind ~= "door" or def.sliding then return end
+    local furn = (def ~= nil and def.kind == "door") -- COOP: phdoor1: a level door has no furniture definition
+    if furn and def.sliding then return end
+    local lvl = nil
+    if not furn then
+        if not PH_DOORS then return end
+        lvl = phd_action(id)
+        if not lvl then return end
+    end
     local who = level.object_by_id(actor_id)
     if who and object:position():distance_to(who:position()) > DOOR_RANGE then return end
     host.door_at[id] = t
+    if lvl then -- COOP: phdoor1
+        pcall(phd_poll) -- the state before the use becomes the base of this door
+        local before = lvl.st.closed
+        local okl, errl = pcall(function() lvl:use_callback(object, db.actor) end)
+        pcall(phd_poll) -- the clients are told at once
+        L("[coop-furnstate] phdoor host use id=" .. tostring(id) .. " by=" .. tostring(actor_id) .. " closed " .. tostring(before) .. " -> " .. tostring(lvl.st.closed) .. (okl and "" or (" ERROR " .. tostring(errl))))
+        return
+    end
     local ok, res = pcall(pf_hf_doors.use, object, db.actor)
 end
 
@@ -348,11 +425,26 @@ local function host_tick()
         host.next_snap = t + SNAP_MS
         host_snapshot()
     end
+    if PH_DOORS then -- COOP: phdoor1
+        if t >= phd.next_poll then
+            phd.next_poll = t + PHD_POLL_MS
+            local okp, errp = pcall(phd_poll)
+            if not okp and not phd.err then
+                phd.err = true
+                L("[coop-furnstate] phdoor poll error: " .. tostring(errp))
+            end
+        end
+        if t >= phd.next_snap then
+            phd.next_snap = t + PHD_SNAP_MS
+            pcall(phd_snapshot)
+        end
+    end
 end
 
 -- ---------------------------------------------------------------- client
 local cl = { mirror = {}, proxies = {}, pending = {}, last_host = {}, auto = 0, next_flush = 0, req_next = 0, got_snap = false, chunks = nil,
-    door_want = {}, door_try = {}, door_req_at = {}, door_apply = 0, door_use = nil, next_door = 0, ucb_done = false }
+    door_want = {}, door_try = {}, door_req_at = {}, door_apply = 0, door_use = nil, next_door = 0, ucb_done = false,
+    phd_want = {}, phd_try = {}, phd_next = 0, ucb_orig = nil } -- COOP: phdoor1
 
 local function mirror_entry(id, section)
     local e = cl.mirror[id]
@@ -546,9 +638,50 @@ local function client_door_tick()
     end
 end
 
+-- COOP: phdoor1. The host state of the level doors: the value is the truth, the local door is moved to it with the ORIGINAL use callback of the ph_door scheme (cl.door_apply lets it through the hook)
+local function client_on_phd(payload)
+    if alife() ~= nil or not PH_DOORS then return end
+    for id, c in string.gmatch(payload or "", "(%d+):([01])") do
+        cl.phd_want[tonumber(id)] = (c == "1")
+    end
+end
+
+local function client_phdoor_tick()
+    if not PH_DOORS or not cl.ucb_orig then return end
+    local t = now()
+    if t < cl.phd_next then return end
+    cl.phd_next = t + PHD_CHECK_MS
+    for id, want in pairs(cl.phd_want) do
+        local a = phd_action(id)
+        if a then
+            if a.st.closed == want then
+                cl.phd_try[id] = nil
+            else
+                local tr = cl.phd_try[id]
+                if not tr or tr.want ~= want then
+                    tr = { want = want, n = 0, at = -100000 }
+                    cl.phd_try[id] = tr
+                end
+                if tr.n < PHD_MAX_TRY and t - tr.at >= PHD_RETRY_MS then
+                    local object = level.object_by_id(id)
+                    if object then
+                        tr.n = tr.n + 1
+                        tr.at = t
+                        L("[coop-furnstate] phdoor client apply id=" .. tostring(id) .. " want closed=" .. tostring(want) .. " try " .. tostring(tr.n))
+                        cl.door_apply = cl.door_apply + 1
+                        pcall(function() cl.ucb_orig(a, object, db.actor) end)
+                        cl.door_apply = cl.door_apply - 1
+                    end
+                end
+            end
+        end
+    end
+end
+
 local function client_tick()
     client_flush()
     client_door_tick()
+    pcall(client_phdoor_tick) -- COOP: phdoor1
     if not cl.got_snap then
         local t = now()
         if t >= cl.req_next then
@@ -598,6 +731,7 @@ local function install_doors_client()
         if ok and cls then
             local okr, orig_cb = pcall(function() return cls.use_callback end)
             if okr and type(orig_cb) == "function" then
+                cl.ucb_orig = orig_cb -- COOP: phdoor1 (the original use callback of the ph_door scheme)
                 local okw, errw = pcall(function()
                     cls.use_callback = function(self, door, actor)
                         if alife() ~= nil or cl.door_apply > 0 then return orig_cb(self, door, actor) end
@@ -607,6 +741,11 @@ local function install_doors_client()
                             def = pf_hf_furniture.definition(level.object_by_id(oid):section())
                         end)
                         if oid and def and def.kind == "door" and not def.sliding then
+                            client_door_request(oid)
+                            return
+                        end
+                        -- COOP: phdoor1: a LEVEL door (not furniture) used by a player: the host decides, as for the furniture doors. No door / actor in the call = the NPC logic: local as before
+                        if PH_DOORS and oid and not (def and def.kind == "door") and door ~= nil and type(self.st) == "table" and type(self.st.closed) == "boolean" then
                             client_door_request(oid)
                             return
                         end
@@ -692,6 +831,7 @@ function tick()
         local ok, err = pcall(function()
             coop_net.register(TAG_STATE, client_on_state)
             coop_net.register(TAG_SNAP, client_on_snap)
+            coop_net.register(TAG_PHD, client_on_phd) -- COOP: phdoor1
             coop_net.register_client(TAG_SET, host_on_set)
             coop_net.register_client(TAG_REQ, host_on_req)
             coop_net.register_client(TAG_DOOR, host_on_door)

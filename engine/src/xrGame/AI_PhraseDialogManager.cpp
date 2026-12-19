@@ -12,6 +12,7 @@
 #include "character_info.h"
 #include "GameObject.h"
 #include "relation_registry.h"
+extern bool coop_rtalk_on_answer(CInventoryOwner* speaker, LPCSTR raw_text); // COOP: talk4
 
 CAI_PhraseDialogManager::CAI_PhraseDialogManager	(void)
 {
@@ -71,7 +72,13 @@ void CAI_PhraseDialogManager::AnswerPhrase (DIALOG_SHARED_PTR& phrase_dialog)
 		
 		if (CurrentGameUI() == nullptr)
 			return;
-		CurrentGameUI()->TalkMenu->AddAnswer	(phrase_dialog->GetPhraseText(phrase_id), pInvOwner->Name());
+		LPCSTR coop_answer_text = phrase_dialog->GetPhraseText(phrase_id); // COOP: talk4
+		if (coop_rtalk_on_answer(pInvOwner, coop_answer_text)) // COOP: talk4 -- the talk of a client runs on the host without a window: the line goes to Lua, not to a window
+		{
+			CPhraseDialogManager::SayPhrase(phrase_dialog, phrase_id);
+			return;
+		}
+		CurrentGameUI()->TalkMenu->AddAnswer	(coop_answer_text, pInvOwner->Name());
 
 		CPhraseDialogManager::SayPhrase(phrase_dialog, phrase_id);
 	}

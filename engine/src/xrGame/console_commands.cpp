@@ -160,8 +160,8 @@ int g_AI_inactive_time = 0;
 int g_coop_ghost_online = 0;
 int g_coop_ghost_latched = 0; // COOP: coop_ghost_online latched when the A-Life simulator is created (game_sv_mp.cpp); changing the variable later has no effect
 // COOP: A-Life online/offline switch in coop. coop_alife_switch 1 = objects go offline when far from every living player.
-int g_coop_alife_switch = 0;
-int g_coop_skip_level_zones = 0; // COOP: 1 = sls_default skips the ZS_* anomaly zones of level.spawn when A-Life is active (A-Life has its own copies)
+int g_coop_alife_switch = 1; // COOP: v0.12.0 -- always ON (no console variable any more: an old saved "coop_alife_switch 0" in user.ltx can no longer switch the A-Life switch off)
+int g_coop_skip_level_zones = 1; // COOP: v0.12.0 -- always ON (no console variable any more). 1 = sls_default skips the ZS_* anomaly zones of level.spawn when A-Life is active (A-Life has its own copies)
 float g_coop_alife_distance = 200.f; // COOP: online radius in metres (the offline radius is a bit larger, as in single player)
 extern BOOL g_cl_draw_mp_statistic; // COOP: flag of the network statistics plate, defined in FreeMP/UIGameFreeMP.cpp
 Flags32 g_uCommonFlags;
@@ -2650,10 +2650,8 @@ void CCC_RegisterCommands()
 	CMD1(CCC_FlushLog, "flush");		// flush log
 	CMD1(CCC_ClearLog, "clear_log");
 	CMD1(CCC_UI_Reload, "ui_reload");
-	CMD4(CCC_Integer, "coop_skip_level_zones", &g_coop_skip_level_zones, 0, 1); // COOP: set before creating the server
 	CMD4(CCC_Integer, "coop_ghost_online", &g_coop_ghost_online, 0, 1); // COOP: 1 = solo hero goes online (rollback), read once when the server is created
-	CMD4(CCC_Integer, "coop_alife_switch", &g_coop_alife_switch, 0, 1); // COOP: 1 = distance based A-Life online/offline in coop
-	CMD4(CCC_Float, "coop_alife_distance", &g_coop_alife_distance, 50.f, 1000.f); // COOP: online radius for coop_alife_switch
+	CMD4(CCC_Float, "coop_alife_distance", &g_coop_alife_distance, 50.f, 1000.f); // COOP: online radius of the A-Life switch in coop
 	CMD4(CCC_Integer, "cl_draw_mp_statistic", &g_cl_draw_mp_statistic, 0, 1); // COOP: 1 = show the network statistics plate (ping, traffic) in the top right corner, default 0
 
 #ifndef MASTER_GOLD

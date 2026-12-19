@@ -5,6 +5,7 @@
 #include "ai_object_location.h"
 #include "CharacterPhysicsSupport.h"
 #include "stalker_movement_manager_smart_cover.h"
+#include "../../stalker_animation_manager.h" // COOP: sitpose1, animation().script_animations()
 
 
 void CAI_Stalker::net_Save(NET_Packet& P)
@@ -388,6 +389,13 @@ void CAI_Stalker::UpdateScriptAnim(NET_Packet& packet)
 			{
 				SendScript = true;
 			}
+			// COOP: sitpose1 (talk10). A script animation WITHOUT the movement controller (the permanent sit pose of Nimble in Yanov is
+			// add_animation(anim, true, false)) has no active controller, so a client that got the NPC later received only the idle legs/torso/head
+			// and the NPC stood while it sits on the host. A queued script animation is enough to send the script motion.
+			else if (datascript.id.valid() && !animation().script_animations().empty())
+			{
+				SendScript = true;
+			}
 
 			if (!SendScript)
 			{
@@ -483,7 +491,10 @@ void CAI_Stalker::UpdateScriptAnim(NET_Packet& packet)
 	if (!data.id.valid())
 		return;
 
-	if (data.id.slot >= 4)
+	// COOP: sitpose1 (talk11). The old limit "slot >= 4" threw away every script motion from the 5th motion slot on: the sit pose of Nimble
+	// (idx=1 slot=4) never played on a client (T-pose) and the client asked the host for it again every frame. The real limit is the number
+	// of motion slots of this visual (the host plays the very same motion id from the very same visual).
+	if (data.id.slot >= ka->LL_MotionsSlotCount())
 		return;
 
 	if (data.id.idx > 4096)

@@ -501,6 +501,16 @@ u32 CScriptGameObject::Money()
 {
 	CInventoryOwner* pOurOwner = object().cast_inventory_owner();
 	VERIFY(pOurOwner);
+	// COOP: talk13 -- on the host the real balance of a player actor is game_PlayerState::money_for_round (the actor object of a CLIENT keeps a stale m_money there), so the scripts
+	// that read db.actor:money() while the host runs the dialog of a client (Hawaiian: "I see, I cannot afford anything") saw the wrong amount. Same source as TransferMoney/GiveMoney.
+	if (!IsGameTypeSingle() && OnServer() && Level().Server && smart_cast<CActor*>(&object()))
+	{
+		if (game_sv_freemp* coop_srv = smart_cast<game_sv_freemp*>(Level().Server->game))
+		{
+			if (game_PlayerState* coop_ps = coop_srv->get_eid(object().ID()))
+				return coop_ps->money_for_round > 0 ? (u32)coop_ps->money_for_round : 0u;
+		}
+	}
 	return pOurOwner->get_money();
 }
 
@@ -908,6 +918,10 @@ void CScriptGameObject::SwitchToTrade()
 	{
 		return;
 	}
+	// COOP: talk13 -- the host runs the dialog of a CLIENT without a window: a script that switches that dialog to trade (the categories of Savka) must not open a window on the
+	// host (it opened the trade window of the host, or hit the "!IsShown()" asserts of CUIActorMenu when the host had a window open). Lua (coop_talk) tells the client to open its own.
+	if (!IsGameTypeSingle() && OnServer() && pActor != Actor())
+		return;
 
 	if (CUIGameCustom* current_ui = CurrentGameUI())
 	{
@@ -925,6 +939,9 @@ void CScriptGameObject::SwitchToUpgrade()
 	{
 		return;
 	}
+	// COOP: talk13 -- same as SwitchToTrade: nothing on the host UI for the dialog of a client (this function opens the upgrade window for Actor(), the HOST player)
+	if (!IsGameTypeSingle() && OnServer() && pActor != Actor())
+		return;
 
 	if (CUIGameCustom* current_ui = CurrentGameUI())
 	{

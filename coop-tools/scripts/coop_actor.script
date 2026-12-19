@@ -416,6 +416,21 @@ local coop_players = {}
 -- COOP: the player registry for other scripts (the stash manager needs every player's position)
 function players() return coop_players end
 
+-- COOP: talk14 (far client). true when ANY living player (the host included) stands within radius_sqr of the point (x, z), horizontal distance.
+-- Kord's Yanov / bunker scripts looked at db.actor = the HOST only, so a client alone at Yanov never got the residents. Host only (the registry is filled by the binders).
+function any_player_near_xz(x, z, radius_sqr)
+    for _, o in pairs(coop_players) do
+        local ok, near = pcall(function()
+            if not o:alive() then return false end
+            local p = o:position()
+            local dx, dz = p.x - x, p.z - z
+            return dx * dx + dz * dz <= radius_sqr
+        end)
+        if ok and near == true then return true end
+    end
+    return false
+end
+
 -- COOP: surge DAMAGE for REMOTE players (step 3b-1). Host only: the host owns the surge timeline (surge_manager ticks on the host) and may hit/kill other players.
 -- Mirrors surge_manager:update/kill_all_unhided: from 140 s telepathic hits that grow with time, at 185 s one kill pass, for players outside the STATIC covers.
 -- TODO 3b-2: dynamic covers (rays) must be reported by each client; until then a remote player is "protected" only inside a static cover zone.
@@ -655,20 +670,6 @@ local function coop_solo_managers_tick()
     solo_step("pf_hawaiian_trade", function() pf_hawaiian_trade.update() end)
 end
 
--- COOP-TEMP-GUIDE (TEMPORARY, worklist G4): lets the orders system (lz_orders) be developed before the guide dialog exists.
--- lz_orders creates its dropboxes only when pf_guide_dialog_done exists (in solo the guide's first dialog gives it).
--- ONLY if the switch file userdata\logs\coop_dev_guide_info.txt exists, entity 0 (has_alife_info reads it) gets that info once per run. No file = nothing happens.
-local dev_guide_done = false
-local function coop_dev_guide_switch()
-    if dev_guide_done or alife() == nil then return end
-    dev_guide_done = true
-    local f = io.open(getFS():update_path("$logs$", "coop_dev_guide_info.txt"), "r")
-    if not f then return end
-    f:close()
-    if not has_alife_info("pf_guide_dialog_done") then alife():give_info(0, "pf_guide_dialog_done") end
-    coop_log("[coop] DEV: pf_guide_dialog_done forced (switch file coop_dev_guide_info.txt)")
-end
-
 -- COOP: the solo hero (id 0) no longer goes online (engine: coop_alife_ghost_blocked), so his binder does not run any more. What it did:
 --  (a) the solo managers loop: coop_solo_managers_tick (runs here whenever the hero is NOT online);
 --  (b) in net_spawn: xr_s.on_game_load(), death_manager.init_drop_settings() (called from nowhere else), and in the first update the info portions
@@ -676,7 +677,6 @@ end
 local host_init_done = false
 local function coop_host_tick()
     pcall(pf_dynamic_stashes.update)
-    pcall(coop_dev_guide_switch) -- COOP-TEMP-GUIDE: dev switch (off unless the switch file exists)
     pcall(function() coop_talk.host_tick() end) -- COOP: talk1 (the shared dialog with a story NPC: patches the Guide actions, heartbeat, end conditions)
     pcall(function() coop_task.host_tick() end) -- COOP: tasks1 (the tasks of the host are common: the changes and the full list go to the clients)
     local hero_online = true -- if the check fails we assume the hero is online (his own loop runs, ours must not)

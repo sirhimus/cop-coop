@@ -7,6 +7,8 @@
 #include "relation_registry.h"
 #include "alife_registry_wrappers.h"
 #include "xrServer.h" // COOP: npcfix2 (ForceSetGoodwill finds a player body through the server)
+#include "Level.h" // COOP: savka1 (the live game objects of the two characters)
+#include "InventoryOwner.h" // COOP: savka1
 
 #include "character_community.h"
 #include "character_reputation.h"
@@ -175,9 +177,21 @@ void RELATION_REGISTRY::ForceSetGoodwill 	(u16 from, u16 to, CHARACTER_GOODWILL 
 		ai().script_engine().script_log		(ScriptStorage::eLuaMessageTypeError,"RELATION_REGISTRY::ForceSetGoodwill  : cannot convert obj to CSE_ALifeTraderAbstract!");
 		return;
 	}	
-	CHARACTER_GOODWILL community_to_obj_goodwill		= GetCommunityGoodwill	(from_obj->Community(), to					);
+	// COOP: savka1 -- the personal goodwill is stored as (the wanted value - what the communities add), so it must be made with the SAME communities the attitude is computed with later:
+	// those of the live game objects. A player body is a server entity whose community may differ from the one of the live actor (the live one comes from the team of the player). Cause (savka1):
+	// for a bandit told "neutral to the player" the stored value was then off by +5000, and Savka showed as a friend to the host.
+	CHARACTER_COMMUNITY_INDEX coop_from_comm = from_obj->Community();
+	CHARACTER_COMMUNITY_INDEX coop_to_comm = to_obj->Community();
+	if (!IsGameTypeSingle() && g_pGameLevel)
+	{
+		CInventoryOwner* coop_io_from = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(from));
+		CInventoryOwner* coop_io_to = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(to));
+		if (coop_io_from) coop_from_comm = coop_io_from->Community();
+		if (coop_io_to) coop_to_comm = coop_io_to->Community();
+	}
+	CHARACTER_GOODWILL community_to_obj_goodwill		= GetCommunityGoodwill	(coop_from_comm, to					);
 	CHARACTER_GOODWILL community_to_community_goodwill	= GetObjectCommunityRelation(
-		from, from_obj->Community(), to, to_obj->Community());
+		from, coop_from_comm, to, coop_to_comm);
 	
 	relation_data.personal[to].SetGoodwill(goodwill - community_to_obj_goodwill - community_to_community_goodwill);
 }

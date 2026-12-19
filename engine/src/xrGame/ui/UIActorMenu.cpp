@@ -320,6 +320,7 @@ void CUIActorMenu::Update()
 		}
 	case mmTrade:
 		{
+			CoopTradeResync(); // COOP: talk12
 			if(m_pPartnerInvOwner->inventory().ModifyFrame() != m_trade_partner_inventory_state)
 				InitPartnerInventoryContents	();
 			CheckDistance					();
@@ -346,6 +347,43 @@ void CUIActorMenu::Update()
 	UpdateInventoryFill(); // COP_ENGINE_PATCH: COP-ENG-253 - after child traversal.
 	// COP_ENGINE_PATCH: COP-ENG-189 - transfer only after child UI traversal has finished.
 	UpdateShiftTransfer();
+}
+
+// COOP: talk12 -- the trade window of a CLIENT removes the items from its lists when it sends the deal, before the host has answered. When the host refuses
+// (not enough money, a price that differs, the NPC does not want it) nothing comes back and the items are gone from the window until it is reopened.
+// So a bit after every deal the lists are rebuilt from the real inventories (twice: the answer of the host may take a while). The staged lists must be empty
+// (the player is not putting the next deal together) and no item may be dragged, otherwise the rebuild waits.
+void CUIActorMenu::CoopTradeArmResync()
+{
+	if (IsGameTypeSingle() || !OnClient())
+		return;
+	m_coop_trade_resync_at = Device.dwTimeGlobal + 900;
+	m_coop_trade_resync_end = Device.dwTimeGlobal + 8000;
+	m_coop_trade_resync_left = 2;
+}
+
+void CUIActorMenu::CoopTradeResync()
+{
+	if (!m_coop_trade_resync_left || Device.dwTimeGlobal < m_coop_trade_resync_at)
+		return;
+	if (!m_pActorInvOwner || !m_pPartnerInvOwner || !m_pTradeActorList || !m_pTradePartnerList || !m_pTradeActorBagList)
+	{
+		m_coop_trade_resync_left = 0;
+		return;
+	}
+	if (m_pTradeActorList->ItemsCount() || m_pTradePartnerList->ItemsCount() || CUIDragDropListEx::m_drag_item)
+	{
+		if (Device.dwTimeGlobal > m_coop_trade_resync_end)
+			m_coop_trade_resync_left = 0;
+		else
+			m_coop_trade_resync_at = Device.dwTimeGlobal + 500;
+		return;
+	}
+	--m_coop_trade_resync_left;
+	m_coop_trade_resync_at = Device.dwTimeGlobal + 1600;
+	InitInventoryContents(m_pTradeActorBagList);
+	InitPartnerInventoryContents();
+	UpdatePrices();
 }
 
 bool CUIActorMenu::StopAnyMove()  // true = актёр не идёт при открытом меню

@@ -585,6 +585,15 @@ void CUIMainIngameWnd::RenderQuickInfos()
 
 	static CGameObject *pObject = nullptr;
 	LPCSTR actor_action	= pActor->GetDefaultActionForObject();
+	// COOP: talkhint1 -- an NPC that another player talks to: the hint says "busy" (the NPC may have a script tip text, so the check is here, on the final hint)
+	if (actor_action && !IsGameTypeSingle())
+	{
+		extern bool coop_talk_npc_busy(u16 npc_id);
+		CEntityAlive* coop_ea = smart_cast<CEntityAlive*>(pActor->ObjectWeLookingAt());
+		CInventoryOwner* coop_io = pActor->PersonWeLookingAt();
+		if (coop_ea && coop_io && coop_io->IsTalkEnabled() && coop_ea->g_Alive() && !coop_ea->cast_actor() && coop_talk_npc_busy(coop_ea->ID()))
+			actor_action = "pf_fa_coop_talk_busy";
+	}
 	UIStaticQuickHelp->Show(nullptr!=actor_action);
 
 	if (nullptr != actor_action)

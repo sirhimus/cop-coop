@@ -55,6 +55,7 @@ void CUIActorMenu::InitTradeMode()
     if (m_trade_sell_button)
         m_trade_sell_button->Show(true);
 
+	m_coop_trade_resync_left = 0; // COOP: talk12
 	VERIFY							( m_pPartnerInvOwner );
 	m_pPartnerInvOwner->StartTrading();
 
@@ -671,6 +672,7 @@ void CUIActorMenu::TransferItemsMp(CUIDragDropListEx* pSellList, CUIDragDropList
 	}
 
 	pPlayer->u_EventSend(P);
+	CoopTradeArmResync(); // COOP: talk12 -- a client rebuilds the lists after the host has answered (it may have refused the deal)
 }
 
 //Alundaio: Donate current item while in trade menu

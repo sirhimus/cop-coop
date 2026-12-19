@@ -22,6 +22,8 @@
 #include "EffectorDOF.h"
 #include "ActorEffector.h"
 #include "GamePersistent.h"
+#include <map> // COOP: talk4
+#include <set>
 
 BOOL EnableTalkDof = true;
 
@@ -29,6 +31,11 @@ BOOL EnableTalkDof = true;
 extern void coop_talk_host_line(LPCSTR speaker, LPCSTR text, bool i_am);
 extern void coop_talk_host_iconed(LPCSTR caption, LPCSTR text, LPCSTR texture_name, LPCSTR templ_name); // COOP: talk3
 extern void coop_talk_host_end();
+extern void coop_talk_client_pick(LPCSTR id); // COOP: talk4
+extern void coop_talk_client_left(); // COOP: talk4
+void coop_rtalk_reset(); // COOP: talk4
+bool coop_rtalk_busy(u16 npc_id); // COOP: talk4
+bool coop_rtalk_quiet = false; // COOP: talk4 -- true while the engine ends a talk of a client on the host: CInventoryOwner::StopTalk must NOT close the talk window of the host
 
 CUITalkWnd::CUITalkWnd()
 {
@@ -54,6 +61,9 @@ CUITalkWnd::CUITalkWnd()
 	b_disable_break			= false;
 	m_coop_mirror			= false; // COOP: talk2
 	m_coop_host_id			= 0;
+	m_coop_remote			= false; // COOP: talk4
+	m_coop_wait				= false;
+	m_coop_wait_t			= 0;
 }
 
 CUITalkWnd::~CUITalkWnd()
@@ -97,10 +107,10 @@ void CUITalkWnd::InitTalkDialog()
 		UITalkDialogWnd->ClearAll();
 		UITalkDialogWnd->ClearQuestions();
 		m_bNeedToUpdateQuestions = false;
-		UITalkDialogWnd->mechanic_mode = false;
+		UITalkDialogWnd->mechanic_mode = m_coop_remote && m_pOthersInvOwner->SpecificCharacter().upgrade_mechanic(); // COOP: talk16 -- the button of a mechanic (Azot) reads "Upgrade", not "Trade"
 		UITalkDialogWnd->SetOsoznanieMode(false);
 		UITalkDialogWnd->Show();
-		UITalkDialogWnd->UpdateButtonsLayout(true, false);
+		UITalkDialogWnd->UpdateButtonsLayout(!m_coop_remote, m_coop_remote && m_pOthersInvOwner->IsTradeEnabled()); // COOP: talk4 (a live talk may be left), talk11 (a live talk of a client may trade)
 		return;
 	}
 	m_pOurInvOwner = m_pActor->cast_inventory_owner();
@@ -146,7 +156,7 @@ void CUITalkWnd::InitOthersStartDialog()
 
 void CUITalkWnd::NeedUpdateQuestions()
 {
-	m_bNeedToUpdateQuestions = true;
+	if (!m_coop_mirror) m_bNeedToUpdateQuestions = true; // COOP: talk4 (the mirror never rebuilds the choices by itself: a new info portion must not replace the list that the host sent)
 }
 
 void CUITalkWnd::UpdateQuestions()
@@ -279,7 +289,7 @@ void CUITalkWnd::Update()
 
 	inherited::Update();
 	UpdateCameraDirection(m_pOthersInvOwner->cast_game_object(), m_pOthersInvOwner->GetFocusingOnNpc());
-	UITalkDialogWnd->UpdateButtonsLayout(b_disable_break, m_pOthersInvOwner->IsTradeEnabled() && !m_coop_mirror); // COOP: talk2 (no trade in the mirror)
+	UITalkDialogWnd->UpdateButtonsLayout(b_disable_break, m_pOthersInvOwner->IsTradeEnabled() && (!m_coop_mirror || m_coop_remote)); // COOP: talk2 (no trade in the shared mirror), talk11 (a live talk of a client may trade)
 
 	if (playing_sound())
 	{
@@ -352,7 +362,7 @@ void  CUITalkWnd::ToTopicMode		()
 
 void CUITalkWnd::AskQuestion()
 {
-	if (m_coop_mirror) return; // COOP: talk2
+	if (m_coop_mirror) { if (m_coop_remote) CoopRemoteAsk(); return; } // COOP: talk2, talk4 (a live talk: the click goes to the host)
 	if(m_bNeedToUpdateQuestions) return;//quick dblclick:(
 	shared_str					phrase_id;
 
@@ -439,7 +449,7 @@ void CUITalkWnd::SwitchToUpgrade()
 bool CUITalkWnd::OnKeyboardAction(int dik, EUIMessages keyboard_action)
 {
 
-	if (m_coop_mirror && keyboard_action == WINDOW_KEY_PRESSED && (is_binded(kUSE, dik) || is_binded(kQUIT, dik) || is_binded(kSPRINT_TOGGLE, dik)))
+	if (m_coop_mirror && keyboard_action == WINDOW_KEY_PRESSED && ((!m_coop_remote && (is_binded(kUSE, dik) || is_binded(kQUIT, dik))) || (!m_coop_remote && is_binded(kSPRINT_TOGGLE, dik)))) // COOP: talk4 (a live talk may be left), talk11 (no trade only in the shared mirror: in a live talk of a client the key opens the trade)
 		return true; // COOP: talk2 -- the mirror cannot be closed, and it must not switch to trade
 	if (keyboard_action==WINDOW_KEY_PRESSED)
 	{
@@ -543,6 +553,9 @@ namespace
 	u16			g_cw_npc = 0;
 	u16			g_cw_host = 0;
 	u32			g_cw_ping = 0;
+	bool		g_cw_remote = false; // COOP: talk4 -- the mirror is a live talk with an ordinary NPC (class B)
+	bool		g_cw_remote_next = false;
+	std::set<u16> g_rt_busy; // CLIENT: the NPC that the host reports as busy
 	const u32	COOP_WATCH_TIMEOUT = 8000; // ms without a heartbeat of the host: the dialog is over (the host crashed / the end message was lost)
 }
 
@@ -561,6 +574,8 @@ void coop_talk_set_host(u16 host_id)
 void coop_talk_watch_abandon()
 {
 	g_cw_on = false;
+	g_cw_remote = false; // COOP: talk4
+	coop_rtalk_reset(); // COOP: talk4 -- the host's talks of the clients and the busy marks: the level goes away
 }
 
 void coop_talk_watch_end()
@@ -568,7 +583,9 @@ void coop_talk_watch_end()
 	if (!g_cw_on)
 		return;
 	const u16 npc_id = g_cw_npc;
+	const bool coop_was_remote = g_cw_remote; // COOP: talk4
 	g_cw_on = false;
+	g_cw_remote = false;
 	if (!g_pGameLevel)
 		return;
 	if (CUIGameCustom* ui = CurrentGameUI())
@@ -578,6 +595,8 @@ void coop_talk_watch_end()
 			if (w->m_coop_mirror && w->IsShown())
 				w->HideDialog(); // Show(false): the FOV and the blur come back, the actor stops talking
 			w->m_coop_mirror = false;
+			w->m_coop_remote = false; // COOP: talk4
+			w->m_coop_wait = false;
 		}
 	}
 	if (CActor* actor = Actor())
@@ -593,10 +612,14 @@ void coop_talk_watch_end()
 				io->StopTalk();
 		}
 	}
+	if (coop_was_remote)
+		coop_talk_client_left(); // COOP: talk4 -- Lua tells the host that this player has left (it does nothing when the host ended the talk itself)
 }
 
 bool coop_talk_watch_begin(u16 npc_id)
 {
+	const bool remote = g_cw_remote_next; // COOP: talk4 -- the live mirror of a talk with an ordinary NPC (class B)
+	g_cw_remote_next = false;
 	if (IsGameTypeSingle() || OnServer() || !g_pGameLevel)
 		return false;
 	CActor* actor = Actor();
@@ -621,16 +644,21 @@ bool coop_talk_watch_begin(u16 npc_id)
 	g_cw_on = true;
 	g_cw_npc = npc_id;
 	g_cw_ping = Device.dwTimeGlobal;
+	g_cw_remote = remote; // COOP: talk4
 
 	CUITalkWnd* w = ui->TalkMenu;
 	w->m_coop_mirror = true;
-	w->m_coop_host_id = g_cw_host;
-	ui->StartTalk(true); // b_disable_break = true, ShowDialog(true) -> Show(true) -> InitTalkDialog (mirror branch)
+	w->m_coop_remote = remote; // COOP: talk4
+	w->m_coop_wait = false;
+	w->m_coop_host_id = remote ? 0 : g_cw_host; // COOP: talk4 (a live talk: the left portrait is this player, not the host)
+	ui->StartTalk(!remote); // b_disable_break = true for the mirror of the host's dialog; false for a live talk (the player may leave), ShowDialog(true) -> Show(true) -> InitTalkDialog (mirror branch)
 	if (!w->IsShown())
 	{
 		// another window kept the input: no mirror, give the talk state back
 		w->m_coop_mirror = false;
+		w->m_coop_remote = false;
 		g_cw_on = false;
+		g_cw_remote = false;
 		if (actor->IsTalking())
 			actor->StopTalk();
 		if (npc->IsTalking())
@@ -727,4 +755,491 @@ void coop_talk_watch_owner_destroyed(CInventoryOwner* io)
 	CGameObject* go = io->cast_game_object();
 	if (go && go->ID() == g_cw_npc)
 		coop_talk_watch_end();
+}
+
+// ======================================================================================================================================
+// COOP: talk4 -- CLASS B of M55: the talk of a CLIENT with an ordinary (not story) NPC.
+//  * the window: the client opens the mirror window (talk2) in the LIVE mode (CUITalkWnd::m_coop_remote): the choices can be clicked, a click goes to the host (Lua),
+//    the lines, the choices and the voice come back from the host. Trade and upgrade are not in this stage (their buttons are hidden).
+//  * the logic: the HOST runs the dialog WITHOUT a window (SCoopRTalk below repeats the steps of CUITalkWnd::InitOthersStartDialog / UpdateQuestions / AskQuestion / SayPhrase)
+//    between the NPC and the object of the client's actor on the host. The conditions and the actions of the phrases are the Lua of the game, so there is ONE truth (the host).
+//    coop_talk.script puts db.actor = the client's actor around every call and carries the events (the queue of SCoopRTalk) to the client.
+// ======================================================================================================================================
+namespace
+{
+	const char RT_SEP = '\x01';
+
+	struct SCoopRQ
+	{
+		shared_str	id;
+		shared_str	text;
+		shared_str	icon;
+		bool		ltx;
+		bool		fin;
+		SCoopRQ() : ltx(false), fin(false) {}
+	};
+
+	struct SCoopRTalk
+	{
+		u16						npc_id;
+		u16						pl_id;
+		DIALOG_SHARED_PTR		cur;	// the dialog in progress; empty = the choice of a topic
+		xr_vector<xr_string>	events;	// for Lua: "L" i_am raw_text | "QC" | "Q" id raw_text icon ltx final | "QE"; the fields are separated by RT_SEP
+		SCoopRTalk() : npc_id(0), pl_id(0) {}
+	};
+
+	std::map<u16, SCoopRTalk*>	g_rt;				// HOST: the talks of the clients, by the id of the client's actor
+	SCoopRTalk*					g_rt_cur = nullptr;	// HOST: the talk whose call is running now (CAI_PhraseDialogManager::AnswerPhrase asks for it)
+
+	inline LPCSTR rt_cs(const shared_str& s) { return s.size() ? s.c_str() : ""; }
+
+	void rt_ev(SCoopRTalk& s, LPCSTR kind, LPCSTR a = nullptr, LPCSTR b = nullptr, LPCSTR c = nullptr, LPCSTR d = nullptr, LPCSTR e = nullptr)
+	{
+		xr_string ev = kind;
+		LPCSTR parts[5] = { a, b, c, d, e };
+		for (int i = 0; i < 5 && parts[i]; ++i)
+		{
+			ev += RT_SEP;
+			ev += parts[i];
+		}
+		s.events.push_back(ev);
+	}
+
+	bool rt_resolve(SCoopRTalk& s, CInventoryOwner*& npc, CInventoryOwner*& pl)
+	{
+		npc = nullptr;
+		pl = nullptr;
+		if (!g_pGameLevel)
+			return false;
+		CObject* on = Level().Objects.net_Find(s.npc_id);
+		CObject* op = Level().Objects.net_Find(s.pl_id);
+		CEntityAlive* ea = on ? smart_cast<CEntityAlive*>(on) : nullptr;
+		CActor* pa = op ? smart_cast<CActor*>(op) : nullptr;
+		if (!ea || !pa || !ea->g_Alive() || !pa->g_Alive())
+			return false;
+		npc = smart_cast<CInventoryOwner*>(on);
+		pl = pa->cast_inventory_owner();
+		return npc && pl;
+	}
+
+	// the player says a phrase (CUITalkWnd::SayPhrase): its line goes to the client, then the NPC answers inside SayPhrase (CAI_PhraseDialogManager::AnswerPhrase -> coop_rtalk_on_answer)
+	void rt_say(SCoopRTalk& s, CPhraseDialogManager* our, const shared_str& phrase_id)
+	{
+		LPCSTR t = s.cur->GetPhraseText(phrase_id);
+		if (t && t[0])
+			rt_ev(s, "L", "1", t);
+		our->SayPhrase(s.cur, phrase_id);
+		if (s.cur && s.cur->IsFinished())
+			s.cur.reset();
+	}
+
+	// the choices for the player (CUITalkWnd::UpdateQuestions), sent as events
+	void rt_questions(SCoopRTalk& s, CPhraseDialogManager* our, CPhraseDialogManager* others)
+	{
+		xr_vector<SCoopRQ> qs;
+		for (int guard = 0; guard < 24; ++guard)
+		{
+			qs.clear();
+			if (!s.cur)
+			{
+				our->UpdateAvailableDialogs(others);
+				for (u32 i = 0; i < our->AvailableDialogs().size(); ++i)
+				{
+					const DIALOG_SHARED_PTR& d = our->AvailableDialogs()[i];
+					CPhrase* p0 = d->GetPhrase("0");
+					SCoopRQ q;
+					q.id = d->GetDialogID();
+					q.text = d->DialogCaption();
+					q.icon = p0->GetIconName();
+					q.ltx = p0->GetIconUsingLTX();
+					q.fin = p0->IsFinalizer();
+					if (q.text.size() == 0)
+						continue; // the window ignores a choice without a text
+					qs.push_back(q);
+				}
+				break;
+			}
+			if (!s.cur->IsWeSpeaking(our))
+				break; // the NPC is to speak: no choices
+			if (!s.cur->PhraseList().empty() && s.cur->allIsDummy())
+			{
+				// only a dummy phrase is offered: it is said by itself (the player does not choose)
+				CPhrase* phrase = s.cur->PhraseList()[Random.randI(s.cur->PhraseList().size())];
+				rt_say(s, our, phrase->GetID());
+			}
+			if (s.cur && !s.cur->allIsDummy())
+			{
+				for (PHRASE_VECTOR::const_iterator it = s.cur->PhraseList().begin(); it != s.cur->PhraseList().end(); ++it)
+				{
+					CPhrase* phrase = *it;
+					SCoopRQ q;
+					q.id = phrase->GetID();
+					q.text = s.cur->GetPhraseText(phrase->GetID());
+					q.icon = phrase->GetIconName();
+					q.ltx = phrase->GetIconUsingLTX();
+					q.fin = phrase->IsFinalizer();
+					if (q.text.size() == 0)
+						continue;
+					qs.push_back(q);
+				}
+				break;
+			}
+			if (guard == 23)
+				s.cur.reset(); // a dialog that does not end: back to the topics
+		}
+		rt_ev(s, "QC");
+		for (u32 i = 0; i < qs.size(); ++i)
+			rt_ev(s, "Q", rt_cs(qs[i].id), rt_cs(qs[i].text), rt_cs(qs[i].icon), qs[i].ltx ? "1" : "0", qs[i].fin ? "1" : "0");
+		rt_ev(s, "QE");
+	}
+
+	// the start of the talk (CUITalkWnd::InitOthersStartDialog): the NPC greets, then the choices
+	void rt_start(SCoopRTalk& s, CInventoryOwner* npc, CInventoryOwner* pl)
+	{
+		CPhraseDialogManager* our = pl->cast_phrase_dialog_manager();
+		CPhraseDialogManager* others = npc->cast_phrase_dialog_manager();
+		if (!our || !others)
+			return;
+		others->UpdateAvailableDialogs(our);
+		if (!others->AvailableDialogs().empty())
+		{
+			s.cur = others->AvailableDialogs().front();
+			others->InitDialog(our, s.cur);
+			LPCSTR t = s.cur->GetPhraseText("0");
+			if (t && t[0])
+				rt_ev(s, "L", "0", t);
+			others->SayPhrase(s.cur, "0");
+			if (!s.cur || s.cur->IsFinished())
+				s.cur.reset();
+		}
+		rt_questions(s, our, others);
+	}
+
+	// the player clicked a choice (CUITalkWnd::AskQuestion + SayPhrase). id = a topic (dialog id) or a phrase id; anything that is not offered is ignored
+	void rt_pick(SCoopRTalk& s, CInventoryOwner* npc, CInventoryOwner* pl, LPCSTR id)
+	{
+		CPhraseDialogManager* our = pl->cast_phrase_dialog_manager();
+		CPhraseDialogManager* others = npc->cast_phrase_dialog_manager();
+		if (!our || !others)
+			return;
+		shared_str phrase_id;
+		bool ok = false;
+		if (id && id[0])
+		{
+			const shared_str sid(id);
+			if (!s.cur)
+			{
+				if (our->HaveAvailableDialog(sid))
+				{
+					s.cur = our->GetDialogByID(sid);
+					our->InitDialog(others, s.cur);
+					phrase_id = "0";
+					ok = true;
+				}
+			}
+			else if (s.cur->IsWeSpeaking(our))
+			{
+				for (PHRASE_VECTOR::const_iterator it = s.cur->PhraseList().begin(); it != s.cur->PhraseList().end(); ++it)
+				{
+					if ((*it)->GetID() == sid)
+					{
+						phrase_id = sid;
+						ok = true;
+						break;
+					}
+				}
+			}
+		}
+		if (ok)
+			rt_say(s, our, phrase_id);
+		rt_questions(s, our, others); // always: the client waits for a new list of choices
+	}
+}
+
+// ---- HOST ----
+bool coop_rtalk_busy(u16 npc_id);
+
+// 0 = the talk started (the events wait for Lua: coop_rtalk_poll), 1 = busy, 2 = the NPC does not want to talk, 3 = not possible
+int coop_rtalk_begin(u16 npc_id, u16 pl_id)
+{
+	if (IsGameTypeSingle() || !OnServer() || !g_pGameLevel)
+		return 3;
+	if (g_rt.find(pl_id) != g_rt.end())
+		return 1;
+	CObject* on = Level().Objects.net_Find(npc_id);
+	CObject* op = Level().Objects.net_Find(pl_id);
+	CInventoryOwner* npc = on ? smart_cast<CInventoryOwner*>(on) : nullptr;
+	CEntityAlive* npc_alive = on ? smart_cast<CEntityAlive*>(on) : nullptr;
+	CActor* pa = op ? smart_cast<CActor*>(op) : nullptr;
+	if (!npc || !npc_alive || !pa || !npc_alive->g_Alive() || !pa->g_Alive() || pa == Actor())
+		return 3;
+	CInventoryOwner* pio = pa->cast_inventory_owner();
+	if (!pio)
+		return 3;
+	if (npc->IsTalking() || pa->IsTalking() || coop_rtalk_busy(npc_id))
+		return 1;
+	if (!npc->IsTalkEnabled() || !npc->OfferTalk(pio))
+		return 2;
+	pa->StartTalk(npc);
+
+	SCoopRTalk* s = new SCoopRTalk();
+	s->npc_id = npc_id;
+	s->pl_id = pl_id;
+	g_rt[pl_id] = s;
+	g_rt_cur = s;
+	coop_rtalk_quiet = true; // COOP: talk7 -- a stop_talk of a phrase action must not close the talk window of the host
+	rt_start(*s, npc, pio);
+	coop_rtalk_quiet = false;
+	g_rt_cur = nullptr;
+	return 0;
+}
+
+// the client clicked a choice
+bool coop_rtalk_pick(u16 pl_id, LPCSTR id)
+{
+	std::map<u16, SCoopRTalk*>::iterator it = g_rt.find(pl_id);
+	if (it == g_rt.end())
+		return false;
+	SCoopRTalk* s = it->second;
+	CInventoryOwner* npc = nullptr;
+	CInventoryOwner* pl = nullptr;
+	if (!rt_resolve(*s, npc, pl))
+		return false;
+	g_rt_cur = s;
+	coop_rtalk_quiet = true; // COOP: talk7
+	rt_pick(*s, npc, pl, id);
+	coop_rtalk_quiet = false;
+	g_rt_cur = nullptr;
+	return true;
+}
+
+// the next event for the client ("" = none)
+LPCSTR coop_rtalk_poll(u16 pl_id)
+{
+	static xr_string out;
+	out.clear();
+	std::map<u16, SCoopRTalk*>::iterator it = g_rt.find(pl_id);
+	if (it != g_rt.end() && !it->second->events.empty())
+	{
+		out = it->second->events.front();
+		it->second->events.erase(it->second->events.begin());
+	}
+	return out.c_str();
+}
+
+// the talk is over (the client left / died / disconnected, the NPC died): the talk state of both goes away
+void coop_rtalk_end(u16 pl_id)
+{
+	std::map<u16, SCoopRTalk*>::iterator it = g_rt.find(pl_id);
+	if (it == g_rt.end())
+		return;
+	SCoopRTalk* s = it->second;
+	g_rt.erase(it);
+	if (g_rt_cur == s)
+		g_rt_cur = nullptr;
+	s->cur.reset();
+	if (g_pGameLevel)
+	{
+		CObject* on = Level().Objects.net_Find(s->npc_id);
+		CObject* op = Level().Objects.net_Find(s->pl_id);
+		CInventoryOwner* ion = on ? smart_cast<CInventoryOwner*>(on) : nullptr;
+		CInventoryOwner* iop = op ? smart_cast<CInventoryOwner*>(op) : nullptr;
+		coop_rtalk_quiet = true; // COOP: talk4b
+		if (ion && ion->IsTalking())
+			ion->StopTalk();
+		if (iop && iop->IsTalking())
+			iop->StopTalk();
+		coop_rtalk_quiet = false;
+	}
+	delete s;
+}
+
+// the NPC talks to somebody (a window of the host or a talk of a client)
+bool coop_rtalk_busy(u16 npc_id)
+{
+	if (!g_pGameLevel)
+		return false;
+	for (std::map<u16, SCoopRTalk*>::const_iterator it = g_rt.begin(); it != g_rt.end(); ++it)
+	{
+		if (it->second->npc_id == npc_id)
+			return true;
+	}
+	CObject* o = Level().Objects.net_Find(npc_id);
+	CInventoryOwner* io = o ? smart_cast<CInventoryOwner*>(o) : nullptr;
+	return io && io->IsTalking();
+}
+
+// CAI_PhraseDialogManager::AnswerPhrase: the NPC of a running talk of a client answers -> the line goes to the queue, not to the window of the host
+bool coop_rtalk_on_answer(CInventoryOwner* speaker, LPCSTR raw_text)
+{
+	if (!g_rt_cur || !speaker)
+		return false;
+	CGameObject* go = speaker->cast_game_object();
+	if (!go || go->ID() != g_rt_cur->npc_id)
+		return false;
+	if (raw_text && raw_text[0])
+		rt_ev(*g_rt_cur, "L", "0", raw_text);
+	return true;
+}
+
+// CInventoryOwner::net_Destroy: an object of a talk goes away: the talk ends BEFORE the talk partner pointer of the other one dangles (Lua sees it and tells the client)
+void coop_rtalk_owner_destroyed(CInventoryOwner* io)
+{
+	if (g_rt.empty() || !io)
+		return;
+	CGameObject* go = io->cast_game_object();
+	if (!go)
+		return;
+	const u16 id = go->ID();
+	std::map<u16, SCoopRTalk*>::iterator it = g_rt.begin();
+	while (it != g_rt.end())
+	{
+		SCoopRTalk* s = it->second;
+		if (s->npc_id != id && s->pl_id != id)
+		{
+			++it;
+			continue;
+		}
+		const u16 other_id = (s->npc_id == id) ? s->pl_id : s->npc_id;
+		it = g_rt.erase(it);
+		if (g_rt_cur == s)
+			g_rt_cur = nullptr;
+		s->cur.reset();
+		if (CObject* o = Level().Objects.net_Find(other_id))
+		{
+			if (CInventoryOwner* other = smart_cast<CInventoryOwner*>(o))
+			{
+				coop_rtalk_quiet = true; // COOP: talk4b
+				if (other->IsTalking())
+					other->StopTalk();
+				coop_rtalk_quiet = false;
+			}
+		}
+		delete s;
+	}
+}
+
+// the level goes away: forget everything without touching the objects
+void coop_rtalk_reset()
+{
+	for (std::map<u16, SCoopRTalk*>::iterator it = g_rt.begin(); it != g_rt.end(); ++it)
+	{
+		it->second->cur.reset();
+		delete it->second;
+	}
+	g_rt.clear();
+	g_rt_cur = nullptr;
+	g_rt_busy.clear();
+}
+
+// ---- both: is the NPC busy (the hint "Character is busy" under the crosshair, F) ----
+bool coop_talk_npc_busy(u16 npc_id)
+{
+	if (IsGameTypeSingle() || !g_pGameLevel)
+		return false;
+	if (OnServer())
+		return coop_rtalk_busy(npc_id);
+	return g_rt_busy.find(npc_id) != g_rt_busy.end();
+}
+
+// ---- CLIENT ----
+void coop_talk_set_busy(u16 npc_id, bool on)
+{
+	if (on)
+		g_rt_busy.insert(npc_id);
+	else
+		g_rt_busy.erase(npc_id);
+}
+
+bool coop_talk_remote_active()
+{
+	return g_cw_on && g_cw_remote;
+}
+
+// the host started a talk of this player with an ordinary NPC: the live mirror window
+bool coop_talk_remote_begin(u16 npc_id)
+{
+	g_cw_remote_next = true;
+	const bool ok = coop_talk_watch_begin(npc_id);
+	g_cw_remote_next = false;
+	return ok;
+}
+
+namespace
+{
+	CUITalkWnd* coop_remote_wnd()
+	{
+		if (!g_cw_on || !g_cw_remote || !g_pGameLevel)
+			return nullptr;
+		CUIGameCustom* ui = CurrentGameUI();
+		if (!ui || !ui->TalkMenu || !ui->TalkMenu->m_coop_remote || !ui->TalkMenu->IsShown())
+			return nullptr;
+		return ui->TalkMenu;
+	}
+}
+
+void coop_talk_rline(bool i_am, LPCSTR raw_text)
+{
+	g_cw_ping = Device.dwTimeGlobal;
+	if (CUITalkWnd* w = coop_remote_wnd())
+		w->CoopRemoteLine(i_am, raw_text);
+}
+
+void coop_talk_rq_clear()
+{
+	g_cw_ping = Device.dwTimeGlobal;
+	if (CUITalkWnd* w = coop_remote_wnd())
+		w->CoopRemoteClearQuestions();
+}
+
+void coop_talk_rq_add(LPCSTR raw_text, LPCSTR id, int number, LPCSTR icon, bool icon_ltx, bool finalizer)
+{
+	if (CUITalkWnd* w = coop_remote_wnd())
+		w->CoopRemoteAddQuestion(raw_text, id, number, icon, icon_ltx, finalizer);
+}
+
+void coop_talk_rq_done()
+{
+	if (CUITalkWnd* w = coop_remote_wnd())
+		w->CoopRemoteQuestionsDone();
+}
+
+void CUITalkWnd::CoopRemoteLine(bool i_am, LPCSTR raw_text)
+{
+	if (!raw_text || !raw_text[0] || !m_pOurInvOwner || !m_pOthersInvOwner)
+		return;
+	PlaySnd(raw_text); // the voice: characters_voice\dialogs\<text id>.ogg, as in solo (nothing if there is no such file)
+	const shared_str shown = g_pStringTable->translate(raw_text);
+	UITalkDialogWnd->AddAnswer(i_am ? m_pOurInvOwner->Name() : m_pOthersInvOwner->Name(), shown.c_str(), i_am);
+}
+
+void CUITalkWnd::CoopRemoteClearQuestions()
+{
+	UITalkDialogWnd->ClearQuestions();
+}
+
+void CUITalkWnd::CoopRemoteAddQuestion(LPCSTR raw_text, LPCSTR id, int number, LPCSTR icon, bool icon_ltx, bool finalizer)
+{
+	SPhraseInfo phInfo;
+	phInfo.bFinalizer = finalizer;
+	phInfo.sIconName = icon ? icon : "";
+	phInfo.bUseIconLtx = icon_ltx;
+	AddQuestion(raw_text ? raw_text : "", id ? id : "", number, phInfo);
+}
+
+void CUITalkWnd::CoopRemoteQuestionsDone()
+{
+	m_coop_wait = false;
+}
+
+// a click on a choice of the live mirror window: the host decides what happens (a click while the host has not answered yet is ignored; after 5 s the window lets go)
+void CUITalkWnd::CoopRemoteAsk()
+{
+	if (m_coop_wait && (Device.dwTimeGlobal - m_coop_wait_t) < 5000)
+		return;
+	if (UITalkDialogWnd->m_ClickedQuestionID.size() == 0)
+		return;
+	m_coop_wait = true;
+	m_coop_wait_t = Device.dwTimeGlobal;
+	coop_talk_client_pick(UITalkDialogWnd->m_ClickedQuestionID.c_str());
 }

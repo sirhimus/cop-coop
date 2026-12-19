@@ -2240,6 +2240,8 @@ void CActor::shedule_Update	(u32 DT)
 				if (m_pPersonWeLookingAt && pEntityAlive != nullptr && pEntityAlive->g_Alive() && m_pPersonWeLookingAt->IsTalkEnabled() && !pEntityAlive->cast_actor() && !coop_client_enemy_npc(m_pPersonWeLookingAt, this)) // COOP: minimap3. No "Talk" hint on an enemy for a pure client (talk flags are set by scripts on the host only)
 				{
 					m_sDefaultObjAction = m_sCharacterUseAction;
+					extern bool coop_talk_npc_busy(u16 npc_id); // COOP: talk4
+					if (!IsGameTypeSingle() && coop_talk_npc_busy(pEntityAlive->ID())) m_sDefaultObjAction = "pf_fa_coop_talk_busy"; // COOP: talk4 -- another player talks to this NPC
 				}
 				else if ( pEntityAlive && !pEntityAlive->g_Alive() )
 				{

@@ -182,6 +182,22 @@ void game_sv_freemp::sls_default()
 	u32 S_id = 0;
 	u32 spawned = 0, skipped = 0;
 	std::map<std::string, u32> spawned_stat;
+	// COOP: dup1 -- the A-Life registry already holds its own copy of some physic objects (the doors and the bodies of Yanov are in alife.spawn too): a second copy from level.spawn
+	// is a duplicate (two doors on one place, in coop only). The key is "section|name"; the objects of A-Life are kept, the copies of level.spawn are skipped.
+	std::map<std::string, bool> coop_alife_phys;
+	if (ai().get_alife())
+	{
+		const CALifeObjectRegistry::OBJECT_REGISTRY& coop_reg = ai().alife().objects().objects();
+		for (CALifeObjectRegistry::OBJECT_REGISTRY::const_iterator coop_it = coop_reg.begin(); coop_it != coop_reg.end(); ++coop_it)
+		{
+			CSE_ALifeDynamicObject* coop_o = coop_it->second;
+			if (!coop_o) continue;
+			LPCSTR coop_nm = coop_o->name_replace();
+			if (!coop_nm || !coop_nm[0]) continue;
+			coop_alife_phys[std::string(coop_o->name()) + "|" + coop_nm] = true;
+		}
+	}
+	u32 coop_dup_skipped = 0;
 	for (IReader* S = SP->open_chunk_iterator(S_id); S; S = SP->open_chunk_iterator(S_id, S))
 	{
 		P.B.count = S->length();
@@ -197,6 +213,18 @@ void game_sv_freemp::sls_default()
 		const bool has_section = pSettings->section_exist(s_name);
 		LPCSTR cls = (has_section && pSettings->line_exist(s_name, "class")) ? pSettings->r_string(s_name, "class") : "";
 		const bool is_item = has_section && pSettings->line_exist(s_name, "inv_weight");
+		if (!coop_alife_phys.empty() && (0 == xr_strcmp(cls, "O_DSTR_S") || 0 == xr_strcmp(cls, "O_PHYS_S")))
+		{
+			string256 coop_nr;
+			P.r_stringZ(coop_nr); // COOP: dup1 -- the name follows the section name in the spawn packet (the packet is rewound below)
+			if (coop_alife_phys.find(std::string(s_name) + "|" + coop_nr) != coop_alife_phys.end())
+			{
+				++coop_dup_skipped;
+				++skipped;
+				Msg("* [coop-dup1] level.spawn object %s [%s] is already in the A-Life registry: skipped", s_name, coop_nr);
+				continue;
+			}
+		}
 		// COOP: with A-Life running the simulator already creates its own copies of the ladders (O_CLMBL) from alife.spawn;
 		// two overlapping copies break climbing, so skip the level.spawn ones.
 		if (ai().get_alife() && (0 == xr_strcmp(cls, "O_CLMBL") || 0 == xr_strcmp(cls, "O_BRKBL") || 0 == xr_strcmp(cls, "SO_HLAMP") || 0 == xr_strcmp(cls, "Z_CFIRE") || (g_coop_skip_level_zones && g_coop_alife_switch && 0 == strncmp(cls, "ZS_", 3)))) { ++skipped; continue; } // COOP: verified duplicates (counts 896/119/32/22 match A-Life copies)
@@ -216,6 +244,7 @@ void game_sv_freemp::sls_default()
 		if (E) { ++spawned; ++spawned_stat[cls]; } else ++skipped;
 	}
 	FS.r_close(SP);
+	Msg("* [coop-dup1] level.spawn: %u duplicates of A-Life physic objects skipped (A-Life names known: %u)", coop_dup_skipped, (u32)coop_alife_phys.size());
 	for (const auto& kv : spawned_stat)
 		Msg("* [coop] spawned class %s: %u", kv.first.c_str(), kv.second);
 	Msg("* [coop] level.spawn: spawned %u objects, skipped %u", spawned, skipped);

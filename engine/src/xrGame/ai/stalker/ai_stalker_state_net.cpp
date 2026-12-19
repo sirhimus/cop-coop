@@ -319,7 +319,9 @@ void aistalker_state_net::GetState(CAI_Stalker* stalker)
 	}
  	
 	
-	stalker->character_physics_support()->movement()->CollisionEnable(false);
+	// COOP: collide1 (talk10). The physics of the NPC copy on a client is no longer switched off here: with it off nothing could stop the local
+	// player (he walked through the NPC), and his avatar, teleported to that place on the host, shoved the real NPC away.
+	// stalker->character_physics_support()->movement()->CollisionEnable(false);
 }
 
 

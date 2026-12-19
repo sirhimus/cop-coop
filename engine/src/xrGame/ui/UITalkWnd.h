@@ -73,6 +73,14 @@ public:
 	// COOP: talk2 -- the mirror of the talk window of the host on a client: the same window, no choices, the lines come from Lua (coop_talk_line)
 	bool				m_coop_mirror;
 	u16					m_coop_host_id;
+	bool				m_coop_remote;	// COOP: talk4 -- the mirror window of a CLIENT that talks to an ordinary NPC: the choices are live, the logic runs on the host
+	bool				m_coop_wait;	// COOP: talk4 -- a click has been sent, the host has not answered yet
+	u32					m_coop_wait_t;
+	void				CoopRemoteLine			(bool i_am, LPCSTR raw_text);	// COOP: talk4
+	void				CoopRemoteClearQuestions();
+	void				CoopRemoteAddQuestion	(LPCSTR raw_text, LPCSTR id, int number, LPCSTR icon, bool icon_ltx, bool finalizer);
+	void				CoopRemoteQuestionsDone	();
+	void				CoopRemoteAsk			();
 	void				CoopMirrorLine			(LPCSTR speaker, LPCSTR text, bool i_am);
 	void				CoopMirrorIconed		(LPCSTR caption, LPCSTR text, LPCSTR texture_name, LPCSTR templ_name); // COOP: talk3
 	float				CoopFovScale			(); // COOP: talk3 (0 = no scaling)
