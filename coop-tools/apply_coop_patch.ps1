@@ -709,6 +709,21 @@ $n = @'
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $files10 'lz_nm_equipment.script (helmet): hunk 1/1 (orig. line 1530)' $n $o $n
 
+$o = @'
+		if db.actor:is_talking() then return end
+		local menu = ActorMenu and ActorMenu.get_actor_menu and ActorMenu.get_actor_menu() or nil
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+		if db.actor:is_talking() then return end
+		-- COOP: swap2. The gear exchange window of the coop (a Lua window) is a modal dialog too: the animator would hide it from outside.
+		local coop_swap_ok, coop_swap_busy = pcall(function() return coop_swap.is_ui_open() end)
+		if coop_swap_ok and coop_swap_busy then return end
+		local menu = ActorMenu and ActorMenu.get_actor_menu and ActorMenu.get_actor_menu() or nil
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files10 'lz_nm_equipment.script (helmet): hunk 2/2 (swap2, near orig. line 1560)' 'COOP: swap2' $o $n
+
 $files11 = @((Join-Path $GameDir 'ixr_addons\zz_main\scripts\lz_new_mechanics.script'))
 $o = @'
 	lz_nm_world.update_sleep()

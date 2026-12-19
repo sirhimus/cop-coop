@@ -864,6 +864,41 @@ static bool coop_med_consume(int item_id, int helper_id)
 	return true;
 }
 
+// COOP: swap1 -- radial menu "Give gear". level.coop_item_to_ruck(item_id): an item of MY actor that lies in a slot or on the belt goes to the backpack
+// (the same event the inventory window sends, GEG_PLAYER_ITEM2RUCK; the server sends it to every machine). false = not my item or it is already in the backpack.
+static bool coop_item_to_ruck(int item_id)
+{
+	CActor* actor = Level().CurrentControlEntity() ? Level().CurrentControlEntity()->cast_actor() : nullptr;
+	if (IsGameTypeSingle() || !actor || item_id < 0 || item_id > 65535)
+		return false;
+	CObject* obj = Level().Objects.net_Find(static_cast<u16>(item_id));
+	CInventoryItem* item = (obj && !obj->getDestroy()) ? smart_cast<CInventoryItem*>(obj) : nullptr;
+	if (!item || !item->object().H_Parent() || item->object().H_Parent()->ID() != actor->ID())
+	{
+		Msg("- COOP swap: to ruck item [%d]: not found or not mine", item_id);
+		return false;
+	}
+	if (!actor->inventory().InSlot(item) && !actor->inventory().InBelt(item))
+		return false;
+	NET_Packet P;
+	CGameObject::u_EventGen(P, GEG_PLAYER_ITEM2RUCK, actor->ID());
+	P.w_u16(item->object().ID());
+	CGameObject::u_EventSend(P);
+	Msg("- COOP swap: item [%d] %s goes to the backpack", item_id, obj->cName().c_str());
+	return true;
+}
+
+// COOP: swap3 -- gear exchange. level.coop_max_carry(actor_id): the weight limit of ANY player's actor known on this machine, the number the inventory window
+// shows as "max" (base limit + outfit + backpack + artefacts on the belt). 0 = unknown.
+static float coop_max_carry(int actor_id)
+{
+	if (IsGameTypeSingle() || actor_id < 0 || actor_id > 65535)
+		return 0.f;
+	CObject* obj = Level().Objects.net_Find(static_cast<u16>(actor_id));
+	CInventoryOwner* owner = (obj && !obj->getDestroy()) ? smart_cast<CInventoryOwner*>(obj) : nullptr;
+	return owner ? owner->MaxCarryWeight() : 0.f;
+}
+
 // COOP: host only. -1 = unknown or stale report, 0 = exposed, 1 = in a shelter
 static int coop_cover_state(u16 actor_id)
 {
@@ -2179,6 +2214,8 @@ void CLevel::script_register(lua_State *L)
 		def("coop_med_apply",					coop_med_apply), // COOP: med1
 		def("coop_med_apply_remote",			coop_med_apply_remote), // COOP: med5
 		def("coop_med_consume",				coop_med_consume), // COOP: med1
+		def("coop_item_to_ruck",				coop_item_to_ruck), // COOP: swap1
+		def("coop_max_carry",					coop_max_carry), // COOP: swap3
 		def("coop_world_infos_get",				coop_world_infos_get_lua), // COOP: worldinfo1
 		def("coop_world_infos_put",				coop_world_infos_put_lua), // COOP: worldinfo1
 		def("coop_corpses_get",					coop_corpses_get_lua), // COOP: corpse2

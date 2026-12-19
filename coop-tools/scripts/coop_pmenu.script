@@ -210,7 +210,12 @@ function coop_pmenu_wnd:Click()
         med_wnd = med_wnd or coop_med_wnd()
         med_wnd:Open(tid, nick)
     else
-        tip(tr("coop_pm_soon"))
+        -- COOP: swap1 -- "Give gear": the invitation to an exchange (coop_swap.script)
+        local ok, err = pcall(function() coop_swap.start(tid, nick) end)
+        if not ok then
+            clog("[coop-pmenu] ERROR in coop_swap.start: " .. tostring(err))
+            tip(tr("coop_pm_soon"))
+        end
     end
 end
 
@@ -762,6 +767,8 @@ coop_net.register("pmedok", on_pmedok)
 -- called by the ENGINE (CActor::ActorUse, ActorInput.cpp, COOP: pmenu3) when F is pressed while looking at a live other player in range
 local function use_player_impl(tid)
     if (menu_wnd and menu_wnd.open) or (money_wnd and money_wnd.open) or (med_wnd and med_wnd.open) then return end
+    local ok_ui, swap_ui = pcall(function() return coop_swap.is_ui_open() end) -- COOP: swap1
+    if ok_ui and swap_ui then return end
     if not db.actor or not is_alive(db.actor) then return end
     if level.main_input_receiver and level.main_input_receiver() then return end
     if pf_runtime_editor and pf_runtime_editor.is_active and pf_runtime_editor.is_active() then return end
@@ -780,4 +787,5 @@ end
 
 -- called from coop_actor.script when the local player is bound (loads this script, so that the host handler above is registered)
 function on_local_actor()
+    pcall(function() coop_swap.init() end) -- COOP: swap1 -- loads coop_swap.script (its net handlers are registered when the file is loaded)
 end
