@@ -33,6 +33,7 @@
 #include "UIHudStatesWnd.h"
 
 #include "../InventoryBox.h"
+#include "../Level.h" // COOP: talk17
 
 using namespace luabind;
 
@@ -168,6 +169,13 @@ void CUIActorMenu::HighlightForEachInSlot(const luabind::functor<bool>& functor,
 	m_highlight_clear = false;
 }
 
+// COOP: talk17 -- the old FreeMP repair (the cost asked from Kord's inventory_upgrades.how_much_repair, which is local in his script) exists only if that functor exists
+static bool coop_client_has_repair_cost()
+{
+	luabind::functor<int> f;
+	return ai().script_engine().functor("inventory_upgrades.how_much_repair", f);
+}
+
 void CUIActorMenu::TryRepairItem(CUIWindow* w, void* d)
 {
 	PIItem item = get_upgrade_item();
@@ -183,7 +191,7 @@ void CUIActorMenu::TryRepairItem(CUIWindow* w, void* d)
 	// COOP: repair1 -- the HOST (the machine that runs the Lua of the NPCs) repairs through Cord's own functions below (can_repair_item / question_repair_item / effect_repair_item:
 	// they know the price profile of every technician). The FreeMP branch asks for inventory_upgrades.how_much_repair, which Cord keeps local: fatal "Failed to get functor" at Azot
 	// (log 2026-12-16). A client has no NPC dialogs yet (M55): its click is logged instead of a fatal.
-	if (!IsGameTypeSingle() && !OnServer())
+	if (!IsGameTypeSingle() && !OnServer() && coop_client_has_repair_cost()) // COOP: talk17 -- without that functor a client takes the solo path below (question and check from Kord's functions; the effect is a request to the host)
 	{
 		LPCSTR item_name = item->m_section_id.c_str();
 		luabind::functor<int> funct;
@@ -293,6 +301,14 @@ void CUIActorMenu::RepairEffect_CurItem()
 	{
 		return;
 	}
+	if (!IsGameTypeSingle() && !OnServer())
+	{
+		// COOP: talk17 -- a client does not repair by itself: the HOST takes the money of this player and repairs the item (coop_talk.script, rtrepair); the window is refreshed by coop_repair_refresh
+		luabind::functor<void> coop_f;
+		if (ai().script_engine().functor("coop_talk.client_repair", coop_f))
+			coop_f((int)item->object().ID());
+		return;
+	}
 
 	LPCSTR item_name = item->m_section_id.c_str();
 
@@ -369,6 +385,56 @@ void CUIActorMenu::PerformDisassemble()
 
 	SetCurrentItem(nullptr);
 	item->object().DestroyObject();
+}
+
+// ---- COOP: talk17 ----
+// HOST (level.coop_repair_item): the repair of an item of a client that the mechanic of a class-B talk did: condition 1 here and on the server entity; the event reaches every client
+bool coop_repair_item(u16 item_id)
+{
+	if (IsGameTypeSingle() || !OnServer() || !g_pGameLevel)
+		return false;
+	CObject* o = Level().Objects.net_Find(item_id);
+	PIItem item = o ? smart_cast<PIItem>(o) : nullptr;
+	if (!item)
+		return false;
+	item->SetCondition(1.0f);
+	NET_Packet P;
+	CGameObject::u_EventGen(P, GE_REPAIR_ITEM, item->object().ID());
+	CGameObject::u_EventSend(P);
+	return true;
+}
+
+// CLIENT (level.coop_repair_refresh): the host says the item is repaired; the bars of the window show it at once
+void coop_repair_refresh(u16 item_id)
+{
+	if (IsGameTypeSingle() || OnServer() || !g_pGameLevel)
+		return;
+	CUIGameCustom* ui = CurrentGameUI();
+	if (!ui)
+		return;
+	CUIActorMenu& menu = ui->ActorMenu();
+	if (!menu.IsShown() || menu.GetMenuMode() != mmUpgrade)
+		return;
+	CObject* o = Level().Objects.net_Find(item_id);
+	PIItem item = o ? smart_cast<PIItem>(o) : nullptr;
+	if (!item)
+		return;
+	item->SetCondition(1.0f); // the event of the host says the same; this makes the bars right at once
+	menu.UpdateConditionProgressBars();
+}
+
+// CInventoryOwner::net_Destroy: a trade / upgrade window that holds this object as its partner closes BEFORE the object goes away (the host left: every object is destroyed, the window
+// kept a pointer to the NPC: "Pure virtual function call" in the log of the client, 2026-12-19). HYPOTHESIS: the dump of that crash was not available.
+void coop_actor_menu_owner_destroyed(CInventoryOwner* io)
+{
+	if (!io || !g_pGameLevel || IsGameTypeSingle())
+		return;
+	CUIGameCustom* ui = CurrentGameUI();
+	if (!ui)
+		return;
+	CUIActorMenu& menu = ui->ActorMenu();
+	if (menu.IsShown() && menu.GetPartner() == io)
+		menu.HideDialog();
 }
 
 bool CUIActorMenu::CanUpgradeItem( PIItem item )

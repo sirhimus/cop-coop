@@ -455,6 +455,7 @@ local function on_rtreq(actor_id, payload)
     coop_net.send("rtbegin", tostring(actor_id) .. "|" .. tostring(npc_id))
     rt_flush(actor_id)
     clog("[coop-talk] class B begin player=" .. tostring(actor_id) .. " npc=" .. tostring(npc_id) .. " (" .. profile_of(npc) .. ")")
+    pcall(function() clog("[coop-talk] COOP-DIAG TEMP rtinv: npc " .. tostring(npc_id) .. " items=" .. tostring(npc:object_count()) .. " money=" .. tostring(npc:money())) end)
 end
 
 local function on_rtpick(actor_id, payload)
@@ -469,6 +470,40 @@ end
 local function on_rtleave(actor_id, payload)
     actor_id = tonumber(actor_id)
     if actor_id and rt[actor_id] then rt_end(actor_id, "left") end
+end
+
+-- COOP: talk17 -- host: a client confirmed a repair at the mechanic it talks to. The client computed the question with the same functions of Kord (inventory_upgrades.can_repair_item /
+-- question_repair_item); the HOST checks again and does it: effect_repair_item takes the money of db.actor (= that client), the item gets condition 1 for everybody (level.coop_repair_item).
+local function on_rtrepair(actor_id, payload)
+    actor_id = tonumber(actor_id)
+    local item_id = tonumber(payload)
+    if alife() == nil or not actor_id or not item_id or not rt[actor_id] or not level.coop_repair_item then return end
+    local npc = level.object_by_id(rt[actor_id].npc)
+    local item = level.object_by_id(item_id)
+    if npc == nil or item == nil then return end
+    local par = item:parent()
+    if par == nil or par:id() ~= actor_id then return end
+    local ok, res = as_player(actor_id, function()
+        local sec = item:section()
+        local cond = item:condition()
+        if cond > 0.99 then return "full" end
+        local partner = npc:profile_name()
+        if not inventory_upgrades.can_repair_item(sec, cond, partner) then return "cannot" end
+        inventory_upgrades.effect_repair_item(sec, cond)
+        level.coop_repair_item(item_id)
+        return "ok"
+    end)
+    clog("[coop-talk] repair: player=" .. tostring(actor_id) .. " item=" .. tostring(item_id) .. " -> " .. tostring(ok) .. " " .. tostring(res))
+    if ok and res == "ok" then coop_net.send("rtrepok", tostring(actor_id) .. "|" .. tostring(item_id)) end
+    rt_flush(actor_id)
+end
+
+-- COOP: talk17 -- client: the host repaired the item: the bars of the upgrade window
+local function on_rtrepok(payload)
+    if alife() ~= nil or not level.coop_repair_refresh then return end
+    local aid, iid = string.match(payload or "", "^(%d+)|(%d+)$")
+    if not aid or tonumber(aid) ~= my_id() then return end
+    pcall(level.coop_repair_refresh, tonumber(iid))
 end
 
 -- every 0.1 s (host_tick): a talk ends when the NPC or the player is gone or dead; the heartbeat keeps the window of the client alive
@@ -518,6 +553,13 @@ function client_left()
     end)
 end
 
+-- COOP: talk17 -- the engine (UIActorMenu, a client): the player confirmed a repair at the mechanic; the host does it (the money of this player, the condition of the item)
+function client_repair(item_id)
+    pcall(function()
+        if rt_client then coop_net.send_host("rtrepair", tostring(item_id)) end
+    end)
+end
+
 function busy_tip()
     pcall(function() tip(tr("pf_fa_coop_talk_busy")) end)
 end
@@ -554,6 +596,10 @@ local function on_rtev(payload)
         end
     elseif kind == "QE" then
         level.coop_talk_rq_done()
+    elseif kind == "I" then
+        -- COOP: talk17 -- an iconed line of the dialog ("item received / lost", "money"): the host gives it to the window of this client (engine: coop_rtalk_iconed)
+        local cap, txt, tex, tpl = string.match(rest, "^([^\1]*)\1([^\1]*)\1([^\1]*)\1(.*)$")
+        if txt and level.coop_talk_riconed then level.coop_talk_riconed(cap, txt, tex, tpl) end
     end
 end
 
@@ -586,6 +632,8 @@ end
 coop_net.register_client("rtreq", on_rtreq)
 coop_net.register_client("rtpick", on_rtpick)
 coop_net.register_client("rtleave", on_rtleave)
+coop_net.register_client("rtrepair", on_rtrepair) -- COOP: talk17
+coop_net.register("rtrepok", on_rtrepok) -- COOP: talk17
 coop_net.register("rtbegin", on_rtbegin)
 coop_net.register("rtev", on_rtev)
 coop_net.register("rtend", on_rtend)
@@ -594,11 +642,49 @@ coop_net.register("rtbusy", on_rtbusy)
 coop_net.register("rtdeny", on_rtdeny)
 
 -- COOP: talk12 -- client: the host sent the trade tables of the NPC the client is going to talk to
+-- COOP: talk17 -- the buy / sell policy of Savka is made from a STRING on the host (pf_hf_savka.restricted_trade_ini), so the host has no file to send and the client kept the default
+-- tables: Savka bought everything at the default price. The client builds the SAME policy from the same files (a copy of that function) and sets it on its copy of Savka.
+local savka_policy_ini = nil
+local function savka_policy()
+    if savka_policy_ini then return savka_policy_ini end
+    local trade_ini = ini_file("misc\\trade\\trade_pf_yanov_savka.ltx")
+    local whitelist = {}
+    for index = 0, trade_ini:line_count("savka_buy") - 1 do
+        local _, section = trade_ini:r_line("savka_buy", index, "", "")
+        whitelist[section] = true
+    end
+    local buy, sell = { "[savka_buy]" }, { "[savka_sell]" }
+    local settings = system_ini()
+    settings:section_for_each(function(section)
+        if settings:line_exist(section, "inv_weight") or settings:line_exist(section, "inv_name") then
+            if whitelist[section] then
+                buy[#buy + 1] = section .. " = " .. trade_ini:r_string("savka_buy", section)
+                sell[#sell + 1] = section .. " = " .. (trade_ini:r_string("savka_sell", section) or "")
+            else
+                buy[#buy + 1] = section
+                sell[#sell + 1] = section
+            end
+        end
+        return false
+    end)
+    savka_policy_ini = create_ini_file(table.concat(buy, "\n") .. "\n\n" .. table.concat(sell, "\n"))
+    return savka_policy_ini
+end
+
 local function on_rttrade(payload)
     if alife() ~= nil or not level.coop_trade_apply then return end
     local id, info, bd, sd = string.match(payload or "", "^(%d+);([^;]*);([^;]*);([^;]*)$")
     if not id then return end
     level.coop_trade_apply(tonumber(id), info, tonumber(bd) or 1, tonumber(sd) or 1)
+    local snpc = level.object_by_id(tonumber(id))
+    if snpc ~= nil and snpc:section() == "pf_yanov_savka" then
+        local ok, err = pcall(function()
+            local policy = savka_policy()
+            snpc:buy_condition(policy, "savka_buy")
+            snpc:sell_condition(policy, "savka_sell")
+        end)
+        clog("[coop-talk] Savka policy on the client for npc " .. id .. ": " .. tostring(ok) .. (ok and "" or (" " .. tostring(err))))
+    end
 end
 coop_net.register("rttrade", on_rttrade)
 

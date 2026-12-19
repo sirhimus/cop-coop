@@ -84,8 +84,12 @@ void CScriptGameObject::AddIconedTalkMessage(LPCSTR caption, LPCSTR text, LPCSTR
 	_AddIconedTalkMessage(caption, text, texture_name, templ_name);
 }
 
+bool coop_rtalk_iconed(LPCSTR caption, LPCSTR text, LPCSTR texture_name, LPCSTR templ_name); // COOP: talk17 (UITalkWnd.cpp)
+
 void _AddIconedTalkMessage(LPCSTR caption, LPCSTR text, LPCSTR texture_name, LPCSTR templ_name)
 {
+	if (coop_rtalk_iconed(caption, text, texture_name, templ_name)) // COOP: talk17 -- the line belongs to the talk of a client: it goes to him, not to the window of the host
+		return;
 	if (CUIGameCustom* current_ui = CurrentGameUI())
 	{
 		if (current_ui->TalkMenu->IsShown())

@@ -265,3 +265,139 @@ function npcspot_client_tick()
         if next(shown) == nil then npcspot_shown[id] = nil end
     end
 end
+
+-- COOP: talk17 (Nimble car tip). Nimble sells the position of a car; the red mark on the car is put by pf_yanov_nimble_dialog.script on the HOST map only.
+-- The host tells this script (nimble_mark / nimble_unmark, three one-line hooks in the Nimble script, apply_coop_patch.ps1 edit 56); every 5 s (and at each change)
+-- the host sends the whole list over the channel "nimblemk": "<level>@<id>,<spot type>,<hint>,<x>,<y>,<z>;...". A client puts the marks by the COORDINATES of the car
+-- (a mark of an object works only while the object is online on that machine, the car is usually far away). A mark that the host does not refresh for 15 s is dropped
+-- (a loaded save, a car that is gone). The tip is for everybody, as the orders of the Zverobay.
+local nm_marks = {}   -- host: "<id>|<type>" -> { id, t, h, x, y, z, seen }
+local nm_sent = nil
+local nm_sent_t = 0
+
+local function nm_position(id)
+    local pos = nil
+    pcall(function()
+        local o = level.object_by_id(id)
+        if o ~= nil then pos = o:position() end
+    end)
+    if pos == nil then
+        pcall(function()
+            local sim = alife()
+            local so = sim ~= nil and sim:object(id) or nil
+            if so ~= nil then pos = so.position end
+        end)
+    end
+    return pos
+end
+
+-- host: the mark of the car <object_id> exists on the host map (called by the Nimble script every tick while the mark is wanted)
+function nimble_mark(object_id, marker_type, hint)
+    if alife() == nil then return end
+    local key = tostring(object_id) .. "|" .. tostring(marker_type)
+    local pos = nm_position(object_id)
+    if pos == nil then return end
+    local now = time_global()
+    local rec = nm_marks[key]
+    if rec == nil then
+        nm_marks[key] = { id = object_id, t = tostring(marker_type), h = tostring(hint or ""), x = pos.x, y = pos.y, z = pos.z, seen = now }
+        nlog("[coop-nimble] mark of the car " .. tostring(object_id) .. " (" .. tostring(marker_type) .. ") is shared")
+        return
+    end
+    rec.seen = now
+    local dx, dy, dz = pos.x - rec.x, pos.y - rec.y, pos.z - rec.z
+    if dx * dx + dy * dy + dz * dz > 9 then rec.x, rec.y, rec.z = pos.x, pos.y, pos.z end
+end
+
+-- host: the mark of the car is gone from the host map
+function nimble_unmark(object_id, marker_type)
+    if alife() == nil then return end
+    local key = tostring(object_id) .. "|" .. tostring(marker_type)
+    if nm_marks[key] ~= nil then
+        nm_marks[key] = nil
+        nlog("[coop-nimble] mark of the car " .. tostring(object_id) .. " (" .. tostring(marker_type) .. ") is removed for everybody")
+    end
+end
+
+-- host: true when ANY living player (the host included) is within radius_sqr (3D) of the point; the Nimble script clears the mark by it
+function nimble_player_near(pos, radius_sqr)
+    if alife() == nil or pos == nil then return false end
+    local near = false
+    pcall(function()
+        for _, o in pairs(coop_actor.players()) do
+            if o:alive() then
+                local d = pos:distance_to(o:position())
+                if d * d <= radius_sqr then near = true end
+            end
+        end
+    end)
+    return near
+end
+
+-- host: called from update_vehicle_sales (every 0.5 s)
+function nimble_tick()
+    if alife() == nil then return end
+    local now = time_global()
+    local parts = {}
+    for key, r in pairs(nm_marks) do
+        if now - r.seen > 15000 then
+            nm_marks[key] = nil
+        else
+            parts[#parts + 1] = string.format("%d,%s,%s,%.1f,%.1f,%.1f;", r.id, r.t, r.h, r.x, r.y, r.z)
+        end
+    end
+    table.sort(parts)
+    local s = tostring(level.name()) .. "@" .. table.concat(parts)
+    if s ~= nm_sent or (#parts > 0 and now - nm_sent_t > 5000) then
+        nm_sent = s
+        nm_sent_t = now
+        send("nimblemk", s)
+    end
+end
+
+local nm_client = {}  -- client: "<id>|<type>" -> { spot, t, x, y, z }
+
+local function nm_client_drop(rec)
+    pcall(function() level.map_remove_user_spot(rec.t, rec.spot) end)
+end
+
+local function on_nimblemk(payload)
+    if alife() ~= nil then return end -- the host has its own marks
+    if not (level.map_add_user_spot and level.map_remove_user_spot and level.map_has_user_spot) then return end
+    local lvl, list = string.match(payload or "", "^([^@]*)@(.*)$")
+    if not lvl then return end
+    local want = {}
+    for id_s, t, h, x, y, z in string.gmatch(list, "(%d+),([%w_]+),([%w_]*),([%-%d%.]+),([%-%d%.]+),([%-%d%.]+);") do
+        want[id_s .. "|" .. t] = { t = t, h = h, x = tonumber(x), y = tonumber(y), z = tonumber(z) }
+    end
+    for key, rec in pairs(nm_client) do
+        local w = want[key]
+        local keep = false
+        if w ~= nil then
+            pcall(function()
+                local v = level.map_has_user_spot(rec.t, rec.spot)
+                local alive = (v == true) or (type(v) == "number" and v ~= 0)
+                local dx, dy, dz = w.x - rec.x, w.y - rec.y, w.z - rec.z
+                keep = alive and (dx * dx + dy * dy + dz * dz <= 9)
+            end)
+        end
+        if not keep then
+            nm_client_drop(rec)
+            nm_client[key] = nil
+            nlog("[coop-nimble] client: mark " .. key .. " removed")
+        end
+    end
+    for key, w in pairs(want) do
+        if nm_client[key] == nil then
+            local ok, spot = pcall(function() return level.map_add_user_spot(w.t, lvl, w.x, w.y, w.z, w.h) end)
+            if ok and spot and spot ~= 65535 then
+                nm_client[key] = { spot = spot, t = w.t, x = w.x, y = w.y, z = w.z }
+                nlog("[coop-nimble] client: mark " .. key .. " put by the coordinates")
+            else
+                nlog("[coop-nimble] client: mark " .. key .. " FAILED (" .. tostring(ok) .. ", " .. tostring(spot) .. ")")
+            end
+        end
+    end
+end
+
+register("nimblemk", on_nimblemk)

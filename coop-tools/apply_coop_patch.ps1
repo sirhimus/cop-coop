@@ -44,6 +44,7 @@
 #   53   Yanov / bunker residents wake near ANY player (pf_yanov_station, pf_yanov_freedom_residents, pf_scientist_bunker), the hint and detector news goes to every player (pf_dynamic_stashes); the patcher also copies gamedata\spawns\all.spawn to gamedata\levels\pripyat_full\alife.spawn
 #   54   lz_pda_hacking.script: guard alife() == nil on a coop client (client fallbacks in actor_owns_item / actual_item_section / scan_reflash_inventory, safe returns in server-only helpers) -- from PR #1 of pradigmaz
 #   55   pf_winter_melt.script: guard alife() == nil on a coop client in initialize(), discover() and update() (skipped when the ~winter addon is not installed) -- from PR #1 of pradigmaz
+#   56   pf_yanov_nimble_dialog.script: the car tip of Nimble for EVERY player (the mark goes to the clients over coop_net.script nimblemk; any living player within 5 m clears it)
 #   (13-15 patch one file in a chain; a file already at edit 14 or later is recognised, see Plan-LiteralChain)
 #
 # Usage (PowerShell):
@@ -6844,6 +6845,83 @@ function update(actor,options,position,precipitation,now,surface_allows_melt)
 '@
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMultiIfInstalled $files55 'pf_winter_melt.script: update() alife guard (edit 55)' '-- COOP: winter_melt_alife_update' $o $n
+
+# ---- Edit 56 (talk17): the car tip of Nimble (pf_yanov_nimble_dialog.script) for EVERY player.
+# The red mark of a bought car was put on the host map only. Now the script tells coop_net.script (nimble_mark / nimble_unmark / nimble_tick, in the coop pack), the host sends the list
+# to the clients (channel nimblemk), a client puts the mark by the coordinates, and ANY living player within 5 m of the car clears it for everybody.
+$files56 = @((Join-Path $GameDir 'gamedata\scripts\pf_yanov_nimble_dialog.script'))
+
+$o = @'
+local function remove_map_spots(object_id, marker_type)
+	while level.map_has_object_spot(object_id, marker_type) ~= 0 do
+		level.map_remove_object_spot(object_id, marker_type)
+	end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local function remove_map_spots(object_id, marker_type)
+	while level.map_has_object_spot(object_id, marker_type) ~= 0 do
+		level.map_remove_object_spot(object_id, marker_type)
+	end
+	pcall(function() coop_net.nimble_unmark(object_id, marker_type) end) -- COOP: talk17 nimble_unmark
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files56 'pf_yanov_nimble_dialog.script: remove_map_spots (edit 56)' '-- COOP: talk17 nimble_unmark' $o $n
+
+$o = @'
+			sale.marker_hint
+		)
+	end
+end
+
+local function current_game_seconds()
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+			sale.marker_hint
+		)
+	end
+	pcall(function() coop_net.nimble_mark(object_id, sale.marker_type, sale.marker_hint) end) -- COOP: talk17 nimble_mark
+end
+
+local function current_game_seconds()
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files56 'pf_yanov_nimble_dialog.script: ensure_vehicle_marker (edit 56)' '-- COOP: talk17 nimble_mark' $o $n
+
+$o = @'
+	if dx * dx + dy * dy + dz * dz <= sale.marker_reveal_distance_sqr then
+		remove_map_spots(object_id, sale.legacy_marker_type)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+	-- COOP: talk17 nimble_near: db.actor is the HOST only. In coop the mark of the car is for everybody and any living player within the distance clears it.
+	local coop_near = false
+	pcall(function() coop_near = coop_net.nimble_player_near(vehicle_position, sale.marker_reveal_distance_sqr) == true end)
+	if dx * dx + dy * dy + dz * dz <= sale.marker_reveal_distance_sqr or coop_near then
+		remove_map_spots(object_id, sale.legacy_marker_type)
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files56 'pf_yanov_nimble_dialog.script: update_vehicle_sale_marker (edit 56)' '-- COOP: talk17 nimble_near' $o $n
+
+$o = @'
+	for _, sale in pairs(runtime.pending_fuel) do
+		update_vehicle_sale_fuel(sale)
+	end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+	for _, sale in pairs(runtime.pending_fuel) do
+		update_vehicle_sale_fuel(sale)
+	end
+	pcall(function() coop_net.nimble_tick() end) -- COOP: talk17 nimble_tick
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files56 'pf_yanov_nimble_dialog.script: update_vehicle_sales (edit 56)' '-- COOP: talk17 nimble_tick' $o $n
 
 $alifeSrc  = Join-Path $GameDir 'gamedata\spawns\all.spawn'
 $alifeDst  = Join-Path $GameDir 'gamedata\levels\pripyat_full\alife.spawn'

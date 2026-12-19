@@ -202,6 +202,13 @@ void CUIInventoryUpgradeWnd::InitInventory(CUICellItem* cellItem, bool can_upgra
 			UpdateAllUpgrades();
 		}
 	}
+	else if (!IsGameTypeSingle() && m_inv_item != nullptr)
+	{
+		// COOP: talk17 -- a client has no A-Life, install_item never ran and the repair button stayed grey. Only the button is set here (same rule as install_item);
+		// the click asks the host (CUIActorMenu::TryRepairItem / RepairEffect_CurItem -> coop_talk.client_repair).
+		const bool coop_can_repair = m_inv_item->cast_weapon() != nullptr || m_inv_item->cast_outfit() != nullptr || m_inv_item->cast_helmet() != nullptr;
+		m_btn_repair->Enable(coop_can_repair && m_inv_item->GetCondition() < 0.99f);
+	}
 }
 
 // ------------------------------------------------------------------------------------------

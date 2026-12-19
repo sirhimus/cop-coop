@@ -1082,6 +1082,16 @@ bool coop_rtalk_on_answer(CInventoryOwner* speaker, LPCSTR raw_text)
 	return true;
 }
 
+// COOP: talk17 -- a line with an icon ("item received / lost", "money") that a script gives to the player of a talk run for a CLIENT (class B): AddIconedTalkMessage asks here first.
+// The window of the HOST must not get it (it is not the talk of the host); the client shows it in its live window (event "I" -> coop_talk.script -> level.coop_talk_riconed).
+bool coop_rtalk_iconed(LPCSTR caption, LPCSTR text, LPCSTR texture_name, LPCSTR templ_name)
+{
+	if (!g_rt_cur)
+		return false;
+	rt_ev(*g_rt_cur, "I", caption ? caption : "", text ? text : "", texture_name ? texture_name : "", templ_name ? templ_name : "");
+	return true;
+}
+
 // CInventoryOwner::net_Destroy: an object of a talk goes away: the talk ends BEFORE the talk partner pointer of the other one dangles (Lua sees it and tells the client)
 void coop_rtalk_owner_destroyed(CInventoryOwner* io)
 {
@@ -1202,6 +1212,14 @@ void coop_talk_rq_done()
 {
 	if (CUITalkWnd* w = coop_remote_wnd())
 		w->CoopRemoteQuestionsDone();
+}
+
+// COOP: talk17 -- the client: an iconed line of the host (event "I") in the live window
+void coop_talk_riconed(LPCSTR caption, LPCSTR text, LPCSTR texture_name, LPCSTR templ_name)
+{
+	g_cw_ping = Device.dwTimeGlobal;
+	if (CUITalkWnd* w = coop_remote_wnd())
+		w->CoopMirrorIconed(caption, text, texture_name, templ_name);
 }
 
 void CUITalkWnd::CoopRemoteLine(bool i_am, LPCSTR raw_text)
