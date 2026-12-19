@@ -184,6 +184,15 @@ protected:
 	u32							m_coop_trade_resync_at;
 	u32							m_coop_trade_resync_end;
 	u8							m_coop_trade_resync_left;
+	// COOP: swap5 -- this window in the trade mode is also the gear exchange of two players (the session is Lua, coop_swap.script; this is its view)
+	bool						m_coop_swap = false;
+	xr_string					m_coop_text_me;
+	xr_string					m_coop_text_partner;
+	xr_string					m_coop_money_partner;
+	xr_string					m_coop_btn_saved;
+	CUI3tButton*				m_coop_btn = nullptr; // COOP: swap6: the button of the exchange (the "Sell" button of the layout, or "trade_button" if a layout has one)
+	shared_str					m_coop_hint_saved; // COOP: swap6
+	shared_str					m_coop_stat_hint_saved; // COOP: swap6
 
 private:
 	struct SkinTexture
@@ -399,6 +408,9 @@ protected:
 	void						CoopTradeArmResync			(); // COOP: talk12
 	void						CoopTradeResync				(); // COOP: talk12
 	bool						CanMoveToPartner			(PIItem pItem);
+	bool						CoopSwapAllowed				(PIItem item); // COOP: swap5
+	void						CoopSwapNotifyOffer			(); // COOP: swap5
+	void						CoopSwapTick				(); // COOP: swap5
 	void						TransferItems				(CUIDragDropListEx* pSellList, CUIDragDropListEx* pBuyList, CTrade* pTrade, bool bBuying);
 	void						TransferItemsMp             (CUIDragDropListEx* pSellList, CUIDragDropListEx* pBuyList, CTrade* pTrade, bool bBuying);
 
@@ -408,6 +420,12 @@ public:
 
 	CUICellItem*				CurrentItem					();
 	void						SetCurrentItem				(CUICellItem* itm);
+	// COOP: swap5 -- the gear exchange (called from level.coop_swap_*, Lua)
+	bool						CoopSwapOpen				(CInventoryOwner* partner);
+	void						CoopSwapClose				();
+	void						CoopSwapView				(LPCSTR partner_ids, LPCSTR text_me, LPCSTR text_partner, LPCSTR money_partner, LPCSTR button_text);
+	void						CoopSwapClear				();
+	bool						CoopSwapIsOpen				() { return m_coop_swap && IsShown(); }
 	virtual bool				StopAnyMove					();
 	virtual void				SendMessage					(CUIWindow* pWnd, s16 msg, void* pData = NULL);
 	virtual void				Draw						();

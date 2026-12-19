@@ -17,6 +17,7 @@ local key_furnghost = "furnghost" -- COOP: furnghost3
 local cmd_carfov = "coop_car_fov" -- COOP: seats6
 local key_autosave = "autosave_min" -- COOP: votel1
 local cmd_recperiod = "coop_rec_period" -- COOP: votel1
+local key_swapwnd = "swapwnd" -- COOP: swap5: window of the gear exchange: 0 = simple (legacy), 1 = the trade window of the engine (authentic); a line of userdata\coop_numbers.txt
 local AUTOSAVE_DEFAULT, AUTOSAVE_MAX = 10, 30
 local RECPERIOD_DEFAULT, RECPERIOD_MIN, RECPERIOD_MAX = 30, 10, 90
 
@@ -62,6 +63,13 @@ local function recperiod_value()
 	local ok, v = pcall(function() return get_console():get_integer(cmd_recperiod) end)
 	if not ok or not v then return RECPERIOD_DEFAULT end
 	return clamp(v, RECPERIOD_MIN, RECPERIOD_MAX)
+end
+
+-- COOP: swap5: the saved choice of the window of the gear exchange (0 = simple / legacy, 1 = engine / authentic)
+local function swapwnd_value()
+	local ok, v = pcall(function() return coop_settings.read_int(key_swapwnd, 0) end)
+	if not ok then return 0 end
+	return clamp(v, 0, 1)
 end
 
 class "coop_page" (CUIWindow)
@@ -111,14 +119,30 @@ function coop_page:__init(xml) super()
 		self.recperiod = nil
 		page_log("the sliders could not be made: " .. tostring(err))
 	end
+	-- COOP: swap5: the drop-down list "window of the gear exchange" (made inside pcall: if it cannot be made the other rows still work)
+	local ok2, err2 = pcall(function()
+		local r = xml:InitStatic("row_slider", nil)
+		xml:InitStatic("swapwnd:label", r)
+		local cb = xml:InitComboBox("swapwnd:combo", r)
+		cb:AddItem("coop_opt_swapwnd_legacy", 0)
+		cb:AddItem("coop_opt_swapwnd_engine", 1)
+		xml:InitStatic("hint_swapwnd", r)
+		self.swapwnd = cb
+		add_row(r)
+	end)
+	if not ok2 then
+		self.swapwnd = nil
+		page_log("the drop-down list could not be made: " .. tostring(err2))
+	end
 end
 function coop_page:__finalize() end
-function coop_page:SetValues(on_nametags, on_furnghost, on_carfov, autosave_min, rec_period)
+function coop_page:SetValues(on_nametags, on_furnghost, on_carfov, autosave_min, rec_period, swapwnd)
 	self.nametags:SetCheck(on_nametags == true)
 	self.furnghost:SetCheck(on_furnghost ~= false) -- COOP: furnghost3 (default on)
 	self.carfov:SetCheck(on_carfov ~= false) -- COOP: seats6 (default on)
 	if self.autosave then self.autosave:SetIValue(clamp(autosave_min, 0, AUTOSAVE_MAX)) end -- COOP: votel1
 	if self.recperiod then self.recperiod:SetIValue(clamp(rec_period, RECPERIOD_MIN, RECPERIOD_MAX)) end -- COOP: votel1
+	if self.swapwnd then pcall(function() self.swapwnd:SetCurrentIdx(clamp(swapwnd, 0, 1)) end) end -- COOP: swap5
 end
 function coop_page:GetNametags()
 	return self.nametags:GetCheck() == true
@@ -137,6 +161,14 @@ function coop_page:GetAutosave() -- COOP: votel1
 end
 function coop_page:GetRecPeriod() -- COOP: votel1
 	return clamp(self.recperiod:GetIValue(), RECPERIOD_MIN, RECPERIOD_MAX)
+end
+function coop_page:HasSwapWnd() -- COOP: swap5
+	return self.swapwnd ~= nil
+end
+function coop_page:GetSwapWnd() -- COOP: swap5
+	local ok, v = pcall(function() return self.swapwnd:GetCurrentIdx() end)
+	if not ok then return 0 end
+	return clamp(v, 0, 1)
 end
 
 local function close_dialog(self)
@@ -161,7 +193,7 @@ local function next_tab_position(self)
 end
 
 local function set_all_values(self) -- COOP: votel1 (one place for the five values)
-	self.dlg_coop:SetValues(nametags_on(), furnghost_on(), carfov_on(), autosave_value(), recperiod_value())
+	self.dlg_coop:SetValues(nametags_on(), furnghost_on(), carfov_on(), autosave_value(), recperiod_value(), swapwnd_value())
 end
 
 function install()
@@ -209,7 +241,7 @@ function install()
 	local reset = options.OnBtnKeybDefault
 	function options:OnBtnKeybDefault(...)
 		if self.tab:GetActiveId() ~= tab_id then return reset(self, ...) end
-		self.dlg_coop:SetValues(true, true, true, AUTOSAVE_DEFAULT, RECPERIOD_DEFAULT)
+		self.dlg_coop:SetValues(true, true, true, AUTOSAVE_DEFAULT, RECPERIOD_DEFAULT, 0)
 	end
 
 	local accept = options.OnBtnAccept
@@ -221,6 +253,9 @@ function install()
 		if self.dlg_coop:HasSliders() then -- COOP: votel1
 			console:execute(cmd_recperiod .. " " .. tostring(self.dlg_coop:GetRecPeriod()))
 			pcall(function() coop_settings.set_int(key_autosave, self.dlg_coop:GetAutosave()) end)
+		end
+		if self.dlg_coop:HasSwapWnd() then -- COOP: swap5
+			pcall(function() coop_settings.set_int(key_swapwnd, self.dlg_coop:GetSwapWnd()) end)
 		end
 		console:execute("cfg_save")
 		pcall(function() coop_settings.set_bool(key_furnghost, self.dlg_coop:GetFurnGhost()) end) -- COOP: furnghost3: one error must not keep the window open

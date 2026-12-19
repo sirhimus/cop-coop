@@ -559,6 +559,8 @@ void CUIActorMenu::InitInventoryContents(CUIDragDropListEx* pBagList)
 		CMPPlayersBag* bag = smart_cast<CMPPlayersBag*>( &(*itb)->object() );
 		if ( bag )
 			continue;
+		if (m_coop_swap && !CoopSwapAllowed(*itb)) // COOP: swap5: the knife, the bolt, the torch ... are not exchanged
+			continue;
 
 		CUICellItem* itm = create_cell_item( *itb );
 		curr_list->SetItem(itm);

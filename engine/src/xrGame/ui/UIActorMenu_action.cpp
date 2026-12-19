@@ -215,6 +215,8 @@ bool CUIActorMenu::OnItemDrop(CUICellItem* itm)
 	EDDListType t_new		= GetListType(new_owner);
 	EDDListType t_old		= GetListType(old_owner);
 
+	if (m_coop_swap && !(t_new == iActorTrade || (t_old == iActorTrade && t_new == iActorBag) || (t_old == t_new && (t_old == iActorBag || t_old == iActorTrade)))) // COOP: swap5: in the exchange an item moves only between my backpack and my offer
+		return true;
 	if ( !AllowItemDrops(t_old, t_new) )
 	{
 		Msg("incorrect action [%d]->[%d]",t_old, t_new);
@@ -344,6 +346,7 @@ bool CUIActorMenu::OnItemDrop(CUICellItem* itm)
 		//-Alundaio
 	}
 
+	CoopSwapNotifyOffer(); // COOP: swap5 (drop)
 	UpdateConditionProgressBars	();
 	UpdateItemsPlace			();
 
@@ -365,6 +368,8 @@ bool CUIActorMenu::OnItemDbClick(CUICellItem* itm)
 	CUIDragDropListEx*	old_owner		= itm->OwnerList();
 	EDDListType t_old					= GetListType(old_owner);
 
+	if (m_coop_swap && (t_old == iPartnerTrade || t_old == iPartnerTradeBag)) // COOP: swap5: the other player's items move only when he offers them
+		return true;
 	switch ( t_old )
 	{
 	case iActorSlot:
@@ -446,6 +451,7 @@ bool CUIActorMenu::OnItemDbClick(CUICellItem* itm)
 
 	}; //switch 
 
+	CoopSwapNotifyOffer(); // COOP: swap5 (dblclick)
 	UpdateConditionProgressBars();
 	UpdateItemsPlace();
 
@@ -462,6 +468,8 @@ bool CUIActorMenu::OnItemSelected(CUICellItem* itm)
 
 bool CUIActorMenu::OnItemRButtonClick(CUICellItem* itm)
 {
+	if (m_coop_swap) // COOP: swap5: no context menu in the exchange window
+		return true;
 	if (IsInventoryFillPending(itm->OwnerList())) return true; // COP-ENG-253
 	SetCurrentItem( itm );
 	InfoCurItem( nullptr );
@@ -554,6 +562,8 @@ bool CUIActorMenu::OnKeyboardAction(int dik, EUIMessages keyboard_action)
 	InfoCurItem( nullptr );
 	if ( is_binded(kDROP, dik) )
 	{
+		if (m_coop_swap) // COOP: swap5: nothing is dropped from the exchange window
+			return true;
 		if ( WINDOW_KEY_PRESSED == keyboard_action && CurrentIItem() && !CurrentIItem()->IsQuestItem()
 			&& CurrentIItem()->parent_id()==m_pActorInvOwner->object_id() )
 		{

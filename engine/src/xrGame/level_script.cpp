@@ -899,6 +899,41 @@ static float coop_max_carry(int actor_id)
 	return owner ? owner->MaxCarryWeight() : 0.f;
 }
 
+// COOP: swap5 -- the gear exchange in the engine window (the trade window of the engine in the exchange mode); the session is in coop_swap.script
+static bool coop_swap_open(int partner_id)
+{
+	if (IsGameTypeSingle() || partner_id < 0 || partner_id > 65535 || !CurrentGameUI())
+		return false;
+	CObject* obj = Level().Objects.net_Find(static_cast<u16>(partner_id));
+	CInventoryOwner* partner = (obj && !obj->getDestroy()) ? smart_cast<CInventoryOwner*>(obj) : nullptr;
+	if (!partner)
+		return false;
+	return CurrentGameUI()->ActorMenu().CoopSwapOpen(partner);
+}
+
+static void coop_swap_close()
+{
+	if (CurrentGameUI())
+		CurrentGameUI()->ActorMenu().CoopSwapClose();
+}
+
+static void coop_swap_view(LPCSTR partner_ids, LPCSTR text_me, LPCSTR text_partner, LPCSTR money_partner, LPCSTR button_text)
+{
+	if (CurrentGameUI())
+		CurrentGameUI()->ActorMenu().CoopSwapView(partner_ids, text_me, text_partner, money_partner, button_text);
+}
+
+static void coop_swap_clear()
+{
+	if (CurrentGameUI())
+		CurrentGameUI()->ActorMenu().CoopSwapClear();
+}
+
+static bool coop_swap_is_open()
+{
+	return CurrentGameUI() && CurrentGameUI()->ActorMenu().CoopSwapIsOpen();
+}
+
 // COOP: host only. -1 = unknown or stale report, 0 = exposed, 1 = in a shelter
 static int coop_cover_state(u16 actor_id)
 {
@@ -2216,6 +2251,11 @@ void CLevel::script_register(lua_State *L)
 		def("coop_med_consume",				coop_med_consume), // COOP: med1
 		def("coop_item_to_ruck",				coop_item_to_ruck), // COOP: swap1
 		def("coop_max_carry",					coop_max_carry), // COOP: swap3
+		def("coop_swap_open",					coop_swap_open), // COOP: swap5
+		def("coop_swap_close",					coop_swap_close), // COOP: swap5
+		def("coop_swap_view",					coop_swap_view), // COOP: swap5
+		def("coop_swap_clear",					coop_swap_clear), // COOP: swap5
+		def("coop_swap_is_open",				coop_swap_is_open), // COOP: swap5
 		def("coop_world_infos_get",				coop_world_infos_get_lua), // COOP: worldinfo1
 		def("coop_world_infos_put",				coop_world_infos_put_lua), // COOP: worldinfo1
 		def("coop_corpses_get",					coop_corpses_get_lua), // COOP: corpse2

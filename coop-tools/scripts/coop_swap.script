@@ -31,6 +31,7 @@ local LAST_SLOT = 23
 
 local MAIN_SLOT   = {[2] = "pistol", [3] = "rifle", [7] = "outfit", [9] = "detector", [12] = "helmet"}
 local HIDDEN_SLOT = {[1] = true, [5] = true, [6] = true, [8] = true, [10] = true, [13] = true} -- knife, binoculars, bolt, pda, torch, the backpack itself: never shown, never moved
+local GRENADE_SLOT = 4 -- COOP: swap7: slot 4 = grenades; the engine shows a grenade of this slot among the BACKPACK items (UIActorMenuInventory.cpp GetSlotList), so the exchange treats it as one
 local BLACKLIST   = {mp_players_rukzak = true, device_pda = true}
 
 local PANELS = {
@@ -42,6 +43,16 @@ local PANELS = {
 
 local swap_wnd = nil
 local ask_wnd = nil
+
+-- COOP: swap5: the setting "window of the exchange" (userdata\coop_numbers.txt, line swapwnd): 0 = the simple Lua window (legacy), 1 = the engine trade window (authentic).
+-- Read every time a window opens, so it can be changed without leaving the game. The two players may use different windows: the wire is the same.
+local SETTING_ENGINE = "swapwnd"
+local function want_engine()
+    local ok, v = pcall(function() return coop_settings.read_int(SETTING_ENGINE, 0) end)
+    if not ok or v ~= 1 then return false end
+    local ok2, has = pcall(function() return level.coop_swap_open ~= nil end)
+    return ok2 and has == true
+end
 
 -- ================================================================ helpers
 
@@ -135,7 +146,7 @@ end
 -- called from coop_pmenu.use_player_impl: true while one of our windows is on the screen
 function is_ui_open()
     -- COOP: swap2 -- a window that was hidden from outside (e.g. by a HUD animation) is closed for real, the partner is told
-    if swap_wnd ~= nil and swap_wnd.open == true and swap_wnd.t_opened and time_global() - swap_wnd.t_opened > 1500 then
+    if swap_wnd ~= nil and swap_wnd.open == true and swap_wnd.mode ~= "engine" and swap_wnd.t_opened and time_global() - swap_wnd.t_opened > 1500 then
         local ok, shown = pcall(function() return swap_wnd:IsShown() end)
         if ok and shown == false then
             clog("[coop-swap] the window was hidden from outside: closing the session")
@@ -201,6 +212,17 @@ local function is_noequip_section(sect)
         or string.find(sect, "^torch") ~= nil or string.find(sect, "^wpn_binoc") ~= nil
 end
 
+-- COOP: swap5: is this item (id) in the inventory of my actor?
+local function owned_by_me(id)
+    local ok, r = pcall(function()
+        local o = level.object_by_id(id)
+        if not o then return false end
+        local p = o:parent()
+        return p ~= nil and p:id() == my_id()
+    end)
+    return ok and r == true
+end
+
 local function hash_str(s)
     local h = 5381
     for i = 1, #s do h = (h * 33 + string.byte(s, i)) % 4294967296 end
@@ -227,6 +249,7 @@ local function scan_inventory(actor)
             local id = item:id()
             if BLACKLIST[sect] then return end
             local s = slotted[id]
+            if s == GRENADE_SLOT then s = nil end -- COOP: swap7
             if s and HIDDEN_SLOT[s] then return end
             if s and MAIN_SLOT[s] then
                 out.main[s] = {id = id, section = sect}
@@ -872,6 +895,8 @@ function coop_swap_wnd:__init() super()
     self:AddCallback("sw_swap", ui_events.BUTTON_CLICKED, self.OnSwap, self)
     self:AddCallback("sw_cancel", ui_events.BUTTON_CLICKED, self.OnCancel, self)
     pcall(function() self.btn_swap:Enable(false) end) -- steps 3+4 switch it on
+    self.mode = "lua" -- COOP: swap5: "engine" = the engine trade window shows the items, this object is only the session
+    self.offer_ids = {} -- COOP: swap5: engine mode: the ids of the items in my offer (set)
     self.open = false
     self.hits = {}
     self.offer = {}
@@ -911,6 +936,9 @@ function coop_swap_wnd:Open(sid, partner, pnick)
     self.hits = {}
     self.ready_me, self.ready_p = false, false
     self.note, self.note_until = nil, 0
+    self.offer_ids = {} -- COOP: swap5
+    self.mode = want_engine() and "engine" or "lua" -- COOP: swap5
+    self.view_sig = nil
     -- fixed positions that depend on the screen
     put(self.money_l, LEFT_X, 70, g.pw, 24)
     put(self.money_r, self.rx, 70, g.pw, 24)
@@ -925,13 +953,23 @@ function coop_swap_wnd:Open(sid, partner, pnick)
     self.btn_swap:SetWndPos(vector2():set(self.rx, BTN_Y))
     self.title:SetText(tr("coop_sw_title"))
     self:Rescan()
-    self:Render()
+    if self.mode ~= "engine" then self:Render() end
     local now = time_global()
     self.t_poll, self.t_check, self.t_sent = now, now, 0
     self.open = true
     self.t_opened = time_global()
-    clog("[coop-swap] window opened: session " .. tostring(sid) .. ", partner " .. tostring(pnick) .. " (" .. tostring(partner) .. ")")
-    self:ShowDialog(true)
+    clog("[coop-swap] window opened: session " .. tostring(sid) .. ", partner " .. tostring(pnick) .. " (" .. tostring(partner) .. "), window: " .. self.mode)
+    if self.mode == "engine" then -- COOP: swap5: the engine window (C++) shows the items; if it cannot be opened the simple window is used
+        local okw, resw = pcall(level.coop_swap_open, partner)
+        if not (okw and resw == true) then
+            clog("[coop-swap] the engine window could not be opened (ok=" .. tostring(okw) .. " res=" .. tostring(resw) .. "): the simple window is used")
+            self.mode = "lua"
+            self.offer_ids = {}
+            self:Rescan()
+            self:Render()
+        end
+    end
+    if self.mode ~= "engine" then self:ShowDialog(true) end
     self:SendState()
 end
 
@@ -942,18 +980,23 @@ function coop_swap_wnd:MyGroups()
     for _, key in ipairs(inv.keys) do
         local e = inv.items[key]
         local n_off = math.min(self.offer[key] or 0, #e.ids)
-        local function part(from, to)
+        local by_id = (self.mode == "engine") -- COOP: swap5: in the engine window the offer is a set of ids, in the simple one "the first n of the group"
+        local function part(want_offered)
             local cnt, w, rd = 0, 0, 0
-            for i = from, to do
-                cnt = cnt + 1
-                w = w + e.wts[i]
-                rd = rd + e.rds[i]
+            for i = 1, #e.ids do
+                local offered
+                if by_id then offered = (self.offer_ids[e.ids[i]] == true) else offered = (i <= n_off) end
+                if offered == want_offered then
+                    cnt = cnt + 1
+                    w = w + e.wts[i]
+                    rd = rd + e.rds[i]
+                end
             end
             return cnt, w, rd
         end
-        local nb, wb, rb = part(n_off + 1, #e.ids)
+        local nb, wb, rb = part(false)
         if nb > 0 then bag[#bag + 1] = {section = e.section, cond = e.cond, ammo = e.isammo and rb or 0, w = wb, count = nb, key = key} end
-        local no, wo, ro = part(1, n_off)
+        local no, wo, ro = part(true)
         if no > 0 then off[#off + 1] = {section = e.section, cond = e.cond, ammo = e.isammo and ro or 0, w = wo, count = no, key = key} end
     end
     return bag, off
@@ -962,8 +1005,9 @@ end
 function coop_swap_wnd:Snapshot()
     local bag, off = self:MyGroups()
     local offs = ser_groups(off)
-    self.osig = hash_str(offs)
-    return tostring(my_money()) .. "#" .. ser_groups(bag) .. "#" .. offs
+    local idstr = table.concat(self:OfferIds(), ",") -- COOP: swap5: wire v2: the ids of the offered items (the engine window of the other player shows the real items)
+    self.osig = hash_str(offs .. "|" .. idstr)
+    return tostring(my_money()) .. "#" .. ser_groups(bag) .. "#" .. offs .. "#" .. idstr
 end
 
 function coop_swap_wnd:EquipSig()
@@ -977,6 +1021,11 @@ end
 function coop_swap_wnd:Rescan()
     local inv = scan_inventory()
     self.inv = inv
+    if self.mode == "engine" then -- COOP: swap5: an offered item that is no more in my inventory leaves the offer
+        for id in pairs(self.offer_ids) do
+            if not owned_by_me(id) then self.offer_ids[id] = nil end
+        end
+    end
     for key, n in pairs(self.offer) do
         local e = inv.items[key]
         if not e then
@@ -1040,7 +1089,7 @@ end
 function coop_swap_wnd:ApplyPartner(s)
     local f = split(s, "#")
     local first = (self.partner_st == nil)
-    self.partner_st = {money = tonumber(f[1]) or 0, bag = parse_groups(f[2] or ""), off = parse_groups(f[3] or "")}
+    self.partner_st = {money = tonumber(f[1]) or 0, bag = parse_groups(f[2] or ""), off = parse_groups(f[3] or ""), ids_csv = f[4] or ""} -- COOP: swap5: ids = wire v2
     self.relayout = true
     if first then
         clog("[coop-swap] first state of the partner: " .. tostring(#self.partner_st.bag) .. " groups in the backpack, " .. tostring(#self.partner_st.off) .. " offered")
@@ -1241,6 +1290,11 @@ end
 
 function coop_swap_wnd:OfferIds()
     local ids = {}
+    if self.mode == "engine" then -- COOP: swap5
+        for id in pairs(self.offer_ids) do ids[#ids + 1] = id end
+        table.sort(ids)
+        return ids
+    end
     for key, n in pairs(self.offer) do
         local e = self.inv.items[key]
         if e then
@@ -1341,6 +1395,7 @@ function coop_swap_wnd:SetReady(ia, fa, ib, fb)
     self.ready_me, self.ready_p = mine, theirs
     if was and not mine and not theirs and not recent and not self.just_done then
         self.note, self.note_until = tr("coop_sw_reset"), time_global() + 5000
+        if self.mode == "engine" then tip(self.note) end -- COOP: swap5
     end
     self.just_done = false
     self.relayout = true
@@ -1354,6 +1409,10 @@ function coop_swap_wnd:OnSwapDone(ok, reason, extra)
     if ok then
         self.just_done = true
         self.offer = {}
+        if self.mode == "engine" then -- COOP: swap5: both offers are void, the engine window rebuilds its lists
+            self.offer_ids = {}
+            pcall(level.coop_swap_clear)
+        end
         self.note, self.note_until = tr("coop_sw_done"), time_global() + 5000
         tip(tr("coop_sw_done"))
         self.t_poll = time_global() - POLL_MS + 300
@@ -1375,7 +1434,7 @@ end
 function coop_swap_wnd:Finish(reason)
     if not self.open then return end
     self.open = false
-    self:HideDialog()
+    if self.mode == "engine" then pcall(level.coop_swap_close) else self:HideDialog() end -- COOP: swap5
     request_close(self.sid, reason)
 end
 
@@ -1383,7 +1442,7 @@ end
 function coop_swap_wnd:CloseRemote(who, reason)
     if not self.open then return end
     self.open = false
-    self:HideDialog()
+    if self.mode == "engine" then pcall(level.coop_swap_close) else self:HideDialog() end -- COOP: swap5
     if who ~= my_id() then
         local key = "coop_sw_closed_" .. tostring(reason)
         local text = tr(key)
@@ -1392,20 +1451,20 @@ function coop_swap_wnd:CloseRemote(who, reason)
     end
 end
 
-function coop_swap_wnd:Update()
-    CUIScriptWnd.Update(self)
-    if not self.open then return end
+-- COOP: swap5: the work of the session that is the same for both windows (checks, reading my inventory, sending my state). false = the session is over.
+function coop_swap_wnd:Step()
+    if not self.open then return false end
     local now = time_global()
     if now - self.t_check >= 500 then
         self.t_check = now
         if not db.actor or not is_alive(db.actor) then
             self:Finish("dead")
-            return
+            return false
         end
         if not player_near(self.partner, MAX_KEEP) then
             self:Finish("walk")
             tip(tr("coop_sw_closed_walk"))
-            return
+            return false
         end
     end
     if now - self.t_poll >= POLL_MS then
@@ -1416,10 +1475,44 @@ function coop_swap_wnd:Update()
         self.note = nil
         self.relayout = true
     end
-    if self.relayout then self:Render() end
     local gap = (self.fast > 0) and FAST_MS or BEAT_MS
     if (self.dirty and now - self.t_sent >= SEND_GAP) or now - self.t_sent >= gap then self:SendState() end
+    return self.open
+end
+
+function coop_swap_wnd:Update()
+    CUIScriptWnd.Update(self)
+    if not self.open or self.mode == "engine" then return end
+    if not self:Step() then return end
+    if self.relayout then self:Render() end
     self:UpdateHover()
+end
+
+-- COOP: swap5: the engine window: the texts for the "price" fields and the button
+function coop_swap_wnd:StatusTexts()
+    local t_me = self.ready_me and tr("coop_sw_ready_me") or ""
+    local t_p = self.ready_p and tr("coop_sw_ready") or ""
+    local btn = self.ready_me and tr("coop_sw_cancel") or tr("coop_sw_swap")
+    return t_me, t_p, btn
+end
+
+-- COOP: swap5: what the other player offers, the confirmations and the button go to the engine window (only when something changed)
+function coop_swap_wnd:PushView()
+    local st = self.partner_st
+    local ids = st and st.ids_csv or ""
+    local money = st and (tostring(math.floor(st.money or 0)) .. " RU") or ""
+    local t_me, t_p, btn = self:StatusTexts()
+    local sig = ids .. "|" .. t_me .. "|" .. t_p .. "|" .. money .. "|" .. btn
+    if sig == self.view_sig then return end
+    self.view_sig = sig
+    local ok, err = pcall(level.coop_swap_view, ids, t_me, t_p, money, btn)
+    if not ok then clog("[coop-swap] ERROR in coop_swap_view: " .. tostring(err)) end
+end
+
+function coop_swap_wnd:Tick()
+    if not self.open or self.mode ~= "engine" then return end
+    if not self:Step() then return end
+    self:PushView()
 end
 
 function coop_swap_wnd:OnKeyboard(dik, action)
@@ -1450,4 +1543,92 @@ end
 
 -- loads this script (the handlers above are registered when the file is loaded)
 function init()
+end
+
+-- ================================================================ COOP: swap5 -- the engine window calls these (UIActorMenuTrade.cpp: coop_swap.ui_*)
+
+-- may this item be exchanged? (my items: not the knife / bolt / torch / binoculars / pda; the other player's: only from his backpack)
+local ALLOW = {}
+local function allow_set(pid)
+    local now = time_global()
+    local c = ALLOW[pid]
+    if c and now - c.t < 400 then return c.set end
+    local set = {}
+    local obj = level.object_by_id(pid)
+    if obj then
+        local inv = scan_inventory(obj)
+        for id in pairs(inv.ruck) do set[id] = true end
+        if pid == my_id() then -- my equipped things may be dragged into the offer (the engine puts them into the backpack first)
+            for _, e in pairs(inv.main) do set[e.id] = true end
+            for _, e in ipairs(inv.extras) do set[e.id] = true end
+        end
+    end
+    ALLOW[pid] = {t = now, set = set}
+    return set
+end
+
+function ui_allowed(obj)
+    local ok, res = pcall(function()
+        if not obj then return false end
+        if BLACKLIST[obj:section()] then return false end
+        local par = obj:parent()
+        if not par then return false end
+        return allow_set(par:id())[obj:id()] == true
+    end)
+    if not ok then
+        clog("[coop-swap] ERROR in ui_allowed: " .. tostring(res))
+        return true
+    end
+    return res == true
+end
+
+-- every frame while the engine window is open
+function ui_tick()
+    local w = swap_wnd
+    if w and w.open and w.mode == "engine" then
+        local ok, err = pcall(w.Tick, w)
+        if not ok then clog("[coop-swap] ERROR in ui_tick: " .. tostring(err)) end
+    end
+end
+
+-- the list of the ids in my offer changed (the player dragged an item)
+function ui_offer(csv)
+    local w = swap_wnd
+    if not (w and w.open and w.mode == "engine") then return end
+    local ok, err = pcall(function()
+        local ids = {}
+        for id in string.gmatch(csv or "", "%d+") do ids[#ids + 1] = tonumber(id) end
+        table.sort(ids)
+        local set, n = {}, 0
+        for _, id in ipairs(ids) do
+            if n >= MAX_OFFER_ITEMS then
+                tip(string.format(tr("coop_sw_too_many"), MAX_OFFER_ITEMS))
+                break
+            end
+            set[id] = true
+            n = n + 1
+        end
+        w.offer_ids = set
+        w:Rescan()
+    end)
+    if not ok then clog("[coop-swap] ERROR in ui_offer: " .. tostring(err)) end
+end
+
+-- the button of the engine window
+function ui_swap()
+    local w = swap_wnd
+    if w and w.open and w.mode == "engine" then
+        local ok, err = pcall(w.OnSwap, w)
+        if not ok then clog("[coop-swap] ERROR in ui_swap: " .. tostring(err)) end
+    end
+end
+
+-- the engine window was closed (Esc, the HUD, ...): the session ends
+function ui_closed()
+    local w = swap_wnd
+    if w and w.open and w.mode == "engine" then
+        clog("[coop-swap] the engine window was closed")
+        w.open = false
+        request_close(w.sid, "user")
+    end
 end

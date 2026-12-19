@@ -320,6 +320,11 @@ void CUIActorMenu::Update()
 		}
 	case mmTrade:
 		{
+			if (m_coop_swap) // COOP: swap5: the exchange of two players: Lua drives the window
+			{
+				CoopSwapTick();
+				break;
+			}
 			CoopTradeResync(); // COOP: talk12
 			if(m_pPartnerInvOwner->inventory().ModifyFrame() != m_trade_partner_inventory_state)
 				InitPartnerInventoryContents	();
@@ -536,7 +541,7 @@ void CUIActorMenu::InfoCurItem( CUICellItem* cell_item )
 		compare_item = m_pActorInvOwner->inventory().ItemFromSlot(compare_slot);
 	}
 
-	if(GetMenuMode()==mmTrade)
+	if(GetMenuMode()==mmTrade && !m_coop_swap) // COOP: swap5: no prices in the exchange
 	{
 		CInventoryOwner* item_owner = current_item->m_pInventory->GetOwner() ? current_item->m_pInventory->GetOwner()->cast_inventory_owner() : nullptr;
 		u32 item_price = u32(-1);

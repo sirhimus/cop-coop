@@ -26,6 +26,8 @@
 #include "UIGameSP.h"
 #include "UITalkWnd.h"
 #include "Car.h"
+#include "../Level.h" // COOP: swap5
+#include "../../xrUI/Widgets/UIBtnHint.h" // COOP: swap5
 
 // -------------------------------------------------
 
@@ -49,25 +51,31 @@ void CUIActorMenu::InitTradeMode()
 	m_PartnerBottomInfo->Show		(true);
 	m_PartnerWeight->Show			(true);
     if (m_trade_button)
-        m_trade_button->Show(true);
+        m_trade_button->Show(!m_coop_swap || m_trade_button == m_coop_btn); // COOP: swap6 (btn)
     if (m_trade_buy_button)
-        m_trade_buy_button->Show(true);
+        m_trade_buy_button->Show(!m_coop_swap); // COOP: swap5
     if (m_trade_sell_button)
-        m_trade_sell_button->Show(true);
+        m_trade_sell_button->Show(!m_coop_swap || m_trade_sell_button == m_coop_btn); // COOP: swap6 (sell)
 
 	m_coop_trade_resync_left = 0; // COOP: talk12
 	VERIFY							( m_pPartnerInvOwner );
-	m_pPartnerInvOwner->StartTrading();
+	if (!m_coop_swap) // COOP: swap5: another player is not a trader
+		m_pPartnerInvOwner->StartTrading();
+	else if (m_coop_btn)
+		{ m_coop_btn_saved = m_coop_btn->GetText(); m_coop_hint_saved = m_coop_btn->m_hint_text; m_coop_stat_hint_saved = m_coop_btn->m_stat_hint_text; m_coop_btn->m_hint_text = g_pStringTable->translate("coop_sw_swap_hint"); m_coop_btn->m_stat_hint_text = ""; } // COOP: swap6 (save)
 
 	InitInventoryContents			( m_pTradeActorBagList );
 	InitPartnerInventoryContents	();
 
-	m_actor_trade					= m_pActorInvOwner->GetTrade();
-	m_partner_trade					= m_pPartnerInvOwner->GetTrade();
-	VERIFY							( m_actor_trade );
-	VERIFY							( m_partner_trade );
-	m_actor_trade->StartTradeEx		( m_pPartnerInvOwner );
-	m_partner_trade->StartTradeEx	( m_pActorInvOwner );
+	if (!m_coop_swap) // COOP: swap5: the exchange has no CTrade (no prices)
+	{
+		m_actor_trade					= m_pActorInvOwner->GetTrade();
+		m_partner_trade					= m_pPartnerInvOwner->GetTrade();
+		VERIFY							( m_actor_trade );
+		VERIFY							( m_partner_trade );
+		m_actor_trade->StartTradeEx		( m_pPartnerInvOwner );
+		m_partner_trade->StartTradeEx	( m_pActorInvOwner );
+	}
 
 	UpdatePrices();
 }
@@ -93,14 +101,24 @@ void CUIActorMenu::InitPartnerInventoryContents()
 	m_pTradePartnerBagList->ClearAll( true );
 
 	TIItemContainer					items_list;
-	m_pPartnerInvOwner->inventory().AddAvailableItems(items_list, true);
+	if (m_coop_swap) // COOP: swap5: the real backpack of the other player (no trader scripts for a player)
+	{
+		for (PIItem pi : m_pPartnerInvOwner->inventory().m_ruck)
+			if (pi && pi->CanTrade())
+				items_list.push_back(pi);
+		PIItem gren = m_pPartnerInvOwner->inventory().ItemFromSlot(GRENADE_SLOT); // COOP: swap7: a grenade of the grenade slot is shown among the backpack items (as in my own window)
+		if (gren && gren->CanTrade())
+			items_list.push_back(gren);
+	}
+	else
+		m_pPartnerInvOwner->inventory().AddAvailableItems(items_list, true);
 	std::sort						(items_list.begin(), items_list.end(),InventoryUtilities::GreaterRoomInRuck);
 
 	TIItemContainer::iterator itb = items_list.begin();
 	TIItemContainer::iterator ite = items_list.end();
 	for( ; itb != ite; ++itb ) 
 	{
-		if(!is_item_in_list(m_pTradePartnerList, *itb))
+		if(!is_item_in_list(m_pTradePartnerList, *itb) && (!m_coop_swap || CoopSwapAllowed(*itb))) // COOP: swap5
 		{
 			CUICellItem* itm			= create_cell_item( *itb );
 			m_pTradePartnerBagList->SetItem( itm );
@@ -123,15 +141,15 @@ void CUIActorMenu::ColorizeItem(CUICellItem* itm, bool colorize)
 
 void CUIActorMenu::DeInitTradeMode()
 {
-	if ( m_actor_trade )
+	if ( m_actor_trade && !m_coop_swap ) // COOP: swap5
 	{
 		m_actor_trade->StopTrade();
 	}
-	if ( m_partner_trade )
+	if ( m_partner_trade && !m_coop_swap ) // COOP: swap5
 	{
 		m_partner_trade->StopTrade();
 	}
-	if ( m_pPartnerInvOwner )
+	if ( m_pPartnerInvOwner && !m_coop_swap ) // COOP: swap5
 	{
 		m_pPartnerInvOwner->StopTrading();
 	}
@@ -157,6 +175,18 @@ void CUIActorMenu::DeInitTradeMode()
 		m_trade_buy_button->Show(false);
 	if (m_trade_sell_button)
 		m_trade_sell_button->Show(false);
+
+	if (m_coop_swap) // COOP: swap5: the exchange window is closed (Esc, the other player left, ...): Lua ends the session
+	{
+		m_coop_swap = false;
+		if (m_coop_btn && !m_coop_btn_saved.empty())
+			m_coop_btn->SetText(m_coop_btn_saved.c_str());
+		if (m_coop_btn) { m_coop_btn->m_hint_text = m_coop_hint_saved; m_coop_btn->m_stat_hint_text = m_coop_stat_hint_saved; } // COOP: swap6 (restore)
+		m_coop_btn = nullptr; // COOP: swap6
+		luabind::functor<void> closed;
+		if (ai().script_engine().functor("coop_swap.ui_closed", closed))
+			closed();
+	}
 
 	if (!CurrentGameUI())
 		return;
@@ -309,6 +339,8 @@ u32 CUIActorMenu::CalcItemsPrice(CUIDragDropListEx* pList, CTrade* pTrade, bool 
 
 bool CUIActorMenu::CanMoveToPartner(PIItem pItem)
 {
+	if (m_coop_swap) // COOP: swap5: the rules of the exchange are in Lua (coop_swap.ui_allowed)
+		return pItem->CanTrade() && CoopSwapAllowed(pItem);
 	if(!pItem->CanTrade())
 		return false;
 
@@ -418,12 +450,23 @@ void CUIActorMenu::UpdatePrices()
 
 	UpdateActor();
 	UpdatePartnerBag();
-	u32 actor_price   = CalcItemsPrice( m_pTradeActorList,   m_partner_trade, true  );
-	u32 partner_price = CalcItemsPrice( m_pTradePartnerList, m_partner_trade, false );
+	u32 actor_price = 0, partner_price = 0; // COOP: swap5: no prices in the exchange
+	if (!m_coop_swap)
+	{
+		actor_price   = CalcItemsPrice( m_pTradeActorList,   m_partner_trade, true  );
+		partner_price = CalcItemsPrice( m_pTradePartnerList, m_partner_trade, false );
+	}
 
 	string64 buf;
 	xr_sprintf( buf, "%d RU", actor_price );		m_ActorTradePrice->SetText( buf );	m_ActorTradePrice->AdjustWidthToText();
 	xr_sprintf( buf, "%d RU", partner_price );	m_PartnerTradePrice->SetText( buf );	m_PartnerTradePrice->AdjustWidthToText();
+	if (m_coop_swap) // COOP: swap5: the "price" fields show the confirmations (Lua), the other player's money comes from his state
+	{
+		m_ActorTradePrice->SetText(m_coop_text_me.c_str());			m_ActorTradePrice->AdjustWidthToText();
+		m_PartnerTradePrice->SetText(m_coop_text_partner.c_str());	m_PartnerTradePrice->AdjustWidthToText();
+		if (!m_coop_money_partner.empty())
+			m_PartnerMoney->SetText(m_coop_money_partner.c_str());
+	}
 
 	float actor_weight   = CalcItemsWeight( m_pTradeActorList );
 	float partner_weight = CalcItemsWeight( m_pTradePartnerList );
@@ -446,6 +489,13 @@ void CUIActorMenu::UpdatePrices()
 
 void CUIActorMenu::OnBtnPerformTrade(CUIWindow* w, void* d)
 {
+	if (m_coop_swap) // COOP: swap5: the button confirms the exchange (Lua)
+	{
+		luabind::functor<void> swap_fn;
+		if (ai().script_engine().functor("coop_swap.ui_swap", swap_fn))
+			swap_fn();
+		return;
+	}
 	if (m_pTradeActorList->ItemsCount() == 0 && m_pTradePartnerList->ItemsCount() == 0)
 	{
 		return;
@@ -532,6 +582,7 @@ void CUIActorMenu::OnBtnPerformTradeBuy(CUIWindow* w, void* d)
 
 void CUIActorMenu::OnBtnPerformTradeSell(CUIWindow* w, void* d)
 {
+	if (m_coop_swap) { OnBtnPerformTrade(w, d); return; } // COOP: swap6 (sell click)
 	if (m_pTradeActorList->ItemsCount() == 0)
 	{
 		return;
@@ -710,3 +761,196 @@ void CUIActorMenu::DonateCurrentItem(CUICellItem* cell_item)
 	UpdateItemsPlace();
 }
 //-Alundaio
+
+// ====================================================================================================================================================
+// COOP: swap5 -- the gear exchange of two players in the engine window. This window in the trade mode shows my backpack and the REAL backpack of the other
+// player, two offer lists, no prices. The session (the invitation, the offers, the confirmations, the transfer on the host) is Lua: coop_swap.script.
+// This window only (1) shows items, (2) tells Lua which items I put into my offer (CoopSwapNotifyOffer), (3) shows what Lua says about the other player
+// (CoopSwapView). Nothing is sent to the server from here: the items change hands only when the host executes the swap.
+bool FindItemInList(CUIDragDropListEx* lst, PIItem pItem, CUICellItem*& ci_res); // UIActorMenuInventory.cpp
+bool RemoveItemFromList(CUIDragDropListEx* lst, PIItem pItem); // UIActorMenuInventory.cpp
+
+static void coop_swap_list_items(CUIDragDropListEx* lst, xr_vector<PIItem>& out)
+{
+	if (!lst)
+		return;
+	for (u32 i = 0; i < lst->ItemsCount(); ++i)
+	{
+		CUICellItem* cell = lst->GetItemIdx(i);
+		if (!cell)
+			continue;
+		if (cell->m_pData)
+			out.push_back((PIItem)cell->m_pData);
+		for (u32 k = 0; k < cell->ChildsCount(); ++k)
+		{
+			CUICellItem* ch = cell->Child(k);
+			if (ch && ch->m_pData)
+				out.push_back((PIItem)ch->m_pData);
+		}
+	}
+}
+
+static void coop_swap_parse_ids(LPCSTR s, xr_vector<u16>& out)
+{
+	out.clear();
+	if (!s)
+		return;
+	u32 v = 0;
+	bool have = false;
+	for (const char* p = s;; ++p)
+	{
+		if (*p >= '0' && *p <= '9')
+		{
+			v = v * 10 + (u32)(*p - '0');
+			if (v > 65535)
+				v = 65535;
+			have = true;
+		}
+		else
+		{
+			if (have)
+				out.push_back((u16)v);
+			v = 0;
+			have = false;
+			if (!*p)
+				break;
+		}
+	}
+}
+
+// may this item be exchanged? (Lua knows: not the knife / bolt / torch / binoculars, the other player's items only from his backpack)
+bool CUIActorMenu::CoopSwapAllowed(PIItem item)
+{
+	if (!item)
+		return false;
+	CGameObject* go = item->cast_game_object();
+	if (!go)
+		return false;
+	luabind::functor<bool> allowed;
+	if (!ai().script_engine().functor("coop_swap.ui_allowed", allowed))
+		return true;
+	return allowed(go->lua_game_object());
+}
+
+// tell Lua which items are in my offer now (a list of ids)
+void CUIActorMenu::CoopSwapNotifyOffer()
+{
+	if (!m_coop_swap || !m_pTradeActorList)
+		return;
+	xr_vector<PIItem> items;
+	coop_swap_list_items(m_pTradeActorList, items);
+	xr_string ids;
+	for (PIItem it : items)
+	{
+		if (!ids.empty())
+			ids += ',';
+		string16 buf;
+		xr_sprintf(buf, "%u", (u32)it->object_id());
+		ids += buf;
+	}
+	luabind::functor<void> offer_fn;
+	if (ai().script_engine().functor("coop_swap.ui_offer", offer_fn))
+		offer_fn(ids.c_str());
+}
+
+// every frame while the window is open: Lua does its session work (distance, the state exchange, closing), then the lists follow the real inventories
+void CUIActorMenu::CoopSwapTick()
+{
+	luabind::functor<void> tick_fn;
+	if (ai().script_engine().functor("coop_swap.ui_tick", tick_fn))
+		tick_fn();
+	if (!m_coop_swap || !m_pPartnerInvOwner || m_currMenuMode != mmTrade) // Lua may have closed the window
+		return;
+	CoopTradeResync();
+	if (m_pPartnerInvOwner->inventory().ModifyFrame() != m_trade_partner_inventory_state)
+		InitPartnerInventoryContents();
+}
+
+bool CUIActorMenu::CoopSwapOpen(CInventoryOwner* partner)
+{
+	if (IsGameTypeSingle() || !partner || IsShown() || !Actor())
+		return false;
+	CInventoryOwner* me = smart_cast<CInventoryOwner*>(Actor());
+	if (!me || me == partner)
+		return false;
+	m_coop_swap = true;
+	m_coop_text_me.clear();
+	m_coop_text_partner.clear();
+	m_coop_btn = m_trade_sell_button ? m_trade_sell_button : m_trade_button; // COOP: swap6 (choose)
+	m_coop_money_partner.clear();
+	SetActor(me);
+	SetPartner(partner);
+	SetMenuMode(mmTrade);
+	ShowDialog(true);
+	if (!IsShown())
+	{
+		m_coop_swap = false;
+		return false;
+	}
+	return true;
+}
+
+void CUIActorMenu::CoopSwapClose()
+{
+	if (!m_coop_swap || !IsShown())
+		return;
+	g_btnHint->Discard();
+	HideDialog();
+}
+
+// Lua says what the other player offers, the confirmation texts and the text of the button
+void CUIActorMenu::CoopSwapView(LPCSTR partner_ids, LPCSTR text_me, LPCSTR text_partner, LPCSTR money_partner, LPCSTR button_text)
+{
+	if (!m_coop_swap || !IsShown() || m_currMenuMode != mmTrade || !m_pPartnerInvOwner || !m_pTradePartnerList || !m_pTradePartnerBagList)
+		return;
+	xr_vector<u16> wanted;
+	coop_swap_parse_ids(partner_ids, wanted);
+
+	// what is no more offered goes back to his backpack
+	xr_vector<PIItem> now;
+	coop_swap_list_items(m_pTradePartnerList, now);
+	for (PIItem it : now)
+	{
+		if (std::find(wanted.begin(), wanted.end(), (u16)it->object_id()) != wanted.end())
+			continue;
+		if (RemoveItemFromList(m_pTradePartnerList, it) && it->parent_id() == m_pPartnerInvOwner->object_id())
+			m_pTradePartnerBagList->SetItem(create_cell_item(it));
+	}
+	// what is offered now
+	for (u16 id : wanted)
+	{
+		CObject* o = Level().Objects.net_Find(id);
+		CInventoryItem* ii = (o && !o->getDestroy()) ? smart_cast<CInventoryItem*>(o) : nullptr;
+		if (!ii || ii->parent_id() != m_pPartnerInvOwner->object_id())
+			continue;
+		CUICellItem* found = nullptr;
+		if (FindItemInList(m_pTradePartnerList, ii, found))
+			continue;
+		RemoveItemFromList(m_pTradePartnerBagList, ii);
+		m_pTradePartnerList->SetItem(create_cell_item(ii));
+	}
+
+	m_coop_text_me = text_me ? text_me : "";
+	m_coop_text_partner = text_partner ? text_partner : "";
+	m_coop_money_partner = money_partner ? money_partner : "";
+	if (m_coop_btn && button_text && *button_text)
+		m_coop_btn->SetText(button_text);
+	UpdatePrices();
+}
+
+// the swap is done (or the offers are void): both offers are cleared, the lists are rebuilt from the real inventories (twice: the ownership events come a bit later)
+void CUIActorMenu::CoopSwapClear()
+{
+	if (!m_coop_swap || !IsShown() || m_currMenuMode != mmTrade || !m_pActorInvOwner || !m_pPartnerInvOwner)
+		return;
+	m_coop_trade_resync_at = Device.dwTimeGlobal + 700;
+	m_coop_trade_resync_end = Device.dwTimeGlobal + 8000;
+	m_coop_trade_resync_left = 2;
+	if (CUIDragDropListEx::m_drag_item)
+		return; // the resync waits until the item is dropped, but the offers must be empty by then
+	m_pTradeActorList->ClearAll(true);
+	m_pTradePartnerList->ClearAll(true);
+	InitInventoryContents(m_pTradeActorBagList);
+	InitPartnerInventoryContents();
+	UpdatePrices();
+}
