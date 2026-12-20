@@ -18,6 +18,7 @@ local orig_give_radio, orig_finish
 local patch_bunker_actions -- COOP: bunkA1 (defined below, after as_player)
 local scan_client_walk -- COOP: bunkB2-fwd (defined below, after b_players)
 local upgrade_reconcile -- COOP: bunkC1-fwd (defined below, after b_players)
+local qfix1_host_tick -- COOP: qfix1-fwd (defined at the end of the file)
 local veto_msg_t = -100000
 local f_msg_t = -100000
 
@@ -246,6 +247,7 @@ function host_tick()
     pcall(function() coop_net.smark_host_tick() end) -- COOP: bunkB1-smark
     pcall(function() if scan_client_walk then scan_client_walk() end end) -- COOP: bunkB2-call (the groups found by walking of a client)
     pcall(function() if upgrade_reconcile then upgrade_reconcile() end end) -- COOP: bunkC1-call (the upgrades of the items go to the clients)
+    pcall(function() if qfix1_host_tick then qfix1_host_tick() end end) -- COOP: qfix1-call
     local s = session
     if not s then return end
     local ok, err = pcall(function()
@@ -1151,3 +1153,284 @@ local function on_rtcat(payload)
     clog("[coop-talk] category " .. tostring(category) .. ": " .. tostring(ok) .. " " .. tostring(res))
 end
 coop_net.register("rtcat", on_rtcat)
+
+-- ==== COOP: qfix1 BEGIN (the IRC NPC hates ONLY the insulting player; the quests of the A-Life NPC (pf_paq) look at EVERY player; the enemy list goes to the clients; the Nocturne diag is gone, qfix4)
+-- (A) IRC NPC (pf_irc_npc_jobs of Kord): insult() runs with db.actor = the insulter, but the background update() of Kord re-applies the saved hostility to db.actor = the HOST body
+--     every second, so the NPC shot at both and was red only for the host. Here the entry of the NPC in root.hostiles gets the field coop_who (nick of the insulter) and update() is run
+--     once per owner with db.actor = that player and ONLY his entries visible (the upvalue "st" of update() is read with debug.getupvalue; no debug library = Kord's behaviour stays).
+-- (B) Quests of the A-Life NPC (addon pf-pa-quests): update() looks at db.actor only (the scout stage = the host body within 20 m), quest_hostile() makes the target an enemy of the host
+--     only. Here both run once more for every other living player (db.actor = that player). The claim of an item reward also sends the line "item received" to the dialog.
+-- (C) A client has no A-Life: the personal hostility goes to it as "enemies|<player id>|id,id,..." and the client sets the local goodwill (the red dot of the NPC, the red HUD target).
+local Q = { tries = {}, patched = {}, paq_hostile = {}, enemies_next = 0, warned = {}, paq_targets = {}, weap_next = 0 } -- COOP: qfix2-tbl
+
+local function q_warn(key, msg)
+    if Q.warned[key] then return end
+    Q.warned[key] = true
+    clog("[coop-talk] qfix1: " .. msg)
+end
+
+-- an upvalue of a Lua function by its name (the locals of the scripts of Kord)
+local function q_up(fn, name)
+    if type(fn) ~= "function" or type(debug) ~= "table" or type(debug.getupvalue) ~= "function" then return nil end
+    for i = 1, 250 do
+        local n, v = debug.getupvalue(fn, i)
+        if n == nil then return nil end
+        if n == name then return v end
+    end
+    return nil
+end
+
+local function q_irc_root()
+    local root = nil
+    pcall(function()
+        local tmp = {}
+        pf_irc_npc_jobs.save(tmp)
+        root = tmp["pf_irc_npc_jobs_v1"]
+    end)
+    return root
+end
+
+local function q_find_irc_npc(first, second)
+    for _, o in pairs({ first, second }) do
+        local k = type(o)
+        if k == "userdata" or k == "table" then
+            local ok, s = pcall(function() return o:section() end)
+            if ok and type(s) == "string" and s:match("^pf_irc_npc_") then return o end
+        end
+    end
+    return nil
+end
+
+local function q_irc_mark_owner(first, second)
+    if alife() == nil or db.actor == nil then return end
+    local npc = q_find_irc_npc(first, second)
+    local root = q_irc_root()
+    if npc == nil or type(root) ~= "table" or type(root.hostiles) ~= "table" then return end
+    local entry = root.hostiles[tostring(npc:id())]
+    if type(entry) ~= "table" then return end
+    entry.coop_who = tostring(db.actor:name())
+    clog("[coop-talk] qfix1: the IRC NPC " .. tostring(npc:id()) .. " is hostile to " .. entry.coop_who .. " only")
+end
+
+local function q_irc_update(o_update)
+    if alife() == nil then return o_update() end
+    local st = q_up(o_update, "st")
+    local root = (type(st) == "table") and st.root or nil
+    if type(root) ~= "table" or type(root.hostiles) ~= "table" or next(root.hostiles) == nil then return o_update() end
+    local players = b_players()
+    local host_nick = ""
+    for _, p in ipairs(players) do if p.host then host_nick = p.nick end end
+    local full = root.hostiles
+    local by_nick = {}
+    for key, ref in pairs(full) do
+        local who = (type(ref) == "table" and ref.coop_who) or host_nick
+        by_nick[who] = by_nick[who] or {}
+        by_nick[who][key] = ref
+    end
+    local ran = false
+    for _, p in ipairs(players) do
+        local mine = by_nick[p.nick]
+        if p.host or mine ~= nil then
+            local subset = {}
+            for k, v in pairs(mine or {}) do subset[k] = v end
+            root.hostiles = subset
+            st.hostile_keys = nil
+            local ok, err
+            if p.host then ok, err = pcall(o_update) else ok, err = as_player(p.id, o_update) end
+            root.hostiles = full
+            st.hostile_keys = nil
+            for k in pairs(mine or {}) do if subset[k] == nil then full[k] = nil end end -- the entries that the pass removed (dead NPC)
+            if not ok then q_warn("irc_upd_" .. p.nick, "pf_irc_npc_jobs.update for " .. p.nick .. " failed: " .. tostring(err)) end
+            ran = true
+        end
+    end
+    if not ran then return o_update() end
+end
+
+local function q_wrap_irc()
+    local ok, m = pcall(function() return pf_irc_npc_jobs end)
+    if not ok or type(m) ~= "table" or type(m.update) ~= "function" or type(m.insult) ~= "function" or type(m.save) ~= "function" then return false end
+    if type(q_up(m.update, "st")) ~= "table" then
+        q_warn("irc_up", "cannot read the upvalue st of pf_irc_npc_jobs.update (no debug library?): the hostility of the IRC NPC stays as Kord made it")
+        return true
+    end
+    local o_insult, o_update = m.insult, m.update
+    m.insult = function(first, second)
+        local r = o_insult(first, second)
+        if r then pcall(q_irc_mark_owner, first, second) end
+        return r
+    end
+    m.update = function() return q_irc_update(o_update) end
+    clog("[coop-talk] qfix1: the hostility of the IRC NPC is per player now")
+    return true
+end
+
+local function q_paq_others(o_update, a, states)
+    for _, p in ipairs(b_players()) do
+        if not p.host then
+            local ok, err = as_player(p.id, function() return o_update(a, states) end)
+            if not ok then q_warn("paq_upd_" .. p.nick, "pf_paq_runtime.update for " .. p.nick .. " failed: " .. tostring(err)) end
+        end
+    end
+end
+
+local function q_paq_hostile_others(o_hostile, refs)
+    local now = time_global()
+    for _, ref in ipairs(refs or {}) do
+        if type(ref) == "table" and ref.id then Q.paq_hostile[ref.id] = now ; Q.paq_targets[ref.id] = now end -- COOP: qfix2-rec
+    end
+    for _, p in ipairs(b_players()) do
+        if not p.host then
+            local ok, err = as_player(p.id, function() return o_hostile(refs) end)
+            if not ok then q_warn("paq_host_" .. p.nick, "pf_pa_world.quest_hostile for " .. p.nick .. " failed: " .. tostring(err)) end
+        end
+    end
+end
+
+local function q_wrap_paq()
+    local ok1, rt = pcall(function() return pf_paq_runtime end)
+    local ok2, w = pcall(function() return pf_pa_world end)
+    if not ok1 or not ok2 or type(rt) ~= "table" or type(w) ~= "table" then return false end
+    if type(rt.update) ~= "function" or type(rt.claim) ~= "function" or type(rt.current) ~= "function" or type(w.quest_hostile) ~= "function" then return false end
+    local o_update, o_claim, o_hostile = rt.update, rt.claim, w.quest_hostile
+    rt.update = function(a, states)
+        if alife() ~= nil then pcall(q_paq_others, o_update, a, states) end -- the other players first, the host LAST (S.actor_position stays the host's)
+        return o_update(a, states)
+    end
+    w.quest_hostile = function(refs)
+        o_hostile(refs)
+        if alife() ~= nil then pcall(q_paq_hostile_others, o_hostile, refs) end
+    end
+    rt.claim = function(n, a, b)
+        local q = nil
+        pcall(function() q = rt.current() end)
+        local reward = (type(q) == "table" and type(q.rewards) == "table") and q.rewards[n] or nil
+        local paid_before = (type(q) == "table") and q.paid or nil
+        local r = o_claim(n, a, b)
+        if r and not paid_before and type(reward) == "table" and reward.kind == "items" and reward.section ~= nil then
+            pcall(function() news_manager.relocate_item(db.actor, "in", reward.section, reward.count) end)
+        end
+        return r
+    end
+    clog("[coop-talk] qfix1: the quests of the A-Life NPC look at every player")
+    return true
+end
+
+local function q_patch_once(name, fn)
+    if Q.patched[name] then return end
+    Q.tries[name] = (Q.tries[name] or 0) + 1
+    if Q.tries[name] > 900 then Q.patched[name] = true return end
+    local ok, done = pcall(fn)
+    if ok and done then Q.patched[name] = true end
+end
+
+local function q_alive_server(id)
+    local ok, res = pcall(function()
+        local s = alife():object(id)
+        return s ~= nil and s:alive()
+    end)
+    return ok and res
+end
+
+local function q_send_enemies()
+    local now = time_global()
+    if now < Q.enemies_next then return end
+    Q.enemies_next = now + 3000
+    local pl = b_players()
+    local clients, id_of, host_nick = {}, {}, ""
+    for _, p in ipairs(pl) do
+        if p.host then host_nick = p.nick else clients[#clients + 1] = p end
+        id_of[p.nick] = p.id
+    end
+    if #clients == 0 then return end
+    local lists = {}
+    local function add(pid, nid)
+        lists[pid] = lists[pid] or {}
+        lists[pid][nid] = true
+    end
+    local root = q_irc_root()
+    if type(root) == "table" and type(root.hostiles) == "table" then
+        for _, ref in pairs(root.hostiles) do
+            if type(ref) == "table" and ref.id then
+                local pid = id_of[ref.coop_who or host_nick]
+                if pid then add(pid, ref.id) end
+            end
+        end
+    end
+    for nid, t in pairs(Q.paq_hostile) do
+        if now - t > 15000 then Q.paq_hostile[nid] = nil
+        else for _, p in ipairs(clients) do add(p.id, nid) end end
+    end
+    for _, p in ipairs(clients) do
+        local l = lists[p.id]
+        if l ~= nil then
+            local ids = {}
+            for nid in pairs(l) do
+                if #ids < 60 and q_alive_server(nid) then ids[#ids + 1] = tostring(nid) end
+            end
+            if #ids > 0 then coop_net.send("enemies", tostring(p.id) .. "|" .. table.concat(ids, ",")) end
+        end
+    end
+end
+
+-- COOP: qfix2-weap -- the weapons of the quest target (the bandit of "neutralize") lay on the corpse at 100 %: bring them down to 25-30 % (never up: a weapon that is already lower stays)
+local function q_degrade_weapons(npc)
+    local n = 0
+    npc:iterate_inventory(function(_, item)
+        local sec = item:section()
+        if sec:match("^wpn_") and sec ~= "wpn_binoc" then
+            local target = (25 + math.random(0, 5)) / 100
+            if item:condition() > target then item:set_condition(target) ; n = n + 1 end
+        end
+        return false
+    end, npc)
+    return n
+end
+
+local function q_corpses_tick()
+    local now = time_global()
+    if now < Q.weap_next then return end
+    Q.weap_next = now + 2000
+    for id, seen in pairs(Q.paq_targets) do
+        local npc = level.object_by_id(id)
+        if npc ~= nil and not npc:alive() then
+            Q.paq_targets[id] = nil
+            local ok, n = pcall(q_degrade_weapons, npc)
+            clog("[coop-talk] qfix2: the corpse of the quest target " .. tostring(id) .. ": weapons brought down to 25-30 %: " .. tostring(ok and n or ("error " .. tostring(n))))
+        elseif now - seen > 300000 then
+            Q.paq_targets[id] = nil
+        end
+    end
+end
+
+qfix1_host_tick = function()
+    if alife() == nil then return end
+    pcall(q_corpses_tick) -- COOP: qfix2-weap
+    q_patch_once("irc", q_wrap_irc)
+    q_patch_once("paq", q_wrap_paq)
+    q_send_enemies()
+end
+
+-- client: the host says which NPC are enemies of THIS player (personal hostility, set on the host): the same numbers as Kord's personal_enemy() -> the red dot, the red HUD target
+local function q_on_enemies(payload)
+    if alife() ~= nil or db.actor == nil then return end
+    local pid, list = string.match(payload or "", "^(%d+)|([%d,]+)$")
+    if not pid or tonumber(pid) ~= my_id() then return end
+    local threshold = nil
+    pcall(function() threshold = system_ini():r_s32("game_relations", "attitude_neutal_threshold") end)
+    if threshold == nil then return end
+    for sid in string.gmatch(list, "%d+") do
+        pcall(function()
+            local npc = level.object_by_id(tonumber(sid))
+            if npc ~= nil and npc:alive() and npc:relation(db.actor) ~= game_object.enemy then
+                -- COOP: qfix2-enemies -- force_set_goodwill() dereferences ai().alife() and a client has NO A-Life: native crash of qfix1 (RELATION_REGISTRY::ForceSetGoodwill, access violation).
+                -- change_goodwill() only touches the local registry; the engine clamps the personal goodwill to [-3000, 1000] (game_relations.ltx), enemy = attitude below -999
+                npc:change_goodwill(-4000, db.actor)
+                if npc:relation(db.actor) ~= game_object.enemy then q_warn("enemy_" .. sid, "the NPC " .. sid .. " is still not an enemy after change_goodwill (relation=" .. tostring(npc:relation(db.actor)) .. ")") end
+            end
+        end)
+    end
+end
+coop_net.register("enemies", q_on_enemies)
+
+-- ==== COOP: qfix1 END
