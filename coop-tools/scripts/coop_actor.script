@@ -763,11 +763,20 @@ function coop_actor_binder:task_callback(_task, _state)
     if qok and quiet then return end -- COOP: tasks1 (a task made by the mirror for a late joiner / new body: no news, no counter)
     local ok, err = pcall(function()
         if _state ~= task.fail then
-            if _state == task.completed then
-                news_manager.send_task(db.actor, "complete", _task)
-            else
-                news_manager.send_task(db.actor, "new", _task)
-            end
+            local kind = (_state == task.completed) and "complete" or "new"
+            news_manager.send_task(db.actor, kind, _task)
+            -- COOP: bunkB1-plaque. A task given in a dialog of a CLIENT (the host runs it with db.actor = his body): news_manager.send_task works on db.actor, so the plaque went to the body of the
+            -- client (his dialog window) and the host got only the sound. The host body gets the same message (the other clients get it from the task mirror).
+            pcall(function()
+                local mine = self.object
+                if alife() ~= nil and mine ~= nil and db.actor ~= nil and db.actor:id() ~= mine:id() then
+                    local keep = db.actor
+                    db.actor = mine
+                    local ok2, e2 = pcall(news_manager.send_task, mine, kind, _task)
+                    db.actor = keep
+                    if not ok2 then coop_log("[coop] the task plaque for the host body failed: " .. tostring(e2)) end
+                end
+            end)
         end
         task_manager.task_callback(_task, _state)
     end)

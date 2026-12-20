@@ -122,7 +122,7 @@ BOOL CWeaponMagazinedWGrenade::net_Spawn(CSE_Abstract* DC)
 {
 	CSE_ALifeItemWeapon* const weapon = smart_cast<CSE_ALifeItemWeapon*>(DC);
 	R_ASSERT(weapon);
-	if (IsGameTypeSingle())
+	if (IsGameTypeSingleCompatible()) // COOP: bunkB2u-spawn2
 	{
 		inherited::net_Spawn_install_upgrades(weapon->m_upgrades);
 	}

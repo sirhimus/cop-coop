@@ -425,6 +425,7 @@ public:
 	void						CoopSwapClose				();
 	void						CoopSwapView				(LPCSTR partner_ids, LPCSTR text_me, LPCSTR text_partner, LPCSTR money_partner, LPCSTR button_text);
 	void						CoopSwapClear				();
+	void						CoopUpgradesChanged			(PIItem item); // COOP: bunkB2u-h -- the host changed the upgrades of this item: the upgrade window of a client shows them
 	bool						CoopSwapIsOpen				() { return m_coop_swap && IsShown(); }
 	virtual bool				StopAnyMove					();
 	virtual void				SendMessage					(CUIWindow* pWnd, s16 msg, void* pData = NULL);
@@ -443,6 +444,7 @@ public:
 	void						OnInventoryAction			(PIItem pItem, u16 action_type);
 	void						ShowRepairButton			(bool status);
 	bool						SetInfoCurUpgrade			(Upgrade_type* upgrade_type, CInventoryItem* inv_item );
+	void						CoopEnsureUpgradeInfo		(); // COOP: bunkC1-decl (the tip of an upgrade cell for a FreeMP client)
 	void						SeparateUpgradeItem			();
 	PIItem						get_upgrade_item			();
 	bool						DropAllItemsFromRuck		(bool quest_force = false); //debug func

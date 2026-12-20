@@ -34,6 +34,10 @@
 
 #include "../InventoryBox.h"
 #include "../Level.h" // COOP: talk17
+#include "../script_game_object.h" // COOP: bunkB2u-inc
+#include "../inventory_upgrade_manager.h" // COOP: bunkB2u-inc
+#include "../inventory_upgrade.h" // COOP: bunkB2u-inc
+#include "../inventory_upgrade_root.h" // COOP: bunkB2u-inc
 
 using namespace luabind;
 
@@ -629,4 +633,97 @@ void CUIActorMenu::script_register(lua_State *L)
 		def("get_menu_mode", &GrabMenuMode),
 		def("get_maingame",&GetMainGameMenu)
 	];
+}
+
+// ---- COOP: bunkB2u (the upgrades of the items of a client: the host decides, the clients show) ----
+extern xrCriticalSection ui_lock; // HUDManager.cpp: the UI is drawn / updated under it; the Lua handlers below run on the net thread
+extern bool coop_item_upgrade_data(CInventoryItem& item, const shared_str& upgrade_id); // inventory_item_upgrade.cpp
+
+// HOST (level.coop_upgrade_install): the "yes" of the upgrade window for the item of a CLIENT. The Lua that calls it runs with db.actor = that client and has set the mechanic of Kord's module
+// inventory_upgrades (can_upgrade_item: the price profile, the rank restrictors of Hermann), so his checks and his payment work for the right player. The request of a client is not trusted:
+// the upgrade must belong to the item.
+bool coop_upgrade_install(u16 item_id, LPCSTR upgrade_id)
+{
+	if (IsGameTypeSingle() || !OnServer() || !g_pGameLevel || !upgrade_id || !*upgrade_id)
+		return false;
+	inventory::upgrade::Manager* mgr = Level().m_upgrade_manager;
+	if (!mgr)
+		return false;
+	CObject* o = Level().Objects.net_Find(item_id);
+	PIItem item = o ? smart_cast<PIItem>(o) : nullptr;
+	if (!item)
+		return false;
+	const shared_str id(upgrade_id);
+	inventory::upgrade::Root* root = mgr->get_root(item->m_section_id);
+	if (!mgr->get_upgrade(id) || !root || !root->contain_upgrade(id))
+		return false;
+	if (!mgr->upgrade_install(*item, id, false))
+		return false;
+	// the same as the "yes" of the window (CUIInventoryUpgradeWnd::OnMesBoxYes)
+	luabind::functor<void> funct;
+	ai().script_engine().functor("inventory_upgrades.effect_upgrade_item", funct);
+	if (funct)
+	{
+		CGameObject* GO = item->cast_game_object();
+		funct(GO->lua_game_object(), upgrade_id);
+	}
+	return true;
+}
+
+// HOST (level.coop_upgrade_list): the installed upgrades of the item as "id,id,id" (the order of the installation)
+LPCSTR coop_upgrade_list(u16 item_id)
+{
+	static xr_string s;
+	s.clear();
+	if (!g_pGameLevel)
+		return s.c_str();
+	CObject* o = Level().Objects.net_Find(item_id);
+	PIItem item = o ? smart_cast<PIItem>(o) : nullptr;
+	if (!item)
+		return s.c_str();
+	for (const shared_str& it : item->get_upgrades())
+	{
+		if (!s.empty())
+			s += ",";
+		s += it.c_str();
+	}
+	return s.c_str();
+}
+
+// CLIENT (level.coop_upgrade_apply): the host says which upgrades the item has; they are put on the copy of the item here (data only) and the open upgrade window shows them at once
+void coop_upgrade_apply(u16 item_id, LPCSTR list)
+{
+	if (IsGameTypeSingle() || OnServer() || !g_pGameLevel || !list)
+		return;
+	if (!Level().CoopUpgradeManager())
+		return;
+	CObject* o = Level().Objects.net_Find(item_id);
+	PIItem item = o ? smart_cast<PIItem>(o) : nullptr;
+	if (!item)
+		return;
+	xrCriticalSectionGuard coop_ui_guard(&ui_lock); // the net thread changes what the UI thread reads and draws
+	bool changed = false;
+	string256 id = {};
+	const int n = _GetItemCount(list);
+	for (int i = 0; i < n; ++i)
+	{
+		_GetItem(list, i, id, sizeof(id));
+		if (id[0] && coop_item_upgrade_data(*item, shared_str(id)))
+			changed = true;
+	}
+	if (!changed)
+		return;
+	CUIGameCustom* ui = CurrentGameUI();
+	if (ui)
+		ui->ActorMenu().CoopUpgradesChanged(item);
+}
+
+void CUIActorMenu::CoopUpgradesChanged(PIItem item)
+{
+	if (!IsShown() || m_currMenuMode != mmUpgrade || !m_pUpgradeWnd || m_pUpgradeWnd->get_inventory() != item)
+		return;
+	m_pUpgradeWnd->UpdateAllUpgrades();
+	UpdateActor();
+	if (m_upgrade_selected)
+		SeparateUpgradeItem(); // as the solo "yes": an upgraded item does not stay in a stack of the plain ones
 }

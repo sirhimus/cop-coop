@@ -18,6 +18,7 @@
 #include "alife_simulator.h"
 #include "inventory_upgrade_manager.h"
 #include "inventory_upgrade.h"
+#include "inventory_upgrade_root.h" // COOP: bunkB2u-inc
 #include "Level.h"
 #include "WeaponMagazinedWGrenade.h"
 
@@ -132,14 +133,39 @@ void CInventoryItem::log_upgrades()
 }
 #endif // DEBUG
 
+// COOP: bunkB2u-data -- put the upgrade on the item by the DATA only (the stats of its section + the list): no checks of the user (money, quests, "known"), no Lua effects, no A-Life. A client gets the
+// upgrades this way (the host did the checks, took the money and told the result). The order of the list is the order of the installation, parents first.
+bool coop_item_upgrade_data(CInventoryItem& item, const shared_str& upgrade_id)
+{
+	inventory::upgrade::Manager* mgr = Level().m_upgrade_manager;
+	if (!mgr || !upgrade_id.size() || item.has_upgrade(upgrade_id))
+		return false;
+	inventory::upgrade::Upgrade* up = mgr->get_upgrade(upgrade_id);
+	inventory::upgrade::Root* root = mgr->get_root(item.m_section_id);
+	if (!up || !root || !root->contain_upgrade(upgrade_id))
+		return false;
+	item.install_upgrade(up->section());
+	item.add_upgrade(upgrade_id, true);
+	return true;
+}
+
 void CInventoryItem::net_Spawn_install_upgrades(Upgrades_type saved_upgrades) // net_Spawn
 {
 	m_upgrades.resize(0);
 
 	if (!ai().get_alife())
 	{
+		// COOP: bunkB2u-spawn -- a FreeMP client: the defaults of the section as in solo, then the saved list of the server entity by the data
+		if (IsGameTypeSingle() || !Level().CoopUpgradeManager())
+			return;
+		Level().m_upgrade_manager->init_install(*this);
+		for (const shared_str& it : saved_upgrades)
+			coop_item_upgrade_data(*this, it);
 		return;
 	}
+
+	if (!Level().m_upgrade_manager) // COOP: bunkB2u-spawn
+		return;
 
 	Level().m_upgrade_manager->init_install(*this); // from pSettings
 

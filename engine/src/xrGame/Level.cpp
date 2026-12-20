@@ -1356,6 +1356,15 @@ void CLevel::OnAlifeSimulatorLoaded()
 	}
 }
 
+// COOP: bunkB2u-lvl -- a FreeMP CLIENT has no A-Life, OnAlifeSimulatorLoaded never ran there and the upgrade manager did not exist: the upgrade window of a client had no tree. The manager is static data
+// (the configs of the upgrades + the Lua functors); it is made at the first need (the first item that spawns, the window). The host and the solo game keep the manager of OnAlifeSimulatorLoaded.
+inventory::upgrade::Manager* CLevel::CoopUpgradeManager()
+{
+	if (!m_upgrade_manager && !IsGameTypeSingle() && g_pGamePersistent && g_pGamePersistent->GameType() == eGameIDFreeMP && !ai().get_alife())
+		m_upgrade_manager = new inventory::upgrade::Manager();
+	return m_upgrade_manager;
+}
+
 void CLevel::OnSessionTerminate		(LPCSTR reason)
 {
 	g_coop_recon_other = !(reason && !xr_strcmp(reason, "st_server_shutdown")); // COOP: recon2

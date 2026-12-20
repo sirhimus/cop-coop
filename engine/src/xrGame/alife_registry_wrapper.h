@@ -9,6 +9,8 @@
 #include "alife_simulator.h"
 #include "Level.h"
 
+xrCriticalSection& CoopLocalRegistryLock(); // COOP: regfix1-decl (defined in relation_registry.cpp; one lock for every local (no A-Life) registry of a client)
+
 template <typename _registry_type>
 class CALifeRegistryWrapper
 {
@@ -39,6 +41,8 @@ const typename _registry_type::_data* CALifeRegistryWrapper<_registry_type>::obj
 //	if(NULL == ai().get_alife()) return &local_registry;
 	if(NULL == ai().get_alife()) 
 	{
+		// COOP: regfix1-p -- without A-Life this is a plain std::map and a miss INSERTS; the main thread (HUD target) and the scheduler thread (CActor::shedule_Update) both come here
+		xrCriticalSectionGuard coop_guard(&CoopLocalRegistryLock());
 		typename _registry_type::iterator		I = local_registry.find(id);
 		if (I == local_registry.end()) {
 			typename _registry_type::_data new_registry;
@@ -61,6 +65,8 @@ typename _registry_type::_data& CALifeRegistryWrapper<_registry_type>::objects	(
 //	if(NULL == ai().get_alife()) return local_registry;
 	if(NULL == ai().get_alife()) 
 	{
+		// COOP: regfix1-o -- same as objects_ptr(id)
+		xrCriticalSectionGuard coop_guard(&CoopLocalRegistryLock());
 		typename _registry_type::iterator		I = local_registry.find(id);
 		if (I == local_registry.end()) {
 			typename _registry_type::_data new_registry;

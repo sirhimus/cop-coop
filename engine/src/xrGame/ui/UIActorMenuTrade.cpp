@@ -28,6 +28,8 @@
 #include "Car.h"
 #include "../Level.h" // COOP: swap5
 #include "../../xrUI/Widgets/UIBtnHint.h" // COOP: swap5
+// COOP: bunkB1-inc -- the global UI lock of HUDManager.cpp: the UI is drawn by the main thread under it, while the net thread (Lua handlers of coop_swap) runs the CoopSwap* functions below
+extern xrCriticalSection ui_lock;
 
 // -------------------------------------------------
 
@@ -868,6 +870,7 @@ void CUIActorMenu::CoopSwapTick()
 
 bool CUIActorMenu::CoopSwapOpen(CInventoryOwner* partner)
 {
+	xrCriticalSectionGuard coop_ui_guard(&ui_lock); // COOP: bunkB1-open
 	if (IsGameTypeSingle() || !partner || IsShown() || !Actor())
 		return false;
 	CInventoryOwner* me = smart_cast<CInventoryOwner*>(Actor());
@@ -892,6 +895,7 @@ bool CUIActorMenu::CoopSwapOpen(CInventoryOwner* partner)
 
 void CUIActorMenu::CoopSwapClose()
 {
+	xrCriticalSectionGuard coop_ui_guard(&ui_lock); // COOP: bunkB1-close
 	if (!m_coop_swap || !IsShown())
 		return;
 	g_btnHint->Discard();
@@ -901,6 +905,7 @@ void CUIActorMenu::CoopSwapClose()
 // Lua says what the other player offers, the confirmation texts and the text of the button
 void CUIActorMenu::CoopSwapView(LPCSTR partner_ids, LPCSTR text_me, LPCSTR text_partner, LPCSTR money_partner, LPCSTR button_text)
 {
+	xrCriticalSectionGuard coop_ui_guard(&ui_lock); // COOP: bunkB1-view
 	if (!m_coop_swap || !IsShown() || m_currMenuMode != mmTrade || !m_pPartnerInvOwner || !m_pTradePartnerList || !m_pTradePartnerBagList)
 		return;
 	xr_vector<u16> wanted;
@@ -941,6 +946,7 @@ void CUIActorMenu::CoopSwapView(LPCSTR partner_ids, LPCSTR text_me, LPCSTR text_
 // the swap is done (or the offers are void): both offers are cleared, the lists are rebuilt from the real inventories (twice: the ownership events come a bit later)
 void CUIActorMenu::CoopSwapClear()
 {
+	xrCriticalSectionGuard coop_ui_guard(&ui_lock); // COOP: bunkB1-clear (the crash: the net thread deleted the cells while the main thread drew them)
 	if (!m_coop_swap || !IsShown() || m_currMenuMode != mmTrade || !m_pActorInvOwner || !m_pPartnerInvOwner)
 		return;
 	m_coop_trade_resync_at = Device.dwTimeGlobal + 700;

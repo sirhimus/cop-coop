@@ -4,6 +4,7 @@
 //////////////////////////////////////////////////////////////////////////
 
 #include "StdAfx.h"
+#include <atomic> // COOP: regfix1-inc
 #include "relation_registry.h"
 #include "alife_registry_wrappers.h"
 #include "xrServer.h" // COOP: npcfix2 (ForceSetGoodwill finds a player body through the server)
@@ -84,11 +85,24 @@ RELATION_REGISTRY::~RELATION_REGISTRY ()
 
 extern void load_attack_goodwill();
 extern bool IsGameTypeSingle	();
+// COOP: regfix1-def -- one lock for the local (no A-Life) registries of a client, see alife_registry_wrapper.h
+xrCriticalSection& CoopLocalRegistryLock()
+{
+	static xrCriticalSection coop_lock;
+	return coop_lock;
+}
+
 CRelationRegistryWrapper& RELATION_REGISTRY::relation_registry()
 {
 	if(!m_relation_registry){
-		m_relation_registry = new CRelationRegistryWrapper();
-		load_attack_goodwill();
+		// COOP: regfix1-init -- two threads (HUD of the main thread and CActor::shedule_Update) may come here at the first frame: create under the lock and publish the finished object
+		xrCriticalSectionGuard coop_guard(&CoopLocalRegistryLock());
+		if(!m_relation_registry){
+			CRelationRegistryWrapper* coop_new = new CRelationRegistryWrapper();
+			load_attack_goodwill();
+			std::atomic_thread_fence(std::memory_order_release);
+			m_relation_registry = coop_new;
+		}
 	}
 
 	return *m_relation_registry;

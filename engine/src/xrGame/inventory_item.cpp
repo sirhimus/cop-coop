@@ -484,7 +484,7 @@ BOOL CInventoryItem::net_Spawn			(CSE_Abstract* DC)
 	//!!!
 	m_fCondition = pSE_InventoryItem->m_fCondition;
 	
-	if ( IsGameTypeSingle() )
+	if ( IsGameTypeSingleCompatible() ) // COOP: bunkB2u-spawn1 -- FreeMP too (the host and the clients), not only solo
 	{
 		net_Spawn_install_upgrades( pSE_InventoryItem->m_upgrades );
 	}

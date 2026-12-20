@@ -178,7 +178,11 @@ register_client("cagp", function(actor_id, payload) pf_travel.coop_on_agent_poin
 -- ---- news tips (e.g. "stash discovered") shown on every client ----
 register("tip", function(payload)
     if alife() ~= nil or not db.actor then return end
-    news_manager.send_tip(db.actor, payload, nil, "pf_stash", nil, nil)
+    -- COOP: bunkB2-tip -- "<text id>|<sender>" ("-" = no sender icon); a plain text id is a stash tip as before
+    local id, snd = string.match(payload or "", "^([^|]+)|(.*)$")
+    if id == nil then id, snd = payload, "pf_stash" end
+    if snd == "-" or snd == "" then snd = nil end
+    news_manager.send_tip(db.actor, id, nil, snd, nil, nil)
 end)
 
 -- ---- COOP: npcspot1 -- the map icons of NPC (trader, mechanic, medic, quest NPC, guide) are added by scripts on the HOST only; the host lists them, the clients put them on their own map ----
@@ -401,3 +405,106 @@ local function on_nimblemk(payload)
 end
 
 register("nimblemk", on_nimblemk)
+
+-- COOP: bunkB1 (shared marks) -- persistent map marks by COORDINATES for all players. A script of Cord puts its mark with level.map_add_object_spot_ser on the map of the machine where it runs
+-- (the host); a client has no A-Life and a mark bound to an object is actual there only while the object is online. The host publishes the list with smark_put / smark_del; at each change
+-- and every 5 s the whole list goes over the channel "smarks": "<level>@<key>,<spot type>,<hint id>,<color r:g:b:a or ->,<x>,<y>,<z>;..." and a client keeps the same marks by the coordinates
+-- (a mark that is not in the list any more is removed). The first user: the anomaly groups sold by Novikov (coop_talk.scan_group_marks).
+local sm_marks = {}   -- host: key -> { t, hk, col, x, y, z }
+local sm_sent = nil
+local sm_sent_t = 0
+
+function smark_has(key)
+    return sm_marks[key] ~= nil
+end
+
+function smark_put(key, spot_type, hint_id, color, pos)
+    if alife() == nil or pos == nil then return end
+    if not (string.match(tostring(key), "^[%w_]+$") and string.match(tostring(spot_type), "^[%w_]+$")
+        and string.match(tostring(hint_id), "^[%w_]*$") and string.match(tostring(color), "^[%d:%-]+$")) then
+        nlog("[coop-smark] bad mark ignored: " .. tostring(key) .. " / " .. tostring(spot_type) .. " / " .. tostring(hint_id) .. " / " .. tostring(color))
+        return
+    end
+    sm_marks[key] = { t = spot_type, hk = hint_id, col = color, x = pos.x, y = pos.y, z = pos.z }
+    nlog("[coop-smark] mark " .. tostring(key) .. " (" .. tostring(spot_type) .. ") is shared with the clients")
+end
+
+function smark_del(key)
+    if sm_marks[key] ~= nil then
+        sm_marks[key] = nil
+        nlog("[coop-smark] mark " .. tostring(key) .. " is removed for everybody")
+    end
+end
+
+-- host: every frame from coop_talk.host_tick (cheap: the string is built only when 1 s has passed)
+local sm_next = 0
+function smark_host_tick()
+    if alife() == nil then return end
+    local now = time_global()
+    if now < sm_next then return end
+    sm_next = now + 1000
+    local parts = {}
+    for key, r in pairs(sm_marks) do
+        parts[#parts + 1] = string.format("%s,%s,%s,%s,%.1f,%.1f,%.1f;", key, r.t, r.hk, r.col, r.x, r.y, r.z)
+    end
+    table.sort(parts)
+    local s = tostring(level.name()) .. "@" .. table.concat(parts)
+    if s ~= sm_sent or (#parts > 0 and now - sm_sent_t > 5000) then
+        sm_sent = s
+        sm_sent_t = now
+        send("smarks", s)
+    end
+end
+
+local sm_client = {}  -- client: key -> { spot, t, x, y, z }
+
+local function sm_hint(hint_id, color)
+    local text = hint_id
+    pcall(function() text = game.translate_string(hint_id) end)
+    if color ~= nil and color ~= "-" then
+        local c = string.gsub(color, ":", ",")
+        text = "%c[" .. c .. "]" .. text .. "%c[default]"
+    end
+    return text
+end
+
+local function on_smarks(payload)
+    if alife() ~= nil then return end -- the host has its own marks
+    if not (level.map_add_user_spot and level.map_remove_user_spot and level.map_has_user_spot) then return end
+    local lvl, list = string.match(payload or "", "^([^@]*)@(.*)$")
+    if not lvl then return end
+    local want = {}
+    for key, t, hk, col, x, y, z in string.gmatch(list, "([%w_]+),([%w_]+),([%w_]*),([%d:%-]+),([%-%d%.]+),([%-%d%.]+),([%-%d%.]+);") do
+        want[key] = { t = t, hk = hk, col = col, x = tonumber(x), y = tonumber(y), z = tonumber(z) }
+    end
+    for key, rec in pairs(sm_client) do
+        local w = want[key]
+        local keep = false
+        if w ~= nil and w.t == rec.t then
+            pcall(function()
+                local v = level.map_has_user_spot(rec.t, rec.spot)
+                local alive = (v == true) or (type(v) == "number" and v ~= 0)
+                local dx, dy, dz = w.x - rec.x, w.y - rec.y, w.z - rec.z
+                keep = alive and (dx * dx + dy * dy + dz * dz <= 1)
+            end)
+        end
+        if not keep then
+            pcall(function() level.map_remove_user_spot(rec.t, rec.spot) end)
+            sm_client[key] = nil
+            nlog("[coop-smark] client: mark " .. key .. " removed")
+        end
+    end
+    for key, w in pairs(want) do
+        if sm_client[key] == nil then
+            local ok, spot = pcall(function() return level.map_add_user_spot(w.t, lvl, w.x, w.y, w.z, sm_hint(w.hk, w.col)) end)
+            if ok and spot and spot ~= 65535 then
+                sm_client[key] = { spot = spot, t = w.t, x = w.x, y = w.y, z = w.z }
+                nlog("[coop-smark] client: mark " .. key .. " put by the coordinates")
+            else
+                nlog("[coop-smark] client: mark " .. key .. " FAILED (" .. tostring(ok) .. ", " .. tostring(spot) .. ")")
+            end
+        end
+    end
+end
+
+register("smarks", on_smarks)

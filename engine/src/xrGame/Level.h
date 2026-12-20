@@ -130,6 +130,7 @@ public:
 	CLevelDebug					*m_level_debug;
 #endif
 	inventory::upgrade::Manager* m_upgrade_manager = nullptr;
+	inventory::upgrade::Manager* CoopUpgradeManager(); // COOP: bunkB2u-lvl -- the manager of a FreeMP client (made at the first need)
 
 public:
 	////////////// network ////////////////////////

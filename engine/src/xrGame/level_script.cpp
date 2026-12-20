@@ -636,6 +636,12 @@ extern bool coop_repair_item(u16 item_id); // UIActorMenu_script.cpp (host)
 extern void coop_repair_refresh(u16 item_id); // UIActorMenu_script.cpp (client)
 static bool coop_repair_item_lua(int item_id) { return coop_repair_item(coop_u16(item_id)); }
 static void coop_repair_refresh_lua(int item_id) { coop_repair_refresh(coop_u16(item_id)); }
+extern bool coop_upgrade_install(u16 item_id, LPCSTR upgrade_id); // UIActorMenu_script.cpp (host) // COOP: bunkB2u-lua
+extern LPCSTR coop_upgrade_list(u16 item_id); // UIActorMenu_script.cpp (host)
+extern void coop_upgrade_apply(u16 item_id, LPCSTR list); // UIActorMenu_script.cpp (client)
+static bool coop_upgrade_install_lua(int item_id, LPCSTR upgrade_id) { return coop_upgrade_install(coop_u16(item_id), upgrade_id); }
+static LPCSTR coop_upgrade_list_lua(int item_id) { return coop_upgrade_list(coop_u16(item_id)); }
+static void coop_upgrade_apply_lua(int item_id, LPCSTR list) { coop_upgrade_apply(coop_u16(item_id), list); }
 // ---- COOP: talk12 -- the trade tables of an NPC, host -> client. A client has only a proxy of the NPC (no xr_logic, so trade_manager never set its tables): without
 // them the prices of the client window differ from the host and the NPC "sells" items it does not trade (the PDA of Hawaiian).
 // level.coop_trade_info(npc_id) (host): "<buy ltx>|<buy section>|<sell ltx>|<sell section>|<buy item condition factor>"; "-" = nothing; the ltx path is relative to $game_config$.
@@ -2241,6 +2247,9 @@ void CLevel::script_register(lua_State *L)
 		def("coop_talk_riconed",					coop_talk_riconed), // COOP: talk17
 		def("coop_repair_item",					coop_repair_item_lua), // COOP: talk17
 		def("coop_repair_refresh",				coop_repair_refresh_lua), // COOP: talk17
+		def("coop_upgrade_install",			coop_upgrade_install_lua), // COOP: bunkB2u-def
+		def("coop_upgrade_list",			coop_upgrade_list_lua),
+		def("coop_upgrade_apply",			coop_upgrade_apply_lua),
 		def("coop_host_talk_npc",				coop_host_talk_npc_lua), // COOP: talkhint1
 		def("coop_trade_info",					coop_trade_info_lua), // COOP: talk12
 		def("coop_trade_apply",					coop_trade_apply_lua), // COOP: talk12

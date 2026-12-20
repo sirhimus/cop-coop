@@ -54,7 +54,10 @@ UIProperty::Property_type* UIProperty::get_property()
 {
 	if (!ai().get_alife())
 	{
-		return nullptr;
+		// COOP: bunkC1-gp -- a FreeMP client has no A-Life but it has the manager of the upgrades (CLevel::CoopUpgradeManager)
+		bool IsGameTypeSingle();
+		if (IsGameTypeSingle() || !Level().CoopUpgradeManager())
+			return nullptr;
 	}
 	Property_type* proper = Level().m_upgrade_manager->get_property(m_property_id);
 	VERIFY(proper);

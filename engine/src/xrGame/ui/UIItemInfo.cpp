@@ -11,6 +11,7 @@
 
 #include "ai_space.h"
 #include "alife_simulator.h"
+#include "Level.h" // COOP: bunkC1-inc
 #include "../../xrEngine/string_table.h"
 #include "../inventory_item.h"
 #include "../Car.h"
@@ -460,6 +461,13 @@ void CUIItemInfo::TryAddOutfitInfo(CInventoryItem& pInvItem, CInventoryItem* pCo
 
 void CUIItemInfo::TryAddUpgradeInfo(CInventoryItem& pInvItem)
 {
+	// COOP: bunkC1-prop -- the window with the effects of the upgrades was made only with A-Life (InitItemInfo); a FreeMP client has none: make it when an item with upgrades is shown
+	// (the manager of the upgrades exists then: the item got its upgrades through it)
+	if (!UIProperties && pInvItem.upgardes().size() && !IsGameTypeSingle() && Level().CoopUpgradeManager())
+	{
+		UIProperties = new UIInvUpgPropertiesWnd();
+		UIProperties->init_from_xml("actor_menu_item.xml");
+	}
 	if (pInvItem.upgardes().size() && UIProperties)
 	{
 		UIProperties->set_item_info(pInvItem);

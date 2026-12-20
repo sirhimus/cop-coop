@@ -467,13 +467,15 @@ local function h_execute(sid)
     local function finish(ok, reason, extra)
         s.rdy[aid], s.rdy[bid] = false, false
         s.ids = {}
-        h_ready_broadcast(sid)
+        -- COOP: bunkC1-order -- "done" goes BEFORE "the confirmations are cleared": the window that gets the cleared flags first took it for a change of the offers and wrote "The offers changed,
+        -- the confirmations are reset" after every good exchange (wnd.just_done is set by "done")
         if ok then
             bcast("swdone", string.format("%d|1|%d|%d", sid, reason, extra), function(p) on_swdone(p) end)
         else
             clog("[coop-swap] session " .. tostring(sid) .. ": swap NOT done: " .. tostring(reason))
             bcast("swdone", string.format("%d|0|%s|%s", sid, reason, extra or ""), function(p) on_swdone(p) end)
         end
+        h_ready_broadcast(sid)
     end
     local a, b = h_check_pair(aid, bid)
     if not a then return finish(false, b) end
@@ -522,6 +524,9 @@ local function h_execute(sid)
     -- everything is checked: move (the server sends the ownership events to every machine)
     for _, it in ipairs(movesa) do a:transfer_item(it, b) end
     for _, it in ipairs(movesb) do b:transfer_item(it, a) end
+    -- COOP: bunkC1-upg -- the upgrades of the moved items go to the clients at once (the copy of an item on a client may not know them)
+    for _, it in ipairs(movesa) do pcall(function() coop_talk.upgrade_sync(it:id()) end) end
+    for _, it in ipairs(movesb) do pcall(function() coop_talk.upgrade_sync(it:id()) end) end
     local names = {}
     for _, it in ipairs(movesa) do names[#names + 1] = it:section() end
     local namesb = {}

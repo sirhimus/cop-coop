@@ -202,6 +202,14 @@ void CUIInventoryUpgradeWnd::InitInventory(CUICellItem* cellItem, bool can_upgra
 			UpdateAllUpgrades();
 		}
 	}
+	else if (!IsGameTypeSingle() && m_inv_item != nullptr && Level().CoopUpgradeManager())
+	{
+		// COOP: bunkB2u-wnd -- a FreeMP client builds the tree as the solo game does (states from the configs + the Lua functors of Kord, read with the infos of its own body); the click asks the host
+		if (install_item(*m_inv_item, can_upgrade))
+		{
+			UpdateAllUpgrades();
+		}
+	}
 	else if (!IsGameTypeSingle() && m_inv_item != nullptr)
 	{
 		// COOP: talk17 -- a client has no A-Life, install_item never ran and the repair button stayed grey. Only the button is set here (same rule as install_item);
@@ -415,6 +423,16 @@ void CUIInventoryUpgradeWnd::AskUsing(LPCSTR text, LPCSTR upgrade_name)
 
 void CUIInventoryUpgradeWnd::OnMesBoxYes()
 {
+	// COOP: bunkB2u-yes -- a FreeMP client does not install by itself: the HOST checks, takes the money of this player and installs (coop_talk.script, rtupg); the answer (the list of the upgrades of the item)
+	// comes back to level.coop_upgrade_apply and refreshes this window
+	if (!IsGameTypeSingle() && !OnServer())
+	{
+		luabind::functor<void> coop_f;
+		if (m_inv_item && ai().script_engine().functor("coop_talk.client_upgrade", coop_f))
+			coop_f((int)m_inv_item->object().ID(), m_cur_upgrade_id);
+		UpdateAllUpgrades();
+		return;
+	}
 	if (Level().m_upgrade_manager->upgrade_install(*m_inv_item, m_cur_upgrade_id, false))
 	{
 		VERIFY(m_pParentWnd);

@@ -19,6 +19,7 @@
 
 #include "inventory_upgrade.h"
 #include "UITalkWnd.h"
+#include "Level.h" // COOP: bunkC1-inc
 
 void CUIActorMenu::InitUpgradeMode()
 {
@@ -75,6 +76,7 @@ void CUIActorMenu::SetupUpgradeItem()
 		can_upgrade = CanUpgradeItem( item );
 	}
 
+	CoopEnsureUpgradeInfo(); // COOP: bunkC1-setup
 	m_pUpgradeWnd->InitInventory(CurrentItem(), can_upgrade);
 	if ( m_upgrade_info )
 	{
@@ -99,6 +101,7 @@ void CUIActorMenu::TrySetCurUpgrade()
 
 bool CUIActorMenu::SetInfoCurUpgrade( Upgrade_type* upgrade_type, CInventoryItem* inv_item )
 {
+	if ( !m_upgrade_info ) CoopEnsureUpgradeInfo(); // COOP: bunkC1-info
 	if ( !m_upgrade_info ) return false;
 	bool res = m_upgrade_info->init_upgrade( upgrade_type, inv_item );
 
@@ -138,4 +141,24 @@ void CUIActorMenu::SeparateUpgradeItem()
 //		m_upgrade_selected = ci;
 //		m_upgrade_selected->Mark( true );
 //	}
+}
+
+// ---- COOP: bunkC1 ----
+extern xrCriticalSection ui_lock; // HUDManager.cpp
+bool IsGameTypeSingle();
+
+// The tip of an upgrade cell (the name, the price, "cannot install: ...") is a window that the engine made only with A-Life (InitializeActorMenu). A FreeMP client has no A-Life, so its upgrade window
+// showed no tips. Made here when the window of the upgrades is opened / the mouse is over a cell (the manager of the upgrades exists then). The window list is changed under ui_lock (drawn by another thread).
+void CUIActorMenu::CoopEnsureUpgradeInfo()
+{
+	if (m_upgrade_info || IsGameTypeSingle() || !Level().CoopUpgradeManager())
+		return;
+	xrCriticalSectionGuard coop_guard(&ui_lock);
+	if (m_upgrade_info)
+		return;
+	UIInvUpgradeInfo* info = new UIInvUpgradeInfo();
+	info->SetAutoDelete(true);
+	AttachChild(info);
+	info->init_from_xml("actor_menu_item.xml");
+	m_upgrade_info = info;
 }

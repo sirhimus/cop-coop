@@ -10,11 +10,14 @@
 -- NET (coop_net tags, host -> clients): talkbegin|<npc id>|<id,id,...>|<host id>, talkhb|<npc id> (every second), talkline|<i_am 0/1>|<speaker>|<text>, talkicon|<caption>\1<text>\1<texture>\1<template> (an iconed line, e.g. "item received"), talkend|<npc id>|<f = fade>, talkmsg|far|<nicks>
 -- Clients that do not see a heartbeat for 8 s leave the listener mode by themselves (engine). Rollback: no coop_talk.script = the host talks to everybody as in the first alpha.
 local RADIUS = 4.0                      -- metres, measured FROM THE NPC
-local STORY_PROFILES = { pf_guide = true } -- specific character ids of the story NPCs (class A). More NPCs are added here.
+local STORY_PROFILES = { pf_guide = true, pf_bunker_guard_01 = true } -- specific character ids of the story NPCs (class A): the Guide at the checkpoint, the Colonel (Ensign Shmatko) at the bunker. More NPCs are added here.
 
 local session = nil                     -- the dialog in progress on the HOST: { npc_id, parts = {id = nick}, t0, last_hb, fade, radio_done }
 local patched = false
 local orig_give_radio, orig_finish
+local patch_bunker_actions -- COOP: bunkA1 (defined below, after as_player)
+local scan_client_walk -- COOP: bunkB2-fwd (defined below, after b_players)
+local upgrade_reconcile -- COOP: bunkC1-fwd (defined below, after b_players)
 local veto_msg_t = -100000
 local f_msg_t = -100000
 
@@ -195,11 +198,54 @@ function host_talk_busy_tick()
     host_talk_npc = cur
 end
 
+-- COOP: bunkB1 (group marks) -- Novikov sells the place of an anomaly group (pf_novikov_anomaly_dialog -> pf_proc_group_markers.reveal_group). The module of Cord puts the mark with
+-- level.map_add_object_spot_ser on the map of the machine where it runs: the host, so a client who bought a group (or any group found by the host) had no mark. The host looks every 2 s which
+-- groups are discovered (pf_proc_group_markers.is_discovered, a constant-time call) and gives their coordinates to coop_net.smark_put; the clients draw the same marks by the coordinates.
+-- A group that is not discovered any more (a loaded save / a new game) is removed. The groups discovered by walking of a CLIENT are not seen by the module (it reads the host actor only).
+local GM_COLORS = {
+    pf_proc_aura_thermal = "255:255:145:40", pf_proc_aura_chemical = "255:105:220:120",
+    pf_proc_aura_electric = "255:105:185:235", pf_proc_aura_gravitational = "255:255:220:70"
+}
+local gm_next = 0
+local gm_retry = {}
+local function scan_group_marks()
+    local now = time_global()
+    if now < gm_next then return end
+    gm_next = now + 2000
+    local sim = alife()
+    local m = pf_proc_group_markers
+    if sim == nil or m == nil or type(m.is_ready) ~= "function" or type(m.is_discovered) ~= "function" then return end
+    if not m.is_ready() then return end
+    for g = 1, 41 do
+        local key = string.format("pfg%02d", g)
+        if m.is_discovered(g) then
+            if not coop_net.smark_has(key) and (gm_retry[g] == nil or now >= gm_retry[g]) then
+                local so = sim:object(string.format("pf_proc_fixed_g%02d_a_base", g))
+                if so ~= nil and so.position ~= nil then
+                    local col = GM_COLORS[so:section_name()] or "-"
+                    coop_net.smark_put(key, "primary_object", string.format("st_pf_proc_group_%02d", g), col, so.position)
+                else
+                    gm_retry[g] = now + 30000
+                    clog("[coop-talk] group marks: the zone of the group " .. tostring(g) .. " is not found, the next try in 30 s")
+                end
+            end
+        elseif coop_net.smark_has(key) then
+            coop_net.smark_del(key)
+        end
+    end
+end
+
+
 function host_tick()
     patch_actions()
+    pcall(patch_bunker_actions) -- COOP: bunkA1 (the Colonel at the bunker)
     pcall(rt_host_tick) -- COOP: talk4 (class B: the talks of the clients)
     pcall(host_talk_busy_tick) -- COOP: talk8
     pcall(function() coop_net.npcspot_host_tick() end) -- COOP: talk8 (the map icons of NPC go to the clients)
+    pcall(scan_group_marks) -- COOP: bunkB1-scan (the anomaly groups of Novikov get a mark on every map)
+    pcall(function() coop_net.smark_host_tick() end) -- COOP: bunkB1-smark
+    pcall(function() if scan_client_walk then scan_client_walk() end end) -- COOP: bunkB2-call (the groups found by walking of a client)
+    pcall(function() if upgrade_reconcile then upgrade_reconcile() end end) -- COOP: bunkC1-call (the upgrades of the items go to the clients)
     local s = session
     if not s then return end
     local ok, err = pcall(function()
@@ -221,9 +267,81 @@ function host_tick()
 end
 
 -- ================================================================ CLIENT
+-- COOP: bunkA2 -- the LEVEL logic of Kord (doors with the ph_door scheme) runs on EVERY machine (phdoor1), but a client has no A-Life: has_alife_info() reads alife():has_info(0, ...) and is
+-- always false there. The door of the bunker stayed "locked" on the client for ever ({+pf_bunker_access_granted} never true) and gave the task again and again ({-pf_bunker_access_started} true
+-- for ever): "new task" / "task completed" spam, the engine log says "task [pf_bunker_access] already inprocess". For the quests listed here a client reads the infos from its OWN body (the shared story
+-- of the host puts every info into every body: worldinfo1), and give_task of such a quest is the job of the HOST only (the client mirrors the tasks: coop_task.script).
+-- NOT for all infos: other client-side scripts (lz_orders, ...) were dead on the client because of the false answer; every quest is checked one by one (M174) and its prefix is added here.
+local CLIENT_QUEST_PREFIXES = { "pf_bunker_access", "pf_novikov_upgrade_rank_" } -- COOP: bunkB2u-pfx (the restrictors of Hermann of the upgrade trees of Novikov: {+pf_novikov_upgrade_rank_N_unlocked})
+local client_quest_done = false
+
+local function client_quest_id(id)
+    if type(id) ~= "string" then return false end
+    for _, p in ipairs(CLIENT_QUEST_PREFIXES) do
+        if string.sub(id, 1, #p) == p then return true end
+    end
+    return false
+end
+
+-- COOP: bunkA3 -- does this condlist (a branch of a level logic: on_info, on_use ...) give a task of one of the listed quests? Cached per condlist table.
+local gives_cache = setmetatable({}, { __mode = "k" })
+local function condlist_gives_quest(condlist)
+    if type(condlist) ~= "table" then return false end
+    local c = gives_cache[condlist]
+    if c ~= nil then return c end
+    c = false
+    for _, cond in pairs(condlist) do
+        if type(cond) == "table" and type(cond.infop_set) == "table" then
+            for _, e in pairs(cond.infop_set) do
+                if type(e) == "table" and e.func == "give_task" and type(e.params) == "table" and client_quest_id(e.params[1]) then c = true end
+            end
+        end
+    end
+    gives_cache[condlist] = c
+    return c
+end
+
+local function install_client_quest_info()
+    if client_quest_done then return end
+    if alife() ~= nil or db.actor == nil then return end -- the host (A-Life exists) keeps everything as it is
+    client_quest_done = true
+    local orig_has = _G.has_alife_info
+    if type(orig_has) == "function" then
+        _G.has_alife_info = function(info_id)
+            if client_quest_id(info_id) then
+                local ok, res = pcall(function() return db.actor ~= nil and db.actor:has_info(info_id) end)
+                return ok and res == true
+            end
+            return orig_has(info_id)
+        end
+    end
+    local xe = nil
+    pcall(function() xe = xr_effects end)
+    if type(xe) == "table" and type(xe.give_task) == "function" then
+        local orig_give = xe.give_task
+        xe.give_task = function(actor, obj, p)
+            if p ~= nil and client_quest_id(p[1]) then return end -- the task comes from the host (coop_task.script)
+            return orig_give(actor, obj, p)
+        end
+    end
+    -- COOP: bunkA3: a branch that gives a task of such a quest is the business of the HOST: on a client it does not run at all (its other effects, like "+started", went into the shared story)
+    local xl = nil
+    pcall(function() xl = xr_logic end)
+    if type(xl) == "table" and type(xl.pick_section_from_condlist) == "function" then
+        local orig_pick = xl.pick_section_from_condlist
+        xl.pick_section_from_condlist = function(actor, npc, condlist)
+            if condlist_gives_quest(condlist) then return nil end
+            return orig_pick(actor, npc, condlist)
+        end
+    end
+    clog("[coop-talk] client: the infos of " .. table.concat(CLIENT_QUEST_PREFIXES, ",") .. " are read from the body, give_task of them is the host's job")
+end
+
+
 -- every frame on a local actor (coop_actor_binder:update); it only makes sure that this script is loaded and its handlers are registered
 function client_tick()
     pcall(function() coop_net.npcspot_client_tick() end) -- COOP: talk8 (the map icons of NPC from the host)
+    pcall(install_client_quest_info) -- COOP: bunkA2
 end
 
 -- the engine: a client pressed F on an NPC
@@ -348,6 +466,240 @@ local function as_player(actor_id, fn)
     db.actor = saved
     return ok, res
 end
+
+-- ================================================================ COOP: bunkA1 -- the Colonel at the bunker (class A)
+-- Ensign Shmatko (specific character pf_bunker_guard_01, "the Colonel") has ONE dialog of the host for all players (STORY_PROFILES). His quest (pf_bunker_access.script of Kord:
+-- the case and a bottle of vodka for the pass to the scientists' bunker) looked at db.actor = the HOST only. Here (decision of Nikita 2026-12-20, M55 A) the items of the quest
+-- are looked for in the inventories of ALL living players together; the item is taken from the first player who has it: the host first, then the others by nick.
+-- All living players are the participants of the dialog (the gate refuses the start while somebody is farther than RADIUS), so "all living" = "the participants".
+-- The info portions of the quest (the case is assigned / delivered, the vodka is delivered, the access is granted) are common already (worldinfo1).
+-- The line "lost: <item>" of the hand-over goes to the dialog window of the HOST (news_manager.relocate_item with db.actor = the host): the mirror window shows it to every client.
+-- xr_conditions.actor_has_item (the task text and the map target of pf_bunker_access) used get_story_object("actor"), which is nil in coop: now "any living player has it".
+local B_CASE = "pf_bunker_access_case"
+local B_VODKA = "vodka"
+local B_VODKA_DONE = "pf_bunker_access_vodka_delivered"
+local b_patched = false
+local b_orig = {}
+
+-- the living players: the host first, then by nick
+local function b_players()
+    local host_id = -1
+    pcall(function() host_id = db.actor:id() end)
+    local pl = nil
+    pcall(function() pl = coop_actor.players() end)
+    local list = {}
+    for id, o in pairs(pl or {}) do
+        if o ~= nil and is_alive(o) then
+            local nick = ""
+            pcall(function() nick = tostring(o:name()) end)
+            list[#list + 1] = { id = id, obj = o, nick = nick, host = (id == host_id) }
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.host ~= b.host then return a.host end
+        if a.nick ~= b.nick then return a.nick < b.nick end
+        return a.id < b.id
+    end)
+    return list
+end
+
+-- COOP: bunkB2 (group walk) -- the groups found by walking of a CLIENT. pf_proc_group_markers.update() looks at db.actor (the host body) only. Here the host sweeps the way of every client body since the last
+-- look (every 0.5 s, the same geometry as the module: the segment must come within 50 m of the zone centre, then 5 points on it are tested with zone:inside) and calls reveal_group(g) (public, works on the
+-- host with the shared memory of the host). The mark of the group then goes to all maps by the scan of bunkB1.
+local gm_zones = nil          -- group -> { id, x, y, z } (ONE pass over the A-Life objects, when the module is ready)
+local gm_zones_t = 0
+local gm_walk_next = 0
+local gm_prev = {}            -- player id -> { x, y, z } (where the body was at the last look)
+
+local function gm_zones_get()
+    local now = time_global()
+    if gm_zones ~= nil and now < gm_zones_t then return gm_zones end
+    local sim = alife()
+    if sim == nil then return nil end
+    local found, n = {}, 0
+    pcall(function()
+        for _, o in sim:objects() do
+            local nm = o:name()
+            if string.sub(nm, 1, 15) == "pf_proc_fixed_g" then
+                local g = string.match(nm, "^pf_proc_fixed_g(%d%d)_a_base$")
+                if g ~= nil then
+                    found[tonumber(g)] = { id = o.id, x = o.position.x, y = o.position.y, z = o.position.z }
+                    n = n + 1
+                end
+            end
+        end
+    end)
+    gm_zones = found
+    gm_zones_t = now + ((n >= 41) and 86400000 or 30000)
+    clog("[coop-talk] group walk: zones of the groups found " .. tostring(n) .. " of 41")
+    return found
+end
+
+local function gm_seg_dist_sqr(c, f, t)
+    local vx, vy, vz = t.x - f.x, t.y - f.y, t.z - f.z
+    local len = vx * vx + vy * vy + vz * vz
+    local k = 0
+    if len > 0.000001 then
+        k = ((c.x - f.x) * vx + (c.y - f.y) * vy + (c.z - f.z) * vz) / len
+        k = math.max(0, math.min(1, k))
+    end
+    local dx, dy, dz = c.x - (f.x + vx * k), c.y - (f.y + vy * k), c.z - (f.z + vz * k)
+    return dx * dx + dy * dy + dz * dz
+end
+
+scan_client_walk = function()
+    local now = time_global()
+    if now < gm_walk_next then return end
+    gm_walk_next = now + 500
+    local m = pf_proc_group_markers
+    if alife() == nil or m == nil or type(m.is_ready) ~= "function" or type(m.is_discovered) ~= "function" or type(m.reveal_group) ~= "function" then return end
+    if not m.is_ready() then return end
+    local seen = {}
+    for _, p in ipairs(b_players()) do
+        if not p.host then
+            seen[p.id] = true
+            local pos = p.obj:position()
+            local to = { x = pos.x, y = pos.y, z = pos.z }
+            local from = gm_prev[p.id] or to
+            gm_prev[p.id] = to
+            local ddx, ddy, ddz = to.x - from.x, to.y - from.y, to.z - from.z
+            if ddx * ddx + ddy * ddy + ddz * ddz > 10000 then from = to end -- a teleport / a respawn: no sweep over the map
+            for g = 1, 41 do
+                if not m.is_discovered(g) then
+                    local zones = gm_zones_get()
+                    local z = zones and zones[g]
+                    if z ~= nil and gm_seg_dist_sqr(z, from, to) <= 2500 then
+                        local inside = false
+                        pcall(function()
+                            local zo = level.object_by_id(z.id)
+                            if zo ~= nil then
+                                for _, k in ipairs({ 0, 0.25, 0.5, 0.75, 1 }) do
+                                    if zo:inside(vector():set(from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k, from.z + (to.z - from.z) * k)) then
+                                        inside = true
+                                        break
+                                    end
+                                end
+                            end
+                        end)
+                        if inside then
+                            local ok, res = pcall(m.reveal_group, g)
+                            if ok and res then
+                                clog("[coop-talk] group walk: " .. tostring(p.nick) .. " has found the group " .. tostring(g) .. " by walking")
+                                pcall(function() news_manager.send_tip(db.actor, "pf_proc_anomaly_zone_discovered", nil, nil, nil, nil) end)
+                                pcall(function() coop_net.send("tip", "pf_proc_anomaly_zone_discovered|-") end)
+                            else
+                                clog("[coop-talk] group walk: reveal_group(" .. tostring(g) .. ") failed: " .. tostring(res))
+                            end
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for id in pairs(gm_prev) do
+        if not seen[id] then gm_prev[id] = nil end
+    end
+end
+
+
+-- the first living player who has the item (section), or nil
+local function b_owner(section)
+    for _, p in ipairs(b_players()) do
+        local ok, has = pcall(function() return p.obj:object(section) ~= nil end)
+        if ok and has then return p end
+    end
+    return nil
+end
+
+local function b_has_case(_first, _second)
+    return b_owner(B_CASE) ~= nil
+end
+
+local function b_can_give_vodka(_first, _second)
+    local ok, done = pcall(function() return db.actor:has_info(B_VODKA_DONE) end)
+    if ok and done then return false end
+    return b_owner(B_VODKA) ~= nil
+end
+
+local function b_actor_has_item(actor, npc, p)
+    if p == nil or p[1] == nil then return false end
+    if #b_players() == 0 then return b_orig.actor_has_item(actor, npc, p) end
+    return b_owner(p[1]) ~= nil
+end
+
+-- the hand-over: the original action of Kord runs AS the player who has the item (db.actor = his body), the others do not notice anything but the line in the window
+local function b_deliver(orig, section)
+    return function(first_speaker, second_speaker)
+        local owner = b_owner(section)
+        if owner == nil or owner.host then
+            return orig(first_speaker, second_speaker) -- nobody has it (the original does nothing) or the host has it (exactly as in solo)
+        end
+        local host = db.actor
+        local npc = second_speaker -- the engine does not promise the order of the pair: the NPC is the one that is not the host's body
+        if host ~= nil and npc ~= nil and npc:id() == host:id() then npc = first_speaker end
+        clog("[coop-talk] bunker: " .. section .. " is taken from " .. owner.nick .. " (" .. tostring(owner.id) .. ")")
+        local saved = news_manager.relocate_item
+        news_manager.relocate_item = function(a, kind, item, amount)
+            local cur = db.actor
+            db.actor = host -- the host is talking: the line goes into the dialog window and is mirrored to every client
+            local okn, errn = pcall(saved, a, kind, item, amount)
+            db.actor = cur
+            if not okn then clog("[coop-talk] bunker: the line 'lost' failed: " .. tostring(errn)) end
+        end
+        local ok, err = as_player(owner.id, function() return orig(owner.obj, npc) end)
+        news_manager.relocate_item = saved
+        if not ok then clog("[coop-talk] bunker: the hand-over from " .. owner.nick .. " failed: " .. tostring(err)) end
+        local still = false
+        pcall(function() still = owner.obj:object(section) ~= nil end)
+        clog("[coop-talk] bunker: hand-over of " .. section .. " done (still in the inventory right now: " .. tostring(still) .. ")")
+    end
+end
+
+patch_bunker_actions = function()
+    if b_patched then return end
+    local ok, m = pcall(function() return pf_bunker_access end)
+    if not ok or type(m) ~= "table" then return end
+    for _, n in ipairs({ "has_case", "can_give_vodka", "deliver_case", "deliver_vodka", "deliver_vodka_from_case_dialog", "deliver_vodka_from_vodka_dialog" }) do
+        if type(m[n]) ~= "function" then return end
+    end
+    local okc, xc = pcall(function() return xr_conditions end)
+    if not okc or type(xc) ~= "table" or type(xc.actor_has_item) ~= "function" then return end
+    b_patched = true
+    b_orig.actor_has_item = xc.actor_has_item
+    local w_case = b_deliver(m.deliver_case, B_CASE)
+    local w_vodka = b_deliver(m.deliver_vodka, B_VODKA)
+    m.has_case = b_has_case
+    m.can_give_vodka = b_can_give_vodka
+    m.deliver_case = w_case
+    m.deliver_vodka = w_vodka
+    m.deliver_vodka_from_case_dialog = w_vodka
+    m.deliver_vodka_from_vodka_dialog = w_vodka
+    xc.actor_has_item = b_actor_has_item
+    -- COOP: bunkA3: the trigger of such a quest (the door of the bunker: on_info2 = {-started -granted =dist_to_actor_le(2)} %=give_task +started%) reacts to ANY living player: if the host
+    -- does not trigger it, the same branch is tried with every other player as the actor of the call (dist_to_actor_le reads the actor of the call; the effects run once: {-started} is false after the first)
+    local xl = nil
+    pcall(function() xl = xr_logic end)
+    if type(xl) == "table" and type(xl.pick_section_from_condlist) == "function" then
+        local orig_pick = xl.pick_section_from_condlist
+        xl.pick_section_from_condlist = function(actor, npc, condlist)
+            local res = orig_pick(actor, npc, condlist)
+            if res ~= nil or not condlist_gives_quest(condlist) then return res end
+            local my_id = -1
+            pcall(function() my_id = actor:id() end)
+            for _, p in ipairs(b_players()) do
+                if p.id ~= my_id then
+                    local ok, r = pcall(orig_pick, p.obj, npc, condlist)
+                    if ok and r ~= nil then return r end
+                    if not ok then clog("[coop-talk] bunker: quest trigger for " .. p.nick .. " failed: " .. tostring(r)) end
+                end
+            end
+            return res
+        end
+    end
+    clog("[coop-talk] bunker actions wrapped (the case and the vodka from any player, actor_has_item for all players)")
+end
+
 
 local function rt_flush(actor_id)
     for _ = 1, 64 do
@@ -506,6 +858,83 @@ local function on_rtrepok(payload)
     pcall(level.coop_repair_refresh, tonumber(iid))
 end
 
+-- COOP: bunkB2u -- host: a client clicked "install" in the upgrade window of the mechanic it talks to (class B). The checks and the payment are the functors of Kord: they run with db.actor = this client
+-- (as_player) after can_upgrade_item() has set the mechanic (the price profile, the rank restrictors of Hermann) in his module. The client is not trusted: the item must be his (the engine checks that the
+-- upgrade belongs to the item). The answer goes to all clients: "<player>|<item>|<result>|<installed upgrades>"; every client puts the list on its copy of the item.
+local function on_rtupg(actor_id, payload)
+    actor_id = tonumber(actor_id)
+    local iid, upg = string.match(tostring(payload or ""), "^(%d+),([%w_]+)$")
+    local item_id = tonumber(iid)
+    if alife() == nil or not actor_id or not item_id or not upg or not rt[actor_id] or not level.coop_upgrade_install then return end
+    local npc = level.object_by_id(rt[actor_id].npc)
+    local item = level.object_by_id(item_id)
+    if npc == nil or item == nil then return end
+    local par = item:parent()
+    if par == nil or par:id() ~= actor_id then return end
+    local ok, res = as_player(actor_id, function()
+        if not inventory_upgrades.can_upgrade_item(item:section(), npc:profile_name()) then return "cannot" end
+        if level.coop_upgrade_install(item_id, upg) then return "ok" end
+        return "no"
+    end)
+    local list = ""
+    pcall(function() list = level.coop_upgrade_list(item_id) end)
+    clog("[coop-talk] upgrade: player=" .. tostring(actor_id) .. " item=" .. tostring(item_id) .. " " .. tostring(upg) .. " -> " .. tostring(ok) .. " " .. tostring(res))
+    coop_net.send("rtupgok", tostring(actor_id) .. "|" .. tostring(item_id) .. "|" .. ((ok and type(res) == "string") and res or "error") .. "|" .. tostring(list))
+    rt_flush(actor_id)
+end
+
+-- COOP: bunkB2u -- client: the host says which upgrades the item has (every client, the copies of the item must agree); the window of the asking player is refreshed by the engine
+local function on_rtupgok(payload)
+    if alife() ~= nil or not level.coop_upgrade_apply then return end
+    local aid, iid, res, list = string.match(payload or "", "^(%d+)|(%d+)|([%w_]*)|([%w_,]*)$")
+    if not aid then return end
+    pcall(level.coop_upgrade_apply, tonumber(iid), list)
+    if tonumber(aid) == my_id() then clog("[coop-talk] upgrade: the host says " .. tostring(res)) end
+end
+
+-- COOP: bunkC1 -- the upgrades of an item are the same on every machine. The engine does not tell the clients when the HOST installs an upgrade on an item (GE_INSTALL_UPGRADE goes to the server
+-- only): the copy of an item on a client kept the upgrades it had at spawn (no arrow "has upgrades", no list of the effects in the tip, a wrong weight; report of 2026-12-20). The host looks through
+-- the items of all players every 10 s and sends the list of each item whose upgrades changed ("upgsync": <item>|<id,id,id>); the exchange sends the lists of the moved items at once.
+-- A client puts the list on its copy (data only: nothing is paid, no Lua effects; an upgrade that is there already is skipped).
+local UPG = { sent = {}, next = 0, count = -1 }
+
+function upgrade_sync(item_id)
+    if alife() == nil or not level.coop_upgrade_list then return end
+    local list = ""
+    pcall(function() list = level.coop_upgrade_list(item_id) end)
+    if list == nil or list == "" then return end
+    UPG.sent[item_id] = list
+    coop_net.send("upgsync", tostring(item_id) .. "|" .. list)
+end
+
+upgrade_reconcile = function()
+    if alife() == nil or not level.coop_upgrade_list then return end
+    local now = time_global()
+    if now < UPG.next then return end
+    UPG.next = now + 10000
+    local pl = b_players()
+    if #pl ~= UPG.count then UPG.count = #pl; UPG.sent = {} end -- somebody came or left: send everything again
+    for _, p in ipairs(pl) do
+        pcall(function()
+            p.obj:iterate_inventory(function(owner, item)
+                local id = item:id()
+                local list = level.coop_upgrade_list(id)
+                if list ~= "" and UPG.sent[id] ~= list then
+                    UPG.sent[id] = list
+                    coop_net.send("upgsync", tostring(id) .. "|" .. list)
+                end
+            end, p.obj)
+        end)
+    end
+end
+
+local function on_upgsync(payload)
+    if alife() ~= nil or not level.coop_upgrade_apply then return end
+    local iid, list = string.match(payload or "", "^(%d+)|([%w_,]*)$")
+    if not iid then return end
+    pcall(level.coop_upgrade_apply, tonumber(iid), list)
+end
+
 -- every 0.1 s (host_tick): a talk ends when the NPC or the player is gone or dead; the heartbeat keeps the window of the client alive
 function rt_host_tick()
     if next(rt) == nil then return end
@@ -557,6 +986,13 @@ end
 function client_repair(item_id)
     pcall(function()
         if rt_client then coop_net.send_host("rtrepair", tostring(item_id)) end
+    end)
+end
+
+-- COOP: bunkB2u -- the engine (UIInventoryUpgradeWnd::OnMesBoxYes, a client): the player confirmed an upgrade of an item at the mechanic; the HOST checks, takes the money and installs it
+function client_upgrade(item_id, upgrade_id)
+    pcall(function()
+        if rt_client then coop_net.send_host("rtupg", tostring(item_id) .. "," .. tostring(upgrade_id)) end
     end)
 end
 
@@ -634,6 +1070,9 @@ coop_net.register_client("rtpick", on_rtpick)
 coop_net.register_client("rtleave", on_rtleave)
 coop_net.register_client("rtrepair", on_rtrepair) -- COOP: talk17
 coop_net.register("rtrepok", on_rtrepok) -- COOP: talk17
+coop_net.register_client("rtupg", on_rtupg) -- COOP: bunkB2u-reg
+coop_net.register("rtupgok", on_rtupgok)
+coop_net.register("upgsync", on_upgsync) -- COOP: bunkC1-reg
 coop_net.register("rtbegin", on_rtbegin)
 coop_net.register("rtev", on_rtev)
 coop_net.register("rtend", on_rtend)
