@@ -508,3 +508,35 @@ local function on_smarks(payload)
 end
 
 register("smarks", on_smarks)
+
+-- ---- COOP: tph1 -- development command "tph" (console): a client moves to the host. The engine calls tph() on the machine where the command is typed; a client asks the host,
+-- the host answers with its position (the player key is inside the payload, only that client acts), the client moves ITSELF (set_actor_position on its local hero).
+-- On the host (or in a solo game) the command only prints a line.
+function tph()
+    local me = db.actor
+    if me == nil then return end
+    if OnServer() then
+        printf("%s", "[coop-tph] you are the host (or a solo game): nothing to do")
+        return
+    end
+    nlog("[coop-tph] client: asks the host for its position")
+    send_host("tphreq", "")
+end
+
+register_client("tphreq", function(actor_id, payload)
+    local h = db.actor
+    if h == nil then return end
+    local ok, p, d = pcall(function() return h:position(), h:direction() end)
+    if not ok or p == nil or d == nil then return end
+    local x, y, z = p.x - d.x * 1.5, p.y + 0.3, p.z - d.z * 1.5 -- 1.5 m behind the host, 0.3 m up
+    nlog(string.format("[coop-tph] host: the player %s is sent to %.1f %.1f %.1f", tostring(actor_id), x, y, z))
+    send("tphpos", string.format("%s|%.3f|%.3f|%.3f", tostring(actor_id), x, y, z))
+end)
+
+register("tphpos", function(payload)
+    local id, x, y, z = string.match(payload, "^(%d+)|([^|]+)|([^|]+)|([^|]+)$")
+    local me = db.actor
+    if id == nil or me == nil or tonumber(id) ~= me:id() then return end
+    me:set_actor_position(vector():set(tonumber(x), tonumber(y), tonumber(z)))
+    nlog("[coop-tph] client: moved to the host")
+end)

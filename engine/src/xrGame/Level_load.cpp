@@ -18,6 +18,7 @@
 #include "inventory_upgrade_manager.h"
 
 ENGINE_API	bool g_dedicated_server;
+void coop_clear_stale_actor(); // COOP: stalefix1 (level_script.cpp)
 
 BOOL CLevel::Load_GameSpecific_Before()
 {
@@ -30,6 +31,9 @@ BOOL CLevel::Load_GameSpecific_Before()
 	// COOP: on a pure coop client (not the host) Lua errors from solo scripts are logged, not fatal
 	g_script_errors_nonfatal = (GamePersistent().GameType() != eGameIDSingle && !OnServer());
 	Msg("* [coop] Lua errors nonfatal on this machine: %d", (int)g_script_errors_nonfatal);
+	// COOP: stalefix1 -- no hero can exist at the start of a level load: drop a stale db.actor of the previous level before anything calls Lua (the upgrade manager below)
+	if (GamePersistent().GameType() != eGameIDSingle)
+		coop_clear_stale_actor();
 
 	if (GamePersistent().GameType() != eGameIDSingle && OnClient() && FS.exist(fn_game, "$level$", "alife.spawn")) 
 	{

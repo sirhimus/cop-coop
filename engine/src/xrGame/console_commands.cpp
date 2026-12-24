@@ -2553,6 +2553,15 @@ public:
 	virtual void Save(IWriter* F) {}
 	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP (client, internal): the host cancelled the load, no return"); }
 };
+extern void coop_tph_cmd(); // COOP: tph1 (level_script.cpp)
+// COOP: tph1: tph (development): a CLIENT moves to the host (the host answers with its position over the coop_net channel); on the host it only prints a line
+class CCC_CoopTph : public IConsole_Command {
+public:
+	CCC_CoopTph(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+	virtual void Execute(LPCSTR args) { coop_tph_cmd(); }
+	virtual void Save(IWriter* F) {}
+	virtual void Info(TInfo& I) { xr_strcpy(I, "COOP (client, development): move to the host"); }
+};
 // COOP: rec3: coop_save [name] (host only): the same as F5 / "save <name>" in a coop game: saves the world AND the players into savedgames\coop\<name> (default: quicksave)
 class CCC_CoopSave : public IConsole_Command {
 public:
@@ -2586,6 +2595,7 @@ void CCC_RegisterCommands()
 	CMD1(CCC_CoopSeatNext, "coop_seat_next"); // COOP: seats5 (feature)
 	CMD1(CCC_CoopSeatPrev, "coop_seat_prev"); // COOP: seats5 (feature)
 	CMD1(CCC_CoopSave, "coop_save"); // COOP: rec3 (feature)
+	CMD1(CCC_CoopTph, "tph"); // COOP: tph1 (development)
 	CMD1(CCC_CoopVoteOk, "coop_vote_ok"); // COOP: votel1
 	CMD1(CCC_CoopReconArm, "coop_recon_arm"); // COOP: recon2
 	CMD1(CCC_CoopReconOff, "coop_recon_off"); // COOP: recon2

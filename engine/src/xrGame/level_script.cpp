@@ -481,6 +481,30 @@ static LPCSTR coop_rec_slot() { return coop_rec_get_slot(); }
 // COOP: votel1 -- level.coop_clients_busy(): clients that are connecting / loading (host only, else 0); the autosave waits for them
 extern u32 coop_clients_not_ready();
 static int coop_clients_busy() { return (int)coop_clients_not_ready(); }
+
+// COOP: stalefix1 -- called at the start of a level load of a coop game (CLevel::Load_GameSpecific_Before). A hero of the previous level cannot exist there, but the Lua global
+// db.actor can still hold his wrapper (the Lua state lives through in-process reloads); the upgrade manager built right after calls Lua (CScriptGameObject::Money) and read it.
+// Only the type of the value is looked at (no call on the object: it is dead). db.script is not loaded yet at the first load of a process: then nothing to do.
+void coop_clear_stale_actor()
+{
+	lua_State* L = ai().script_engine().lua();
+	if (!L) return;
+	luabind::object db_ns = luabind::get_globals(L)["db"];
+	if (db_ns.type() != LUA_TTABLE) return;
+	luabind::object stale = db_ns["actor"];
+	if (stale.type() == LUA_TNIL) return;
+	luabind::functor<void> del_actor;
+	if (ai().script_engine().functor("db.del_actor", del_actor)) { del_actor(); Msg("* [coop] stalefix1: stale db.actor cleared before the level load"); }
+	else Msg("! [coop] stalefix1: stale db.actor found, but db.del_actor is not available: NOT cleared");
+}
+// COOP: tph1 -- the console command "tph" (development): a client moves to the host. The work is done in Lua (coop_net.tph): the client asks the host, the host answers with its position.
+void coop_tph_cmd()
+{
+	if (!g_pGameLevel) return;
+	luabind::functor<void> tph_fn;
+	if (ai().script_engine().functor("coop_net.tph", tph_fn)) tph_fn();
+	else Msg("! [coop] tph: coop_net.tph is not available");
+}
 // COOP: worldinfo1 -- the shared story: the set of info portions of the world (host only), saved with the world by coop_saves.script. Implemented in game_sv_freemp.cpp.
 extern LPCSTR coop_world_infos_text();
 extern void coop_world_infos_put(LPCSTR text);

@@ -45,6 +45,7 @@
 #   54   lz_pda_hacking.script: guard alife() == nil on a coop client (client fallbacks in actor_owns_item / actual_item_section / scan_reflash_inventory, safe returns in server-only helpers) -- from PR #1 of pradigmaz
 #   55   pf_winter_melt.script: guard alife() == nil on a coop client in initialize(), discover() and update() (skipped when the ~winter addon is not installed) -- from PR #1 of pradigmaz
 #   56   pf_yanov_nimble_dialog.script: the car tip of Nimble for EVERY player (the mark goes to the clients over coop_net.script nimblemk; any living player within 5 m clears it)
+#   57   lz_orders.script: the orders of the CLIENTS are saved with the world (one string in the pstor of the host actor, restored in initialize_state; host side only, no DLL)
 #   (13-15 patch one file in a chain; a file already at edit 14 or later is recognised, see Plan-LiteralChain)
 #
 # Usage (PowerShell):
@@ -6937,6 +6938,129 @@ end
 '@
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $files56 'pf_yanov_nimble_dialog.script: update_vehicle_sales (edit 56)' '-- COOP: talk17 nimble_tick' $o $n
+
+# ---- Edit 57 (ordsave1): the orders of the CLIENTS go into the world save (lz_orders.script, host side only, no DLL).
+# The save held only the host lists; the lists of the clients lived in the memory of the host and were lost at every load (a client lost its order after a restart).
+# Now they travel as ONE string in the pstor of the host actor (coop_saves.script npcmem1 puts that table into the slot) and are restored in initialize_state.
+$files57 = @((Join-Path $GameDir 'ixr_addons\zz_main\scripts\lz_orders.script'))
+
+$o = @'
+	xr_logic.pstor_store(db.actor, COUNTER_KEY, order_counter)
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+	xr_logic.pstor_store(db.actor, COUNTER_KEY, order_counter)
+	-- COOP: ordsave1 -- the lists of the clients travel in the same pstor (the world save carries it, coop_saves.script npcmem1)
+	local coop_ok, coop_err = pcall(function()
+		local coop_text = impl.coop_encode_clients()
+		xr_logic.pstor_store(db.actor, impl.coop_clients_key, coop_text)
+	end)
+	if not coop_ok then impl.coop_log("[coop-orders] ordsave1: the client lists were NOT saved: " .. tostring(coop_err)) end
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files57 'lz_orders.script: orders of the clients in the save (edit 57, hunk 1/4 (save_state writes the client lists))' '-- COOP: ordsave1 -- the lists of the clients travel in the same pstor' $o $n
+
+$o = @'
+	if lists then return lists.active, lists.pending end
+	return active, pending
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+	if lists then return lists.active, lists.pending end
+	return active, pending
+end
+
+-- COOP: ordsave1 -- the orders of the CLIENTS go into the world save too. The save used to hold only the host lists, the lists of the clients lived in
+-- the memory of the host and were lost at every load (a client lost its order after the game was restarted). One string in the pstor of the host actor
+-- (coop_saves.script npcmem1 puts that table into the slot): "1#" then one record per client joined by "#"; a record is
+-- <key escaped>|<active>|<pending>, active / pending in the same text format as the host lists. The host key is not written (its lists have their own
+-- keys); a client is written only while it has an order.
+impl.coop_clients_key = "lz_orders_coop_clients"
+
+function impl.coop_key_escape(key)
+	return (string.gsub(tostring(key), "[^A-Za-z0-9_%.%-]", function(c) return string.format("%%%02X", string.byte(c)) end))
+end
+
+function impl.coop_key_unescape(text)
+	return (string.gsub(text, "%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end))
+end
+
+function impl.coop_encode_clients()
+	local keys = {}
+	for key, lists in pairs(coop_players) do
+		if key ~= coop_host_key and (#lists.active > 0 or #lists.pending > 0) then table.insert(keys, key) end
+	end
+	table.sort(keys)
+	local records = {}
+	for _, key in ipairs(keys) do
+		local lists = coop_players[key]
+		local active_parts, pending_parts = {}, {}
+		for _, order in ipairs(lists.active) do
+			table.insert(active_parts, table.concat({
+				order.id, order.template_id, tostring(order.accepted_at),
+				tostring(order.deadline_at), order.point_id, tostring(impl.order_reward(order))
+			}, ","))
+		end
+		for _, order in ipairs(lists.pending) do
+			table.insert(pending_parts, table.concat({
+				order.id, order.template_id, tostring(order.delivered_at),
+				tostring(order.payment_at), order.point_id, tostring(impl.order_reward(order))
+			}, ","))
+		end
+		table.insert(records, impl.coop_key_escape(key) .. "|" .. table.concat(active_parts, ";") .. "|" .. table.concat(pending_parts, ";"))
+	end
+	return "1#" .. table.concat(records, "#")
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files57 'lz_orders.script: orders of the clients in the save (edit 57, hunk 2/4 (encode helpers))' 'impl.coop_clients_key = "lz_orders_coop_clients"' $o $n
+
+$o = @'
+local function used_templates()
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+-- COOP: ordsave1 -- HOST: the saved lists of the clients come back (called at the end of initialize_state, after the host lists are registered)
+function impl.coop_load_clients()
+	local text = tostring(xr_logic.pstor_retrieve(db.actor, impl.coop_clients_key, "") or "")
+	local body = string.match(text, "^1#(.*)$")
+	if not body or body == "" then return end
+	for _, record in ipairs(split(body, "#")) do
+		local fields = split(record, "|")
+		local key = fields[1] and impl.coop_key_unescape(fields[1]) or nil
+		if key and key ~= "" and #fields >= 3 then
+			if key == coop_host_key then
+				-- the save was made by another host: this player is the host now, the old client lists are not used
+				impl.coop_log("[coop-orders] ordsave1: the saved orders of [" .. key .. "] are skipped: this player is the host now")
+			else
+				local restored_active = decode_orders(fields[2], false, false)
+				local restored_pending = decode_orders(fields[3], true, false)
+				coop_players[key] = { active = restored_active, pending = restored_pending }
+				impl.coop_log(string.format("[coop-orders] ordsave1: restored the orders of [%s]: active=%d pending=%d",
+					key, #restored_active, #restored_pending))
+			end
+		end
+	end
+end
+
+local function used_templates()
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files57 'lz_orders.script: orders of the clients in the save (edit 57, hunk 3/4 (loader))' 'function impl.coop_load_clients()' $o $n
+
+$o = @'
+	impl.coop_register_host() -- COOP: personal orders, the loaded lists are the host lists
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+	impl.coop_register_host() -- COOP: personal orders, the loaded lists are the host lists
+	impl.coop_load_clients() -- COOP: ordsave1 (the saved lists of the clients)
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files57 'lz_orders.script: orders of the clients in the save (edit 57, hunk 4/4 (initialize_state calls the loader))' 'impl.coop_load_clients() -- COOP: ordsave1 (the saved lists' $o $n
 
 $alifeSrc  = Join-Path $GameDir 'gamedata\spawns\all.spawn'
 $alifeDst  = Join-Path $GameDir 'gamedata\levels\pripyat_full\alife.spawn'
