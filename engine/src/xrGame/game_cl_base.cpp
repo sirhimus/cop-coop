@@ -13,12 +13,19 @@
 #include "../xrEngine/string_table.h"
 #include "game_cl_base_weapon_usage_statistic.h"
 #include "game_sv_mp_vote_flags.h"
+#include "../3rd-party/crypto/crypto.h"
 
 EGameIDs ParseStringToGameType	(LPCSTR str);
 LPCSTR GameTypeToString			(EGameIDs gt, bool bShort);
 
 game_cl_GameState::game_cl_GameState()
 {
+	static bool s_crypto_inited = false;
+	if (!s_crypto_inited)
+	{
+		s_crypto_inited = true;
+		crypto::xr_crypto_init();
+	}
 	local_player				= createPlayerState(nullptr);	//initializing account info
 	m_WeaponUsageStatistic		= nullptr;
 
