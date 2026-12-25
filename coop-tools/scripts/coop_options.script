@@ -178,6 +178,7 @@ local function close_dialog(self)
 end
 
 -- The place of the new tab button: under the lowest tab button that is there (own tabs of the add-ons included).
+-- If it would collide with the footer buttons (e.g. when both watch and winter add-ons are active), place it in the gap between footer and Accept.
 local function next_tab_position(self)
 	local base = self.tab:GetWndPos()
 	local y = base.y + self.tab:GetTabsCount() * 42
@@ -187,6 +188,35 @@ local function next_tab_position(self)
 		if t then
 			local p = t:GetWndPos()
 			if p.y + 42 > y then y = p.y + 42 end
+		end
+	end
+	local footer = self.btn_advanced_footer or self.btn_default_footer or self.btn_simple_footer
+	if footer then
+		local fp = footer:GetWndPos()
+		if y + 34 > fp.y - 4 then
+			local accept = self.btn_accept
+			if not accept then
+				local ok, b = pcall(function() return self:GetButton("btn_accept") end)
+				if ok then accept = b end
+			end
+			local coop_x = fp.x
+			local coop_w = 128
+			local gap = 12
+			local new_fx = coop_x + coop_w + gap
+			local limit_x = accept and accept:GetWndPos().x or 540
+			local new_fw = math.min(footer:GetWidth(), limit_x - new_fx - gap)
+			if new_fw >= 120 then
+				local fbtns = { self.btn_advanced_footer, self.btn_default_footer, self.btn_simple_footer }
+				for i = 1, 3 do
+					local fb = fbtns[i]
+					if fb then
+						local p = fb:GetWndPos()
+						fb:SetWndPos(vector2():set(new_fx, p.y))
+						fb:SetWidth(new_fw)
+					end
+				end
+				return vector2():set(coop_x, fp.y)
+			end
 		end
 	end
 	return vector2():set(base.x, y)

@@ -57,11 +57,11 @@ local function install_client()
             if own then return { section_name = function() return own.section end } end
         end }
     end
-    radio.pf_hf_media = setmetatable({ update_radio = function(object, binder, own, position, relative)
+    radio.pf_hf_media = setmetatable({ update_radio = function(object, binder, own, position, relative, listener_position)
         local copy = {}
         for k, v in pairs(own) do copy[k] = v end
         copy.repeat_track = true -- only the host chooses the next track
-        return media.update_radio(object, binder, copy, position, relative)
+        return media.update_radio(object, binder, copy, position, relative, listener_position)
     end }, { __index = media })
 end
 
