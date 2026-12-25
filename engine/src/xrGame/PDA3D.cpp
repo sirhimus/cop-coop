@@ -51,12 +51,30 @@ namespace
     }
 }
 
+// COOP: pda3 -- a client cannot change slots itself, it asks the server (repeats of the same request are throttled).
+static void coop_pda_slot(CInventory* inventory, CActor* actor, u16 slot)
+{
+    if (!OnClient()) { inventory->Activate(slot); return; }
+    if (!actor) return;
+    static u32 last_time = 0;
+    static u16 last_slot = u16(-1);
+    if (slot == last_slot && Device.dwTimeGlobal - last_time < 700) return;
+    last_time = Device.dwTimeGlobal;
+    last_slot = slot;
+    NET_Packet P;
+    actor->u_EventGen(P, GEG_PLAYER_ACTIVATE_SLOT, actor->ID());
+    P.w_u16(slot);
+    actor->u_EventSend(P);
+}
+
 bool CPda::CanUse3D() const
 {
     // COP_ENGINE_PATCH: COP-ENG-228 - occupied vehicles/holders cannot equip a handheld PDA.
     auto* owner = H_Parent() ? const_cast<CObject*>(H_Parent())->cast_actor() : nullptr;
-    // COOP: pda1 -- in coop the 3D PDA works for the listen host on its own actor. A client cannot switch item states by itself (next step).
-    const bool gameOk = IsGameTypeSingle() || (OnServer() && owner && owner == Level().CurrentViewEntity());
+    // COOP: pda3 -- in coop every player has the 3D PDA on his own actor. On the server the PDA of another player only runs its item states (no HUD, no renderer).
+    const bool gameOk = IsGameTypeSingle() || (owner && owner == Level().CurrentViewEntity());
+    if (!IsGameTypeSingle() && OnServer() && owner && owner != Level().CurrentViewEntity())
+        return m_has3D && !owner->Holder();
     return m_has3D && psPda3D.test(1) && gameOk &&
         (!owner || !owner->Holder()) && ResolvePdaRenderer();
 }
@@ -76,7 +94,7 @@ void CPda::Toggle3D()
     }
     m_previousSlot = m_pInventory->GetActiveSlot();
     if (m_previousSlot == PDA_SLOT) m_previousSlot = NO_ACTIVE_SLOT;
-    m_pInventory->Activate(PDA_SLOT);
+    coop_pda_slot(m_pInventory, H_Parent() ? H_Parent()->cast_actor() : nullptr, PDA_SLOT); // COOP: pda3
     if (strstr(Core.Params, "-pda_trace"))
         Msg("[PDA3D] request previous=%u active=%u next=%u", m_previousSlot,
             m_pInventory->GetActiveSlot(), m_pInventory->GetNextActiveSlot());
@@ -94,11 +112,12 @@ void CPda::Close3D()
 {
     m_readZoom.reset();
     Capture3DCursor(false);
-    if (m_pInventory && m_pInventory->GetNextActiveSlot() == PDA_SLOT)
+    if (m_pInventory && (m_pInventory->GetNextActiveSlot() == PDA_SLOT || (OnClient() && Is3DActive()))) // COOP: pda3
     {
         const u16 previous = m_previousSlot;
-        m_previousSlot = NO_ACTIVE_SLOT;
-        m_pInventory->Activate(previous != NO_ACTIVE_SLOT && m_pInventory->ItemFromSlot(previous) ? previous : NO_ACTIVE_SLOT);
+        if (!OnClient()) m_previousSlot = NO_ACTIVE_SLOT; // COOP: pda3 -- the client keeps it until the PDA is hidden (the request may repeat)
+        coop_pda_slot(m_pInventory, H_Parent() ? H_Parent()->cast_actor() : nullptr,
+            previous != NO_ACTIVE_SLOT && m_pInventory->ItemFromSlot(previous) ? previous : NO_ACTIVE_SLOT);
     }
 }
 
@@ -144,7 +163,30 @@ void CPda::OnStateSwitch(u32 state)
     inherited::OnStateSwitch(state);
     if (!H_Parent() || !H_Parent()->cast_actor()) return;
     // COOP: pda1 -- the PDA of another player must not attach to our hands or open our PDA window.
-    if (!IsGameTypeSingle() && H_Parent() != Level().CurrentViewEntity()) return;
+    if (!IsGameTypeSingle() && H_Parent() != Level().CurrentViewEntity())
+    {
+        // COOP: pda3 -- server side of another player's PDA: only the state timer, so that the client gets eIdle / eHidden.
+        if (!OnServer()) return;
+        switch (state)
+        {
+        case eShowing:
+            SetPending(TRUE);
+            if (!PlayHUDMotion("anm_show", EHudMixType::eNoMix, state)) OnAnimationEnd(state);
+            break;
+        case eHiding:
+            SetPending(TRUE);
+            if (!PlayHUDMotion("anm_hide", EHudMixType::eMixAll, state)) OnAnimationEnd(state);
+            break;
+        case eIdle:
+            SetPending(FALSE);
+            break;
+        case eHidden:
+            SetPending(FALSE);
+            StopCurrentAnimWithoutCallback();
+            break;
+        }
+        return;
+    }
     switch (state)
     {
     case eShowing:

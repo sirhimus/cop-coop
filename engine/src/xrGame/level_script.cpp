@@ -47,6 +47,7 @@ static LPCSTR game_application_session()
 #include "map_manager.h"
 #include "map_spot.h"
 #include "map_location.h"
+#include "GametaskManager.h" // COOP: marks1
 #include "physics_world_scripted.h"
 #include "alife_simulator.h"
 #include "alife_time_manager.h"
@@ -416,6 +417,23 @@ void coop_deliver_lua_message(LPCSTR msg)
 	if (!ai().script_engine().functor("coop_net.on_message", coop_f))
 		return;
 	coop_f(msg);
+}
+
+// COOP: marks1 -- a shared PDA mark of another player: put it on the local map
+static void coop_add_user_mark(LPCSTR level_name, float x, float y, float z, LPCSTR spot_type, bool gps, LPCSTR name)
+{
+	if (IsGameTypeSingle() || !level_name || !spot_type || !name)
+		return;
+	Fvector pos;
+	pos.set(x, y, z);
+	if (gps)
+	{
+		Level().GameTaskManager()->AddUserMapTask(name, level_name, pos);
+		return;
+	}
+	CMapLocation* ml = Level().MapManager().AddUserLocation(spot_type, level_name, pos);
+	ml->SetHint(name);
+	ml->SetSerializable(true);
 }
 
 // COOP: a client sends a text to the host; the host receives it in coop_net.on_client_message(actor_id, str)
@@ -2260,6 +2278,7 @@ void CLevel::script_register(lua_State *L)
 		def("coop_cover_state",					coop_cover_state),
 		def("coop_broadcast",					coop_broadcast), // COOP
 		def("coop_send_host",					coop_send_host), // COOP
+		def("coop_add_user_mark",				coop_add_user_mark), // COOP: marks1
 		def("coop_set_harmless",					coop_set_harmless), // COOP
 		def("coop_rec_count",					coop_rec_count), // COOP: rec3
 		def("coop_rec_nick",					coop_rec_nick), // COOP: rec3

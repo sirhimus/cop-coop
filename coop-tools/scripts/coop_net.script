@@ -540,3 +540,28 @@ register("tphpos", function(payload)
     me:set_actor_position(vector():set(tonumber(x), tonumber(y), tonumber(z)))
     nlog("[coop-tph] client: moved to the host")
 end)
+
+-- COOP: marks1 -- shared PDA marks. The mark window (engine) calls share_mark when the toggle is on.
+-- payload: from;level;x;y;z;spot;gps;name
+local function apply_mark(payload)
+    local from, lvl, x, y, z, spot, gps, name = string.match(payload, "^(%d+);([^;]*);([^;]*);([^;]*);([^;]*);([^;]*);([01]);(.*)$")
+    if not from or not level.coop_add_user_mark then return end
+    if db.actor and tonumber(from) == db.actor:id() then return end
+    level.coop_add_user_mark(lvl, tonumber(x), tonumber(y), tonumber(z), spot, gps == "1", name)
+end
+
+function share_mark(lvl, x, y, z, spot, gps, name)
+    local me = db.actor and db.actor:id() or 0
+    local payload = string.format("%d;%s;%.2f;%.2f;%.2f;%s;%d;%s", me, lvl, x, y, z, spot, gps and 1 or 0, name)
+    send_host("mark", payload) -- does nothing on the host
+    send("mark", payload) -- does nothing on a client
+end
+
+register("mark", apply_mark)
+register_client("mark", function(actor_id, payload)
+    local rest = string.match(payload, "^%d+;(.*)$")
+    if not rest then return end
+    local fixed = tostring(actor_id) .. ";" .. rest
+    apply_mark(fixed)
+    send("mark", fixed) -- to every player; the author skips it
+end)

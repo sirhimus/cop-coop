@@ -22,6 +22,10 @@ class CUIPdaSpot :
 	CUI3tButton* m_btn_cancel;
     // COP_ENGINE_PATCH: COP-ENG-106 - GPS action and optional atlas dialog labels.
     CUI3tButton* m_btn_gps;
+    CUI3tButton* m_btn_shared; // COOP: marks1 -- "shared mark" toggle (coop only)
+    bool m_shared; // COOP: marks1
+    void SetShared(bool shared); // COOP: marks1
+    void ShareMark(bool gps) const; // COOP: marks1
     CUIStatic* m_placeholder;
     CUIStatic* m_title;
     shared_str MarkerName() const;
@@ -53,6 +57,7 @@ public:
 
 	void OnAdd(CUIWindow* w, void* d);
     void OnAddGPS(CUIWindow* w, void* d);
+    void OnShared(CUIWindow* w, void* d); // COOP: marks1
     virtual void Update();
 	void OnApply(CUIWindow* w, void* d);
 	void OnExit(CUIWindow* w, void* d);

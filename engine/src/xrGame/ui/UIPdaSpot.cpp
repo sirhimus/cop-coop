@@ -1,4 +1,7 @@
 #include "stdafx.h"
+#include "pch_script.h" // COOP: marks1
+#include "../ai_space.h" // COOP: marks1
+#include "../../xrScripts/script_engine.h" // COOP: marks1
 #include "UIPdaSpot.h"
 #include "PdaGpsLayout.h"
 #include <dinput.h>
@@ -21,6 +24,8 @@ CUIPdaSpot::CUIPdaSpot()
 	m_btn_ok = nullptr;
 	m_btn_cancel = nullptr;
     m_btn_gps = nullptr;
+    m_btn_shared = nullptr; // COOP: marks1
+    m_shared = false; // COOP: marks1
     m_placeholder = nullptr;
     m_title = nullptr;
 
@@ -69,6 +74,8 @@ void CUIPdaSpot::Init(u16 spot_id, LPCSTR level_name, Fvector pos, bool main_wnd
     if (m_btn_gps)
         m_btn_ok->TextItemControl()->SetTextST(m_mainWnd ? "pf_gps_add_marker" : "pf_gps_save_marker");
 	m_spotID = !m_mainWnd ? spot_id : u16(-1);
+    if (m_btn_shared) m_btn_shared->Show(m_mainWnd); // COOP: marks1 -- only a new mark can be shared
+    SetShared(false); // COOP: marks1
 	m_originalSpotType = nullptr;
 
 	if (m_mainWnd)
@@ -169,10 +176,41 @@ void CUIPdaSpot::InitControls()
 	Register(m_btn_cancel);
 	AddCallback(m_btn_cancel, BUTTON_CLICKED, CUIWndCallback::void_function(this, &CUIPdaSpot::OnExit));
 
+    // COOP: marks1 -- the toggle sits above the name box, in the column of the cancel button (a copy of that button).
+    if (!IsGameTypeSingle() && uiXml.NavigateToNode("btn_cancel"))
+    {
+        m_btn_shared = UIHelper::Create3tButton(uiXml, "btn_cancel", this);
+        m_btn_shared->SetWndPos(Fvector2().set(m_btn_cancel->GetWndPos().x,
+            m_editBox->GetWndPos().y - m_btn_shared->GetHeight() - 2.f));
+        Register(m_btn_shared);
+        AddCallback(m_btn_shared, BUTTON_CLICKED, CUIWndCallback::void_function(this, &CUIPdaSpot::OnShared));
+        SetShared(false);
+    }
+
     // COP_ENGINE_PATCH: COP-ENG-107 - opt-in layout scales every background, hitbox and icon once.
     if (uiXml.ReadAttribInt("background", 0, "aspect_correct", 0))
         ScalePdaGpsDialog(this, m_background,
             uiXml.ReadAttribFlt("background", 0, "layout_scale", 1.f), UI().get_current_kx());
+}
+
+// COOP: marks1 -- the text is cp1251: "[ ] Obshaya" / "[x] Obshaya".
+void CUIPdaSpot::SetShared(bool shared)
+{
+    m_shared = shared;
+    if (m_btn_shared)
+        m_btn_shared->TextItemControl()->SetText(shared ? "[x] \xCE\xE1\xF9\xE0\xFF" : "[  ] \xCE\xE1\xF9\xE0\xFF");
+}
+
+void CUIPdaSpot::OnShared(CUIWindow*, void*) { SetShared(!m_shared); }
+
+// COOP: marks1 -- the other players get the mark through coop_net.script
+void CUIPdaSpot::ShareMark(bool gps) const
+{
+    if (!m_shared || IsGameTypeSingle())
+        return;
+    luabind::functor<void> share;
+    if (ai().script_engine().functor("coop_net.share_mark", share))
+        share(m_levelName, m_position.x, m_position.y, m_position.z, m_spotType.c_str(), gps, MarkerName().c_str());
 }
 
 CMapLocation* CUIPdaSpot::FindUserLocation() const
@@ -269,6 +307,7 @@ void CUIPdaSpot::OnAddGPS(CUIWindow* ui, void* d)
     if (!m_mainWnd)
         return;
     Level().GameTaskManager()->AddUserMapTask(MarkerName(), m_levelName, m_position);
+    ShareMark(true); // COOP: marks1
     OnExit(ui, d);
 }
 
@@ -280,6 +319,7 @@ void CUIPdaSpot::OnAdd(CUIWindow* ui, void* d)
 	CMapLocation* ml = Level().MapManager().AddUserLocation(m_spotType, m_levelName, m_position);
 	ml->SetHint(MarkerName());
 	ml->SetSerializable(true);
+	ShareMark(false); // COOP: marks1
 
 	OnExit(ui, d);
 }
