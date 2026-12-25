@@ -16,7 +16,7 @@
 --    So the host is the only one who may move it: a client's use (pf_hf_doors.use and the ph_door use callback, only for furniture doors) is turned into a
 --    request ("furndoor", the id) and does nothing locally; the host does the real use; the resulting door_closed is mirrored like any key and every client
 --    moves its own hinge to it (client_door_tick: at most DOOR_MAX_TRY uses per value, DOOR_RETRY_MS apart, so a locked door cannot loop).
---    Not mirrored (state() answers nil on a client as before): campfires, stoves, workbench, stash, piano, condition / last_time, doors that are not furniture.
+--    Campfires (cook1): is_on. Not mirrored (state() answers nil on a client as before): stoves, workbench, stash, piano, condition / last_time, doors that are not furniture.
 -- Late joiner: asks the host ("furnreq") until the first complete snapshot has arrived.
 
 local TAG_SET, TAG_STATE, TAG_SNAP, TAG_REQ = "furnset", "furnstate", "furnsnap", "furnreq"
@@ -71,7 +71,7 @@ local function keys_for(section)
         local kind = def and def.kind
         if kind == "light" then K = K_LIGHT
         elseif kind == "radio" then K = K_RADIO
-        elseif kind == "fan" then K = K_SWITCH
+        elseif kind == "fan" or kind == "campfire" then K = K_SWITCH -- COOP: cook1: the fire is a switch too
         elseif kind == "door" then K = def.sliding and K_SLIDE or K_HINGE -- COOP: furnstate2
         elseif pf_hf_online_tv.is_tv(section) then K = K_SWITCH end
         kinds_cache[section] = K
@@ -502,7 +502,7 @@ local function client_state(id)
     local object = level.object_by_id(id)
     if not object then return nil end
     local section = object:section()
-    if not keys_for(section) then return nil end -- campfires, stoves ...: nil as before
+    if not keys_for(section) then return nil end -- stoves, workbench ...: nil as before
     mirror_entry(id, section)
     return proxy_for(id)
 end
@@ -821,6 +821,8 @@ local tick_err = false
 function tick()
     client_fade_tick() -- COOP: maskfade1
     pcall(function() coop_tvsync.tick() end) -- COOP: tvsync1
+    pcall(function() coop_cook.tick() end) -- COOP: cook1
+    pcall(function() coop_sleep.tick() end) -- COOP: sleep1
     if not installed then
         tries = tries + 1
         if tries > 600 then -- about 10 s of frames: give up for this session (no furniture addon on this machine?)

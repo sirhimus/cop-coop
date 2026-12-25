@@ -106,10 +106,10 @@ void CUIActorMenu::InitPartnerInventoryContents()
 	if (m_coop_swap) // COOP: swap5: the real backpack of the other player (no trader scripts for a player)
 	{
 		for (PIItem pi : m_pPartnerInvOwner->inventory().m_ruck)
-			if (pi && pi->CanTrade())
+			if (pi) // COOP: swap8: between players every item can be given (CanTrade is a rule of the traders)
 				items_list.push_back(pi);
 		PIItem gren = m_pPartnerInvOwner->inventory().ItemFromSlot(GRENADE_SLOT); // COOP: swap7: a grenade of the grenade slot is shown among the backpack items (as in my own window)
-		if (gren && gren->CanTrade())
+		if (gren) // COOP: swap8
 			items_list.push_back(gren);
 	}
 	else
@@ -342,7 +342,7 @@ u32 CUIActorMenu::CalcItemsPrice(CUIDragDropListEx* pList, CTrade* pTrade, bool 
 bool CUIActorMenu::CanMoveToPartner(PIItem pItem)
 {
 	if (m_coop_swap) // COOP: swap5: the rules of the exchange are in Lua (coop_swap.ui_allowed)
-		return pItem->CanTrade() && CoopSwapAllowed(pItem);
+		return CoopSwapAllowed(pItem); // COOP: swap8
 	if(!pItem->CanTrade())
 		return false;
 

@@ -996,6 +996,24 @@ void set_global_time_factor(float tf) {
 
 float get_global_time_factor() { return (Device.time_factor()); }
 
+// COOP: sleep2 -- a client speeds up its own world while it watches the sleep timelapse
+void coop_set_local_time_factor(float tf) {
+	clamp(tf, 0.001f, 1000.f);
+	Device.time_factor(tf);
+}
+
+// COOP: sleep3 -- take the sleeping pill that waited for the vote (with its animation)
+extern u16 g_coop_approved_eat;
+bool coop_eat_approved(u16 item_id) {
+	if (!Actor())
+		return false;
+	PIItem item = Actor()->inventory().get_object_by_id(item_id);
+	if (!item)
+		return false;
+	g_coop_approved_eat = item_id;
+	return Actor()->inventory().ClientEat(item);
+}
+
 void set_game_difficulty(ESingleGameDifficulty dif)
 {
 	g_SingleGameDifficulty		= dif;
@@ -2300,7 +2318,9 @@ void CLevel::script_register(lua_State *L)
 		def("get_time_factor",					get_time_factor),
 
 		def("set_global_time_factor", &set_global_time_factor),
+		def("coop_set_local_time_factor", &coop_set_local_time_factor), // COOP: sleep2
 		def("get_global_time_factor", &get_global_time_factor),
+		def("coop_eat_approved", &coop_eat_approved), // COOP: sleep3
         // COP_ENGINE_PATCH: COP-ENG-185 - transient, validated absolute camera.
         def("pf_sleep_camera_set", &cop_sleep::set),
         def("pf_sleep_camera_clear", &cop_sleep::clear),

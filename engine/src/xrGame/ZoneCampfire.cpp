@@ -69,13 +69,81 @@ void CZoneCampfire::GoDisabledState()
 }
 
 #define OVL_TIME 3000
+// COOP: fire1 -- a client learns about the host's fire from GE_ZONE_STATE_CHANGE, which lit and doused it at once
+bool CZoneCampfire::coop_client_fire() const
+{
+	return !OnServer() && 0 == strncmp(cNameSect().c_str(), "pf_hf", 5);
+}
+
+// the particles and sounds of GoEnabledState / GoDisabledState without sending the event again
+void CZoneCampfire::coop_effects(bool on)
+{
+	if (on)
+	{
+		if (m_pDisabledParticles)
+		{
+			m_pDisabledParticles->Stop(FALSE);
+			Particles::Details::Destroy(m_pDisabledParticles);
+		}
+		m_disabled_sound.stop();
+		m_disabled_sound.destroy();
+		if (m_pEnablingParticles)
+		{
+			m_pEnablingParticles->Stop(FALSE);
+			Particles::Details::Destroy(m_pEnablingParticles);
+		}
+		m_pEnablingParticles = Particles::Details::Create(pSettings->r_string(cNameSect(), "enabling_particles"), FALSE);
+		m_pEnablingParticles->UpdateParent(XFORM(), zero_vel);
+		m_pEnablingParticles->Play(false);
+	}
+	else if (!m_pDisabledParticles)
+	{
+		m_pDisabledParticles = Particles::Details::Create(pSettings->r_string(cNameSect(), "disabled_particles"), FALSE);
+		m_pDisabledParticles->UpdateParent(XFORM(), zero_vel);
+		m_pDisabledParticles->Play(false);
+		m_disabled_sound.create(pSettings->r_string(cNameSect(), "disabled_sound"), st_Effect, sg_SourceType);
+		m_disabled_sound.play_at_pos(0, Position(), true);
+	}
+}
+
+BOOL CZoneCampfire::net_Spawn(CSE_Abstract* DC)
+{
+	if (!inherited::net_Spawn(DC))
+		return FALSE;
+	if (coop_client_fire()) // dark until the host says it burns
+	{
+		m_turned_on = false;
+		m_turn_time = 0;
+		inherited::StopIdleParticles(true);
+	}
+	return TRUE;
+}
+
+void CZoneCampfire::OnStateSwitch(EZoneState new_state)
+{
+	if (coop_client_fire())
+	{
+		const bool on = new_state != eZoneStateDisabled;
+		if (on != m_turned_on && psDeviceFlags.test(rsR2 | rsR4))
+		{
+			m_turn_time = Device.dwTimeGlobal + OVL_TIME;
+			m_turned_on = on;
+			coop_effects(on);
+		}
+	}
+	inherited::OnStateSwitch(new_state);
+}
+
 void CZoneCampfire::turn_on_script()
 {
 	if( psDeviceFlags.test(rsR2|rsR4) )
 	{
 		m_turn_time				= Device.dwTimeGlobal+OVL_TIME;
 		m_turned_on				= true;
-		GoEnabledState			();
+		if (coop_client_fire()) // COOP: fire2 -- a client must not send the state to the server: it doused the host's fire at once
+			coop_effects		(true);
+		else
+			GoEnabledState		();
 	}
 }
 
@@ -85,7 +153,10 @@ void CZoneCampfire::turn_off_script()
 	{
 		m_turn_time				= Device.dwTimeGlobal+OVL_TIME;
 		m_turned_on				= false;
-		GoDisabledState			();
+		if (coop_client_fire()) // COOP: fire2
+			coop_effects		(false);
+		else
+			GoDisabledState		();
 	}
 }
 

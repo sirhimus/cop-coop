@@ -2247,8 +2247,19 @@ namespace coop_prec
         }
     };
 
+    // COOP: sleep2 -- the state of one body, not the story. Sharing them made two bodies echo "give/disable" forever (85000 log lines).
+    static bool wi_personal(const shared_str& info)
+    {
+        return !xr_strcmp(info.c_str(), "actor_is_sleeping") || !xr_strcmp(info.c_str(), "sleep_active");
+    }
+
     static void wi_changed(const CActor* who, shared_str info, bool add)
     {
+        if (wi_personal(info))
+        {
+            coop_alife_story_info(info.c_str(), add);
+            return;
+        }
         xr_vector<shared_str>& v = world_infos();
         u32 at = (u32)-1;
         for (u32 i = 0; i < v.size(); ++i)
@@ -3758,7 +3769,7 @@ void coop_world_infos_put(LPCSTR text)
     {
         if (*p == '\n' || *p == 0)
         {
-            if (!cur.empty())
+            if (!cur.empty() && !coop_prec::wi_personal(shared_str(cur.c_str()))) // COOP: sleep2
                 v.push_back(shared_str(cur.c_str()));
             cur.clear();
             if (*p == 0)

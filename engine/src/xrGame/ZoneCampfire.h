@@ -26,6 +26,11 @@ public:
 				void		turn_on_script				();
 				void		turn_off_script				();
 				bool		is_on						();
+	// COOP: fire1 -- hideout fires on a client fade like on the host
+				bool		coop_client_fire			() const;
+				void		coop_effects				(bool on);
+	virtual		BOOL		net_Spawn					(CSE_Abstract* DC);
+	virtual		void		OnStateSwitch				(EZoneState new_state);
 	virtual		void		shedule_Update				(u32	dt	);
 	DECLARE_SCRIPT_REGISTER_FUNCTION
 };

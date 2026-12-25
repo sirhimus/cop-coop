@@ -1136,6 +1136,9 @@ CInventoryItem *CInventory::get_object_by_id(ALife::_OBJECT_ID tObjectID)
 #include "game_object_space.h"
 #include "script_game_object.h"
 
+// COOP: sleep3 -- the pill that everybody agreed to (level.coop_eat_approved)
+u16 g_coop_approved_eat = u16(-1);
+
 bool CInventory::Eat(PIItem pIItem)
 {
 	//установить съедобна ли вещь
@@ -1168,6 +1171,21 @@ bool CInventory::Eat(PIItem pIItem)
 		return false;
 	}
 
+	// COOP: sleep3 -- co-op: a sleeping pill is not taken at once, the script asks everybody first
+	if (!IsGameTypeSingle() && Actor() && entity_alive->cast_actor() == Actor() && pIItem->object().ID() != g_coop_approved_eat &&
+		strstr(pIItem->object().cNameSect().c_str(), "drug_sleep"))
+	{
+		luabind::functor<bool> ask;
+		if (ai().script_engine().functor("coop_sleep.on_pill_use", ask))
+		{
+			if (CurrentGameUI())
+				CurrentGameUI()->HideActorMenu();
+			if (ask(pIItem->object().ID()))
+				return false;
+		}
+	}
+
+
 	if (pItemToEat->object().H_Parent()->ID() != entity_alive->ID())
 	{
 		return false;
@@ -1187,6 +1205,8 @@ bool CInventory::Eat(PIItem pIItem)
 	{
 		return false;
 	}
+	if (pIItem->object().ID() == g_coop_approved_eat)
+		g_coop_approved_eat = u16(-1); // COOP: sleep3
 
 #ifdef MP_LOGGING
 	Msg( "--- Actor [%d] use or eat [%d][%s]", entity_alive->ID(), pItemToEat->object().ID(), pItemToEat->object().cNameSect().c_str() );
