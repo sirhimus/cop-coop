@@ -629,6 +629,43 @@ Fvector CCar::CoopDeadExitPosition(const CActor* actor) const
 	return seat_pos;
 }
 
+// COOP: seatsave1 - the saved position of a seated player must not be inside the car (he died in its collision after a load or a rejoin).
+// His side of the car first, then the other side, then behind it; a direction with static geometry in the way is skipped.
+Fvector CCar::CoopExitPoint(const CActor* actor) const
+{
+	float seat_x = 0.f;
+	if (const SCoopSeat* coop_ds = CoopSeatOf(actor))
+		seat_x = coop_ds->xform.c.x;
+	else if (!m_sits_transforms.empty())
+		seat_x = m_sits_transforms[0].c.x;
+	const float side = seat_x < 0.f ? -1.f : 1.f;
+	Fvector start = XFORM().c;
+	start.y += 1.0f;
+	Fvector dirs[3];
+	dirs[0].mul(XFORM().i, side);
+	dirs[1].mul(XFORM().i, -side);
+	dirs[2].mul(XFORM().k, -1.f);
+	const float dist[3] = { 2.3f, 2.3f, 4.0f };
+	int pick = 0;
+	for (int i = 0; i < 3; ++i)
+	{
+		dirs[i].y = 0.f;
+		dirs[i].normalize_safe();
+	}
+	for (int i = 0; i < 3; ++i)
+	{
+		if (!Level().ObjectSpace.RayTest(start, dirs[i], dist[i] + 0.4f, collide::rqtStatic, nullptr, nullptr))
+		{
+			pick = i;
+			break;
+		}
+	}
+	Fvector out;
+	out.mad(start, dirs[pick], dist[pick]);
+	out.y -= 0.5f;
+	return out;
+}
+
 // COOP: set while a forwarded door command runs: a machine that is not the owner drops it instead of bouncing it back
 static bool s_coop_door_nofwd = false;
 
@@ -4545,7 +4582,7 @@ void CCar::OnEvent(NET_Packet& P, u16 type)
 				coop_hy = P.r_u8();
 				coop_hp = P.r_u8();
 			}
-			else if (coop_sit == 1 || coop_sit == 8) // COOP: seats5 (feature): mode 8 = the passenger moves to another seat (the seat id follows)
+			else if (coop_sit == 1 || coop_sit == 8 || coop_sit == 9) // COOP: seats5 (feature), seatsave1 (mode 9): mode 8 = the passenger moves to another seat (the seat id follows)
 				coop_sp = P.r_u8();
 			else if (coop_sit == 3 || coop_sit == 4)
 			{
@@ -4560,6 +4597,17 @@ void CCar::OnEvent(NET_Packet& P, u16 type)
 			if (coop_sit == 8) // COOP: seats5 (feature): every machine, the sender too
 			{
 				CoopMoveSeat(coop_a, coop_sp);
+				break;
+			}
+			if (coop_sit == 9) // COOP: seatsave1 - the host seats a player again after a load (seat 0 = driver); only the machine of that player acts, as on F
+			{
+				if (coop_a && coop_a == Actor() && !coop_a->Holder() && coop_a->g_Alive() && !CPHDestroyable::Destroyed())
+				{
+					m_coop_enter_seat = coop_sp;
+					coop_a->attach_Vehicle(this);
+					m_coop_enter_seat = 0;
+					Msg("* [coop-seatsave] seat %u of car %u: %s", u32(coop_sp), u32(ID()), coop_a->Holder() == this ? "taken" : "NOT taken");
+				}
 				break;
 			}
 			if (coop_sit >= 5) // COOP: gunpass1 - take (5) or give back (6) the gun, aim of a passenger gunner (7)

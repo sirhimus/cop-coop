@@ -1289,7 +1289,7 @@ extern void coop_alife_story_info(LPCSTR info, bool add); // COOP: npcfix2 (alif
 namespace coop_prec
 {
     static const u32 MAGIC = 0x31525043; // "CPR1"
-    static const u16 VERSION = 2; // COOP: nest1 (v1 records are still read)
+    static const u16 VERSION = 3; // COOP: seatsave1 -- v3 adds the car and the seat of a seated player (v1 and v2 records are still read)
     static const u16 NO_PARENT = 0xffff; // COOP: nest1
     static const u16 F_ALIVE = 1, F_BODY = 2, F_DEAD_NO_ITEMS = 4, F_NESTED_SKIPPED = 8 /* v1 only */, F_HAS_NESTED = 16 /* COOP: nest1, informational */;
     static const u8 IF_WEAPON = 1;
@@ -1416,7 +1416,9 @@ namespace coop_prec
         w.put16(flags);
         w.putstr(ps->getName());
         w.puts32((s32)ps->money_for_round);
-        const Fvector pos = a ? a->Position() : own->o_Position;
+        // COOP: seatsave1 -- a seated player is written BESIDE the car, not inside it
+        CCar* coop_car = (alive && a && a->Holder()) ? a->Holder()->cast_car() : nullptr;
+        const Fvector pos = coop_car ? coop_car->CoopExitPoint(a) : (a ? a->Position() : own->o_Position);
         w.putf(pos.x); w.putf(pos.y); w.putf(pos.z);
         w.putf(a ? a->XFORM().k.getH() : own->o_Angle.y);
         if (a)
@@ -1430,6 +1432,15 @@ namespace coop_prec
             for (int i = 0; i < 8; ++i) w.putf(0.f);
         }
         w.put8(a ? (u8)a->inventory().GetActiveSlot() : 0xff);
+        w.put8(coop_car ? 1 : 0); // COOP: seatsave1 (v3)
+        if (coop_car)
+        {
+            w.put16(coop_car->ID());
+            w.put8(a->CoopSeat());
+            w.putstr(coop_car->cNameSect().c_str());
+            const Fvector cp = coop_car->Position();
+            w.putf(cp.x); w.putf(cp.y); w.putf(cp.z);
+        }
         const size_t count_pos = out.size();
         w.put16(0);
 
@@ -1552,6 +1563,11 @@ namespace coop_prec
         s32 money;
         float pos[3], yaw, body[8];
         u8 active_slot;
+        bool has_car; // COOP: seatsave1
+        u16 car_id;
+        u8 car_seat;
+        char car_sec[64];
+        float car_pos[3];
     };
 
     static bool parse(const u8* d, size_t n, view& v, xr_vector<item_view>& items, const char*& err)
@@ -1564,7 +1580,7 @@ namespace coop_prec
         rd r(d, n - 4);
         if (r.get32() != MAGIC) { err = "bad magic"; return false; }
         v.version = r.get16();
-        if (v.version != 1 && v.version != VERSION) { err = "unknown format version"; return false; } // COOP: nest1 (v1 and v2)
+        if (v.version < 1 || v.version > VERSION) { err = "unknown format version"; return false; } // COOP: nest1 (v1 and v2)
         v.flags = r.get16();
         if (!r.getstr(v.nick, sizeof(v.nick))) { err = "bad nick"; return false; }
         v.money = r.gets32();
@@ -1572,6 +1588,15 @@ namespace coop_prec
         v.yaw = r.getf();
         for (int i = 0; i < 8; ++i) v.body[i] = r.getf();
         v.active_slot = r.get8();
+        v.has_car = false; // COOP: seatsave1
+        if (v.version >= 3 && r.get8())
+        {
+            v.car_id = r.get16();
+            v.car_seat = r.get8();
+            if (!r.getstr(v.car_sec, sizeof(v.car_sec))) { err = "bad car"; return false; }
+            for (int i = 0; i < 3; ++i) v.car_pos[i] = r.getf();
+            v.has_car = true;
+        }
         const u16 count = r.get16();
         items.reserve(count);
         for (u16 i = 0; i < count && !r.bad; ++i)
@@ -1615,6 +1640,7 @@ namespace coop_prec
         xr_vector<u8> data;
         bool locked = false; // COOP: rec3 -- true: a snapshot must not overwrite this record (player offline / came back / read from a save file)
         u32 client_id = 0; // COOP: rec3 -- connection of the player when the record was taken (0 = unknown)
+        bool seat_restore = false; // COOP: seatsave1 -- the record comes from a save file: seat the player again (a plain rejoin only appears beside the car)
     };
 
     static xr_vector<held_rec>& held()
@@ -2127,6 +2153,7 @@ namespace coop_prec
                 Msg("* [coop-rec3] first record of %s: %u bytes, %u items", nick, st.bytes, st.items);
             }
             h->data.swap(rec);
+            h->seat_restore = false; // COOP: seatsave1
             h->client_id = cid;
             ++updated;
             items += st.items;
@@ -3164,6 +3191,40 @@ namespace coop_prec
         e->tries = 0;
     }
 
+    // COOP: seatsave1 -- find the car of the record (same id and section, else the nearest car of that section) and tell the machine of the player to sit down
+    static void seat_again(u16 actor_id, const view& v, const char* nick)
+    {
+        const Fvector at = Fvector().set(v.car_pos[0], v.car_pos[1], v.car_pos[2]);
+        CCar* car = smart_cast<CCar*>(Level().Objects.net_Find(v.car_id));
+        if (car && (0 != xr_strcmp(car->cNameSect().c_str(), v.car_sec) || car->Position().distance_to(at) > 15.f))
+            car = nullptr;
+        if (!car)
+        {
+            float best = 10.f;
+            for (u32 i = 0; i < Level().Objects.o_count(); ++i)
+            {
+                CCar* c = smart_cast<CCar*>(Level().Objects.o_get_by_iterator(i));
+                if (!c || 0 != xr_strcmp(c->cNameSect().c_str(), v.car_sec))
+                    continue;
+                const float d = c->Position().distance_to(at);
+                if (d < best) { best = d; car = c; }
+            }
+        }
+        game_sv_freemp* fm = smart_cast<game_sv_freemp*>(Level().Server->game);
+        if (!car || !fm)
+        {
+            Msg("* [coop-seatsave] %s: the car '%s' of his record is not here, he stays on foot", nick, v.car_sec);
+            return;
+        }
+        NET_Packet P;
+        fm->u_EventGen(P, GEG_COOP_PASSENGER, car->ID());
+        P.w_u16(actor_id);
+        P.w_u8(9);
+        P.w_u8(v.car_seat);
+        fm->u_EventSend(P);
+        Msg("* [coop-seatsave] %s: asked to sit on seat %u of car %u '%s'", nick, u32(v.car_seat), u32(car->ID()), v.car_sec);
+    }
+
     // true = finished (remove from the list), false = try again in a second
     static bool join_one(const pending_join& e, s32 start_money)
     {
@@ -3230,6 +3291,9 @@ namespace coop_prec
                 h->locked = false;
                 h->client_id = cid;
                 Msg("* [coop-rec4a] %s: the held record is applied (try %u) and unlocked", e.nick, e.tries + 1);
+                if (h->seat_restore && v.has_car) // COOP: seatsave1
+                    seat_again(act->ID, v, e.nick);
+                h->seat_restore = false;
                 return true;
             }
             if (e.tries + 1 >= JOIN_TRIES)
@@ -3571,6 +3635,7 @@ bool coop_rec_put_data(LPCSTR nick, const u8* d, size_t n, bool locked)
     h->data.assign(d, d + n);
     h->locked = locked;
     h->client_id = 0;
+    h->seat_restore = true; // COOP: seatsave1
     return true;
 }
 
