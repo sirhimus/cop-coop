@@ -253,7 +253,7 @@ void game_sv_freemp::sls_default()
 extern bool coop_rec_spawn_place(LPCSTR nick, u32 cid, Fvector& P, float& yaw); // COOP: rec4a2
 u32 g_coop_world_gen = 0; // COOP: stalepos1 -- number of server starts in this process (a new start = a new world: state kept in function statics must be dropped)
 u32 g_coop_world_t0 = 0; // COOP: stalepos1 -- Device.dwTimeGlobal at the last server start (for the log)
-int g_coop_join_delay = 3000; // COOP: rec4a2 -- ms between a respawn and the join logic (record apply / newcomer money). Console: coop_join_delay
+int g_coop_join_delay = 1000; /* COOP: seatsave1, was 3000 */ // COOP: rec4a2 -- ms between a respawn and the join logic (record apply / newcomer money). Console: coop_join_delay
 extern void coop_rec_world_start(); // COOP: rec4a
 extern void coop_time_reanchor_once(const char* who); // COOP: worldfix1
 extern void coop_time_forget(); // COOP: worldfix1

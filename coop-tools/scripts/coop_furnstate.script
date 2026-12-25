@@ -776,8 +776,8 @@ local function install_client()
     local m = pf_hf_media
     if type(m) == "table" and type(m.update_radio) == "function" and not m.coop_furnstate_client then
         local orig = m.update_radio
-        m.update_radio = function(object, binder, own, position)
-            if alife() ~= nil or own ~= nil then return orig(object, binder, own, position) end -- a vehicle brings its own state
+        m.update_radio = function(object, binder, own, position, ...)
+            if alife() ~= nil or own ~= nil then return orig(object, binder, own, position, ...) end -- a vehicle brings its own state
             return client_update_radio(orig, object, binder, position)
         end
         m.coop_furnstate_client = true

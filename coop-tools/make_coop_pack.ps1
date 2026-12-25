@@ -36,6 +36,8 @@ $rel = @(
     'gamedata\scripts\coop_furnstate.script',
     # COOP: shared TV playback (tvsync1)
     'gamedata\scripts\coop_tvsync.script',
+    # COOP: one car radio for everybody (carradio1)
+    'gamedata\scripts\coop_carradio.script',
     # COOP: service window and refuelling of a CLIENT done through the host (svc1, svc2, fuel1; coop_carsvc.script)
     'gamedata\scripts\coop_carsvc.script',
     'gamedata\configs\mod_system_coop_actor.ltx',
