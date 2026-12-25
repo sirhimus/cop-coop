@@ -821,7 +821,8 @@ local tick_err = false
 function tick()
     client_fade_tick() -- COOP: maskfade1
     pcall(function() coop_tvsync.tick() end) -- COOP: tvsync1
-    pcall(function() coop_cook.tick() end) -- COOP: cook1
+    pcall(function() coop_cook.tick() end)
+    pcall(function() coop_bench.tick() end) -- COOP: bench1
     pcall(function() coop_sleep.tick() end) -- COOP: sleep1
     if not installed then
         tries = tries + 1

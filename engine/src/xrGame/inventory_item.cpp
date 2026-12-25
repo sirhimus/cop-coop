@@ -395,7 +395,7 @@ void CInventoryItem::OnEvent (NET_Packet& P, u16 type)
 
 	case GE_REPAIR_ITEM:
 	{
-		SetCondition(1.0f);
+		SetCondition(P.r_elapsed() >= sizeof(float) ? P.r_float() : 1.0f); // COOP: bench1
 	}break;
 	case GE_CHANGE_POS:
 		{

@@ -58,7 +58,7 @@ void xrServer::Process_event	(NET_Packet& P, ClientID sender)
 		CSE_ALifeInventoryItem* iitem = smart_cast<CSE_ALifeInventoryItem*>(receiver);
 		if (!iitem)
 			break;
-		iitem->m_fCondition = 1.0f;
+		iitem->m_fCondition = P.r_elapsed() >= sizeof(float) ? P.r_float() : 1.0f; // COOP: bench1 -- an optional new condition
 		SendBroadcast(BroadcastCID, P, net_flags(TRUE, TRUE));
 	}break;
 	case GE_INFO_TRANSFER:

@@ -200,7 +200,7 @@ local function host_pickup(actor_id, payload)
         reply(actor_id, "pickup_failed")
         return
     end
-    if entry.kind == "workbench" or entry.kind == "stove" then
+    if entry.kind == "stove" then -- COOP: bench2: the workbench is picked up as the other furniture
         L(string.format("[coop-furn] host: pickup of %d (%s, %s) for player %d is not supported for clients yet", id, section, entry.kind, actor_id))
         reply(actor_id, "pickup_failed")
         return
@@ -245,11 +245,7 @@ local function host_place(actor_id, payload)
         return
     end
     local ok_def, entry = pcall(pf_hf_furniture.definition, section)
-    if (ok_def and type(entry) == "table" and entry.kind == "workbench") or string.find(section, "workbench", 1, true) then
-        L(string.format("[coop-furn] host: place of %s for player %d is not supported for clients yet", section, actor_id))
-        reply(actor_id, "place_failed")
-        return
-    end
+    local bench = ok_def and type(entry) == "table" and entry.kind == "workbench" -- COOP: bench2
     local position = vector():set(px, py, pz)
     if real:position():distance_to(position) > MAX_PLACE_DIST then
         L(string.format("[coop-furn] host: place of %s for player %d refused: too far (%.1f m)", section, actor_id, real:position():distance_to(position)))
@@ -258,6 +254,7 @@ local function host_place(actor_id, payload)
     end
     local ok, id, err = with_actor(actor_id, function(lv, gv)
         local pose = { position = position, rotation = vector():set(rx, ry, rz), level_vertex_id = lv, game_vertex_id = gv }
+        if bench then return pf_hf_workbench.create_placed(pose, item_id) end -- COOP: bench2
         return pf_hf_furniture.create_placed(pose, item_id, section)
     end)
     L(string.format("[coop-furn] host: place of %s (item %d) for player %d at (%.2f,%.2f,%.2f) -> ok=%s id=%s err=%s",
@@ -321,8 +318,11 @@ local function ghost_make(id, section)
     if ghost_failed[section] then return nil end
     local dr = rawget(_G, "debug_render")
     local ok_def, entry = pcall(pf_hf_furniture.definition, section)
-    if type(dr) ~= "table" or type(dr.add_model) ~= "function" or not ok_def or type(entry) ~= "table" or not entry.item or
-        type(entry.visual) ~= "string" or entry.kind == "workbench" or section == "pf_hf_test_crate" then
+    -- COOP: bench3: the model of the workbench is not in the catalogue, it is the same as in the editor of Kord
+    local bench = ok_def and type(entry) == "table" and entry.kind == "workbench"
+    local visual = bench and "dynamics\\placeable\\pf_hf_portable_workbench.ogf" or (ok_def and type(entry) == "table" and entry.visual)
+    if type(dr) ~= "table" or type(dr.add_model) ~= "function" or not ok_def or type(entry) ~= "table" or
+        (not bench and not entry.item) or type(visual) ~= "string" or section == "pf_hf_test_crate" then
         ghost_failed[section] = true
         L("[coop-furn] ghost: no model for " .. tostring(section) .. " (not drawn)")
         return nil
@@ -333,7 +333,7 @@ local function ghost_make(id, section)
     local g = { section = section, prefix = prefix, last = time_global() }
     local ok, model = pcall(function()
         if type(add) ~= "function" then error("add_ogf_model missing") end
-        local path = direct and entry.visual or (string.gsub(entry.visual, "%.ogf$", ".hfpm"))
+        local path = direct and visual or (string.gsub(visual, "%.ogf$", ".hfpm"))
         local m = add(prefix .. "model", path)
         if not m or not m:valid() then error("model missing: " .. tostring(path)) end
         if direct then
@@ -602,7 +602,7 @@ local function host_edit(actor_id, payload)
         reply(actor_id, "edit_failed")
         return
     end
-    if entry.kind == "workbench" or section == "pf_hf_test_crate" or string.find(section, "workbench", 1, true) then
+    if section == "pf_hf_test_crate" then -- COOP: bench2: the workbench is moved too
         L(string.format("[coop-furn] host: edit of %d (%s) for player %d is not supported for clients yet", oid, section, actor_id))
         reply(actor_id, "edit_failed")
         return
@@ -679,7 +679,7 @@ local function client_edit_placed(id, opening_key)
     local entry = object and f.definition(object:section())
     if not entry or not entry.item or not f.in_interaction_range(object) then return false end
     local section = object:section()
-    if entry.kind == "workbench" or section == "pf_hf_test_crate" or string.find(section, "workbench", 1, true) then
+    if section == "pf_hf_test_crate" then -- COOP: bench2
         f.notify("pf_hf_edit_failed")
         return false
     end
@@ -702,7 +702,11 @@ local function client_edit_placed(id, opening_key)
         if entry.kind == "stash" and not client:is_inv_box_empty() then f.notify("pf_hf_edit_not_empty") return end
         local ok = pf_runtime_editor.begin({
             section = section, title = entry.title, source_object_id = id,
-            bounds = f.bounds(entry), visual = entry.visual, base_rotation = entry.base_rotation,
+            -- COOP: bench2: the model of the workbench is not in the catalogue
+            bounds = entry.kind == "workbench" and pf_hf_workbench.model_bounds() or f.bounds(entry),
+            visual = entry.kind == "workbench" and "dynamics\\placeable\\pf_hf_portable_workbench.ogf" or entry.visual,
+            orientation_mode = entry.kind == "workbench" and "local_minus_z_front" or nil,
+            base_rotation = entry.base_rotation,
             preview_source = entry.preview_source, opening_key = opening_key,
             extension = entry.building and pf_hf_building.create(entry.object) or nil,
             initial_pose = { position = vector():set(client:position()), rotation = client:get_editor_rotation() },
@@ -752,7 +756,7 @@ local function client_begin(orig)
                 local e = pf_hf_furniture.definition(spec.section)
                 kind = e and e.kind
             end)
-            if kind == "workbench" or spec.section == "pf_hf_test_crate" or string.find(tostring(spec.section), "workbench", 1, true) then
+            if spec.section == "pf_hf_test_crate" then -- COOP: bench2
                 if spec.on_cancel then pcall(spec.on_cancel, "coop_unsupported") end
                 pcall(function() pf_hf_furniture.notify("pf_rt_create_failed") end)
                 return false, "coop_unsupported"

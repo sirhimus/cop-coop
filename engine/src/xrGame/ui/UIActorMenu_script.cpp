@@ -408,6 +408,24 @@ bool coop_repair_item(u16 item_id)
 	return true;
 }
 
+// COOP: bench1 (level.coop_item_condition): the workbench repairs in steps: any condition here, on the server entity and on every machine
+bool coop_item_condition(u16 item_id, float condition)
+{
+	if (IsGameTypeSingle() || !OnServer() || !g_pGameLevel)
+		return false;
+	CObject* o = Level().Objects.net_Find(item_id);
+	PIItem item = o ? smart_cast<PIItem>(o) : nullptr;
+	if (!item)
+		return false;
+	clamp(condition, 0.0f, 1.0f);
+	item->SetCondition(condition);
+	NET_Packet P;
+	CGameObject::u_EventGen(P, GE_REPAIR_ITEM, item->object().ID());
+	P.w_float(condition);
+	CGameObject::u_EventSend(P);
+	return true;
+}
+
 // CLIENT (level.coop_repair_refresh): the host says the item is repaired; the bars of the window show it at once
 void coop_repair_refresh(u16 item_id)
 {

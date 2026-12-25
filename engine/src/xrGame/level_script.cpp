@@ -657,8 +657,10 @@ static bool coop_rtalk_busy_lua(int npc_id) { return coop_rtalk_busy(coop_u16(np
 // ---- COOP: talk17 -- icon lines of a talk of a client (client side) and the repair of a client item by the host ----
 extern void coop_talk_riconed(LPCSTR caption, LPCSTR text, LPCSTR texture_name, LPCSTR templ_name); // UITalkWnd.cpp
 extern bool coop_repair_item(u16 item_id); // UIActorMenu_script.cpp (host)
+extern bool coop_item_condition(u16 item_id, float condition); // COOP: bench1
 extern void coop_repair_refresh(u16 item_id); // UIActorMenu_script.cpp (client)
 static bool coop_repair_item_lua(int item_id) { return coop_repair_item(coop_u16(item_id)); }
+static bool coop_item_condition_lua(int item_id, float condition) { return coop_item_condition(coop_u16(item_id), condition); } // COOP: bench1
 static void coop_repair_refresh_lua(int item_id) { coop_repair_refresh(coop_u16(item_id)); }
 extern bool coop_upgrade_install(u16 item_id, LPCSTR upgrade_id); // UIActorMenu_script.cpp (host) // COOP: bunkB2u-lua
 extern LPCSTR coop_upgrade_list(u16 item_id); // UIActorMenu_script.cpp (host)
@@ -2287,6 +2289,7 @@ void CLevel::script_register(lua_State *L)
 		def("coop_rtalk_end",					coop_rtalk_end_lua), // COOP: talk4
 		def("coop_rtalk_busy",					coop_rtalk_busy_lua), // COOP: talk4
 		def("coop_talk_riconed",					coop_talk_riconed), // COOP: talk17
+		def("coop_item_condition",			coop_item_condition_lua), // COOP: bench1
 		def("coop_repair_item",					coop_repair_item_lua), // COOP: talk17
 		def("coop_repair_refresh",				coop_repair_refresh_lua), // COOP: talk17
 		def("coop_upgrade_install",			coop_upgrade_install_lua), // COOP: bunkB2u-def

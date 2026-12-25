@@ -20,7 +20,7 @@ end
 -- ---------------------------------------------------------------- host
 local last_req = {}
 
-local function stand_in(real, lv, gv)
+function stand_in(real, lv, gv)
     local own = {
         level_vertex_id = function() return lv end,
         game_vertex_id = function() return gv end,
