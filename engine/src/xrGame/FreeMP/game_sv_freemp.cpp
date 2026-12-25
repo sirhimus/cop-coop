@@ -1018,7 +1018,14 @@ void game_sv_freemp::OnCreate(u16 id_who)
 		return;
 
 	CSE_ALifeDynamicObject* parent = ai().alife().objects().object(alife_object->ID_Parent, true);
-	if (!parent || !smart_cast<CSE_ALifeInventoryBox*>(parent))
+	// COOP: hawfix1 -- the same for the items of a TRADER (an A-Life NPC), as game_sv_Single::OnCreate does. The shelf made by buy_supplies (CPurchaseList ->
+	// Level().spawn_item) was not registered, so add_offline_impl skipped it (M101) when the trader went offline and the shelf was lost (Hawaiian 42, Savka 608 items).
+	// The bodies of the players are not in the A-Life registry (parent == null) and an actor is excluded explicitly: their items are not touched.
+	if (!parent)
+		return;
+	const bool coop_parent_box = smart_cast<CSE_ALifeInventoryBox*>(parent) != nullptr;
+	const bool coop_parent_trader = !coop_parent_box && smart_cast<CSE_ALifeTraderAbstract*>(parent) != nullptr && !smart_cast<CSE_ALifeCreatureActor*>(parent);
+	if (!coop_parent_box && !coop_parent_trader)
 		return;
 
 	// already known to the registry (registered by the A-Life itself)

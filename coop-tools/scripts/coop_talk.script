@@ -809,7 +809,6 @@ local function on_rtreq(actor_id, payload)
     coop_net.send("rtbegin", tostring(actor_id) .. "|" .. tostring(npc_id))
     rt_flush(actor_id)
     clog("[coop-talk] class B begin player=" .. tostring(actor_id) .. " npc=" .. tostring(npc_id) .. " (" .. profile_of(npc) .. ")")
-    pcall(function() clog("[coop-talk] COOP-DIAG TEMP rtinv: npc " .. tostring(npc_id) .. " items=" .. tostring(npc:object_count()) .. " money=" .. tostring(npc:money())) end)
 end
 
 local function on_rtpick(actor_id, payload)
