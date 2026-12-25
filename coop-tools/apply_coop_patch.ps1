@@ -46,6 +46,7 @@
 #   55   pf_winter_melt.script: guard alife() == nil on a coop client in initialize(), discover() and update() (skipped when the ~winter addon is not installed) -- from PR #1 of pradigmaz
 #   56   pf_yanov_nimble_dialog.script: the car tip of Nimble for EVERY player (the mark goes to the clients over coop_net.script nimblemk; any living player within 5 m clears it)
 #   57   lz_orders.script: the orders of the CLIENTS are saved with the world (one string in the pstor of the host actor, restored in initialize_state; host side only, no DLL)
+#   58   ~pf-skad/*.script: guard alife() == nil on a coop client in 6 scripts (pf_skad_kit, pf_skad_patrol, pf_skad_romka, pf_skad_sweep, pf_skad_front, pf_skadovsk; skipped when ~pf-skad is not installed)
 #   (13-15 patch one file in a chain; a file already at edit 14 or later is recognised, see Plan-LiteralChain)
 #
 # Usage (PowerShell):
@@ -7061,6 +7062,151 @@ $n = @'
 '@
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $files57 'lz_orders.script: orders of the clients in the save (edit 57, hunk 4/4 (initialize_state calls the loader))' 'impl.coop_load_clients() -- COOP: ordsave1 (the saved lists' $o $n
+
+# ---- Edit 58 (skad1): guard alife() == nil on a coop client in ~pf-skad scripts (dev.152+).
+# The ~pf-skad addon is not in dev.148: without the target file each edit is skipped (Plan-LiteralMultiIfInstalled).
+$skadKit = @((Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_kit.script'))
+
+$o = @'
+    while k[key]<total do
+        local n=math.min(size,total-k[key])
+        if not alife():create_ammo(ammo,a:position(),a:level_vertex_id(),a:game_vertex_id(),a:id(),n) then return end
+        k[key]=k[key]+n
+    end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    local sim=alife(); if not sim then return end -- COOP: skad1 give_rounds
+    while k[key]<total do
+        local n=math.min(size,total-k[key])
+        if not sim:create_ammo(ammo,a:position(),a:level_vertex_id(),a:game_vertex_id(),a:id(),n) then return end
+        k[key]=k[key]+n
+    end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $skadKit 'pf_skad_kit.script: give_rounds() alife guard (edit 58)' '-- COOP: skad1 give_rounds' $o $n
+
+$o = @'
+local function return_item(id,section,g,key,deferred)
+    if not id then return true end
+    local server=alife():object(id,true)
+    if not server or server:section_name()~=section or server.parent_id~=db.actor:id() then return true end
+    if not g[key] and owned(id,section) then
+        local held=db.actor:active_item()
+        if held and held:id()==id then
+            db.actor:activate_slot(0)
+            return false
+        end
+        g[key]=true
+        alife():release(server,true)
+        if not deferred then news_manager.relocate_item(db.actor,"out",section,1) end
+    end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local function return_item(id,section,g,key,deferred)
+    if not id then return true end
+    local sim=alife(); if not sim then return true end -- COOP: skad1 return_item
+    local server=sim:object(id,true)
+    if not server or server:section_name()~=section or server.parent_id~=db.actor:id() then return true end
+    if not g[key] and owned(id,section) then
+        local held=db.actor:active_item()
+        if held and held:id()==id then
+            db.actor:activate_slot(0)
+            return false
+        end
+        g[key]=true
+        sim:release(server,true)
+        if not deferred then news_manager.relocate_item(db.actor,"out",section,1) end
+    end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $skadKit 'pf_skad_kit.script: return_item() alife guard (edit 58)' '-- COOP: skad1 return_item' $o $n
+
+$skadPatrol = @((Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_patrol.script'))
+
+$o = @'
+    for i,site in ipairs(sites) do places[i]=level.vertex_position(site[2]) end
+    for _,obj in alife():objects() do
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    local sim=alife(); if not sim then return end -- COOP: skad1 select_site
+    for i,site in ipairs(sites) do places[i]=level.vertex_position(site[2]) end
+    for _,obj in sim:objects() do
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $skadPatrol 'pf_skad_patrol.script: select_site() alife guard (edit 58)' '-- COOP: skad1 select_site' $o $n
+
+$skadRomka = @((Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_romka.script'))
+
+$o = @'
+    local a=db.actor
+    if not alife():create(section,a:position(),a:level_vertex_id(),a:game_vertex_id(),a:id()) then return end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    local a=db.actor
+    local sim=alife(); if not sim then return end -- COOP: skad1 romka give
+    if not sim:create(section,a:position(),a:level_vertex_id(),a:game_vertex_id(),a:id()) then return end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $skadRomka 'pf_skad_romka.script: give() alife guard (edit 58)' '-- COOP: skad1 romka give' $o $n
+
+$skadSweep = @((Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_sweep.script'))
+
+$o = @'
+    local actor,sim,ini=db.actor,alife(),system_ini()
+    local pool={}
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    local actor,sim,ini=db.actor,alife(),system_ini()
+    if not sim then return end -- COOP: skad1 finish_report
+    local pool={}
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $skadSweep 'pf_skad_sweep.script: finish_report() alife guard (edit 58)' '-- COOP: skad1 finish_report' $o $n
+
+$o = @'
+        local section="wpn_skad_vss"
+        local item=alife():create(section,actor:position(),actor:level_vertex_id(),actor:game_vertex_id(),actor:id())
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        local section="wpn_skad_vss"
+        local sim=alife(); if not sim then return end -- COOP: skad1 claim_reward
+        local item=sim:create(section,actor:position(),actor:level_vertex_id(),actor:game_vertex_id(),actor:id())
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $skadSweep 'pf_skad_sweep.script: claim_reward() alife guard (edit 58)' '-- COOP: skad1 claim_reward' $o $n
+
+$skadFront = @((Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_front.script'))
+
+$o = @'
+        local sim,id=alife(),npc:id()
+        local body=sim:object(id,true)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        local sim,id=alife(),npc:id()
+        if not sim then return end -- COOP: skad1 create_release_item
+        local body=sim:object(id,true)
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $skadFront 'pf_skad_front.script: create_release_item() alife guard (edit 58)' '-- COOP: skad1 create_release_item' $o $n
+
+$skadMain = @((Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skadovsk.script'))
+
+$o = @'
+    if runtime.tower and runtime.tower.phase~="offer" then pf_skad_orders.update_tower(now,runtime) end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    if runtime.tower and runtime.tower.phase~="offer" and alife() then pf_skad_orders.update_tower(now,runtime) end -- COOP: skad1 update_tower
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $skadMain 'pf_skadovsk.script: update_tower() alife guard (edit 58)' '-- COOP: skad1 update_tower' $o $n
 
 $alifeSrc  = Join-Path $GameDir 'gamedata\spawns\all.spawn'
 $alifeDst  = Join-Path $GameDir 'gamedata\levels\pripyat_full\alife.spawn'
