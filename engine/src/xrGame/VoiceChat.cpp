@@ -9,7 +9,8 @@
 CVoiceChat::CVoiceChat()
 {
 	m_pSoundVoiceChat = ::Sound->GetSoundVoiceChat();
-	CreateRecorder();
+	m_pSender = new CVoiceSender();
+	m_pSender->SetDistance(10); // default
 }
 
 CVoiceChat::~CVoiceChat()
@@ -26,6 +27,7 @@ CVoiceChat::~CVoiceChat()
 
 bool CVoiceChat::CreateRecorder()
 {
+	const u8 savedDistance = m_pSender ? m_pSender->GetDistance() : 10;
 	if (m_pSender != nullptr)
 	{
 		xr_delete(m_pSender);
@@ -33,7 +35,7 @@ bool CVoiceChat::CreateRecorder()
 	}
 
 	m_pSender = new CVoiceSender();
-	m_pSender->SetDistance(10); // default
+	m_pSender->SetDistance(savedDistance);
 
 	m_pRecorder = m_pSoundVoiceChat->CreateRecorder((IVoicePacketSender*)m_pSender);
 
@@ -42,17 +44,20 @@ bool CVoiceChat::CreateRecorder()
 
 void CVoiceChat::Start()
 {
+	if (!m_pRecorder && !CreateRecorder())
+		return;
 	m_pRecorder->Start();
 }
 
 void CVoiceChat::Stop()
 {
-	m_pRecorder->Stop();
+	if (m_pRecorder)
+		m_pRecorder->Stop();
 }
 
 bool CVoiceChat::IsStarted()
 {
-	return m_pRecorder->IsStarted();
+	return m_pRecorder && m_pRecorder->IsStarted();
 }
 
 u8 CVoiceChat::GetDistance() const

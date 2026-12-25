@@ -23,9 +23,6 @@ configs_dumper::configs_dumper()
 
 	m_make_start_event					= nullptr;
 	m_make_done_event					= nullptr;
-
-	static u8 const sign_random_init[4] = {42, 42, 42, 42};
-	m_dump_signer.sign					(sign_random_init, sizeof(sign_random_init));
 }
 
 configs_dumper::~configs_dumper()
