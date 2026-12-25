@@ -55,7 +55,9 @@ bool CPda::CanUse3D() const
 {
     // COP_ENGINE_PATCH: COP-ENG-228 - occupied vehicles/holders cannot equip a handheld PDA.
     auto* owner = H_Parent() ? const_cast<CObject*>(H_Parent())->cast_actor() : nullptr;
-    return m_has3D && psPda3D.test(1) && IsGameTypeSingle() &&
+    // COOP: pda1 -- in coop the 3D PDA works for the listen host on its own actor. A client cannot switch item states by itself (next step).
+    const bool gameOk = IsGameTypeSingle() || (OnServer() && owner && owner == Level().CurrentViewEntity());
+    return m_has3D && psPda3D.test(1) && gameOk &&
         (!owner || !owner->Holder()) && ResolvePdaRenderer();
 }
 
@@ -141,6 +143,8 @@ void CPda::OnStateSwitch(u32 state)
         m_screenFadeFrom = ScreenBrightness();
     inherited::OnStateSwitch(state);
     if (!H_Parent() || !H_Parent()->cast_actor()) return;
+    // COOP: pda1 -- the PDA of another player must not attach to our hands or open our PDA window.
+    if (!IsGameTypeSingle() && H_Parent() != Level().CurrentViewEntity()) return;
     switch (state)
     {
     case eShowing:
