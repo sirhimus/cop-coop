@@ -10,6 +10,8 @@
 
 #include "Actor.h"
 #include "Level.h"
+#include "Spectator.h"
+#include "MainMenu.h"
 #include "GametaskManager.h" // COOP: npcfix3
 #include "GameTask.h" // COOP: npcfix3
 
@@ -139,6 +141,27 @@ void _BCL CUIGameFMP::OnFrame()
 	inherited::OnFrame();
 
 	coop_talk_watch_tick(); // COOP: talk1 -- a client listens to the dialog of the host (camera, text, end conditions)
+
+	// COOP: show "Press Jump to start" while controlling CSpectator (until kJUMP spawns the actor)
+	const bool show_press_jump =
+		!Device.Paused() &&
+		!(MainMenu() && MainMenu()->IsActive()) &&
+		GameIndicatorsShown() &&
+		!TopInputReceiver() &&
+		smart_cast<CSpectator*>(Level().CurrentControlEntity()) != nullptr;
+
+	if (show_press_jump)
+	{
+		if (!GetCustomStatic("mp_pressjump"))
+		{
+			if (SDrawStaticStruct* s = AddCustomStatic("mp_pressjump", true))
+				s->m_static->TextItemControl()->SetTextST("mp_press_jump2start");
+		}
+	}
+	else if (GetCustomStatic("mp_pressjump"))
+	{
+		RemoveCustomStatic("mp_pressjump");
+	}
 
 	// COOP: npcfix3 -- the task text lives while the key is held (CUIGameSP::OnFrame does the same)
 	if (m_game_objective)
