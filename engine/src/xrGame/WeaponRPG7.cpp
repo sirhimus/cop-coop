@@ -22,6 +22,9 @@ void CWeaponRPG7::Load	(LPCSTR section)
 {
 	inherited::Load						(section);
 	CRocketLauncher::Load				(section);
+	// COOP: rpg1 -- optional launch speed for coop only (mod_system_coop_rpg7.ltx); solo does not read it
+	if (!IsGameTypeSingle())
+		m_fLaunchSpeed = READ_IF_EXISTS(pSettings, r_float, section, "coop_launch_speed", m_fLaunchSpeed);
 
 	m_zoom_params.m_fScopeZoomFactor	= pSettings->r_float	(section,"max_zoom_factor");
 

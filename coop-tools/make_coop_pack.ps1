@@ -45,6 +45,7 @@ $rel = @(
     'gamedata\scripts\coop_carsvc.script',
     'gamedata\configs\mod_system_coop_actor.ltx',
     'gamedata\configs\mod_system_coop_seats.ltx',
+    'gamedata\configs\mod_system_coop_rpg7.ltx',
     # COOP: registers pripyat_full on the PDA map outside single player
     'gamedata\configs\mod_game_coopmap.ltx',
     # COOP: tab "Cooperative" of the options window + nicks of the players (patch_nametags1.ps1; the texts coop_opt_* are in zz_pf_coop_messages.xml below)

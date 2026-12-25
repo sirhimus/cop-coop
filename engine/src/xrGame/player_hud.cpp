@@ -631,6 +631,8 @@ void hud_item_measures::load(const shared_str& sect_name, IKinematics* K)
 		bone_name				= pSettings->r_string(sect_name, "fire_bone");
 		m_fire_bone				= K->LL_BoneID(bone_name);
 		m_fire_point_offset		= pSettings->r_fvector3(sect_name, "fire_point");
+		if (!IsGameTypeSingle()) // COOP: rpg1 -- optional fire point for coop only
+			m_fire_point_offset = READ_IF_EXISTS(pSettings, r_fvector3, sect_name, "coop_fire_point", m_fire_point_offset);
 	}else
 		m_fire_point_offset.set(0,0,0);
 
