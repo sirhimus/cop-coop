@@ -7208,6 +7208,313 @@ $n = @'
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMultiIfInstalled $skadMain 'pf_skadovsk.script: update_tower() alife guard (edit 58)' '-- COOP: skad1 update_tower' $o $n
 
+# Edit 58: Skadovsk (~pf-skad) Phase 1 co-op patch (alife() == nil guards, crew neutrality to all living players, nearest-player proximity).
+$skad = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts'
+$skadOrders  = @((Join-Path $skad 'pf_skad_orders.script'))
+$skadPatrol  = @((Join-Path $skad 'pf_skad_patrol.script'))
+$skadRomka   = @((Join-Path $skad 'pf_skad_romka.script'))
+$skadTower   = @((Join-Path $skad 'pf_skad_tower.script'))
+$skadWalk    = @((Join-Path $skad 'pf_skad_walk.script'))
+$skadFront   = @((Join-Path $skad 'pf_skad_front.script'))
+$skadBandits = @((Join-Path $skad 'pf_skad_bandits.script'))
+$skadMain    = @((Join-Path $skad 'pf_skadovsk.script'))
+
+# 2a.1: pf_skad_orders.script (resident)
+$o = @'
+local function resident(ids,sec)
+    local obj=ids[sec] and alife():object(ids[sec],true)
+    if obj and obj:section_name()==sec then return obj.id end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local function resident(ids,sec)
+    local sim=alife(); if not sim then return end -- COOP: skad2 orders_resident
+    local obj=ids[sec] and sim:object(ids[sec],true)
+    if obj and obj:section_name()==sec then return obj.id end
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadOrders 'pf_skad_orders.script: alife()==nil guard in resident (edit 58)' '-- COOP: skad2 orders_resident' $o $n
+
+# 2a.2: pf_skad_patrol.script (objective)
+$o = @'
+local function objective(order,skull)
+    local sim=alife()
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local function objective(order,skull)
+    local sim=alife(); if not sim then return end -- COOP: skad2 patrol_obj
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadPatrol 'pf_skad_patrol.script: alife()==nil guard in objective (edit 58)' '-- COOP: skad2 patrol_obj' $o $n
+
+# 2a.3: pf_skad_patrol.script (sync)
+$o = @'
+    if not order.clear then
+        local obj=alife():object(target,true)
+        if not obj then return end
+        obj:visible_for_map(true)
+    end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    if not order.clear then
+        local sim=alife(); if not sim then return end -- COOP: skad2 patrol_sync
+        local obj=sim:object(target,true)
+        if not obj then return end
+        obj:visible_for_map(true)
+    end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadPatrol 'pf_skad_patrol.script: alife()==nil guard in sync (edit 58)' '-- COOP: skad2 patrol_sync' $o $n
+
+# 2a.4: pf_skad_romka.script (sync)
+$o = @'
+        if phase>=report then
+            local server=alife():object(target,true)
+            if not server or server:section_name()~=veteran then return end
+            server:visible_for_map(true)
+        end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        if phase>=report then
+            local sim=alife(); if not sim then return end -- COOP: skad2 romka_sync
+            local server=sim:object(target,true)
+            if not server or server:section_name()~=veteran then return end
+            server:visible_for_map(true)
+        end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadRomka 'pf_skad_romka.script: alife()==nil guard in sync (edit 58)' '-- COOP: skad2 romka_sync' $o $n
+
+# 2a.5a: pf_skad_tower.script (pickup)
+$o = @'
+local function pickup(s)
+    local a,sim=db.actor,alife()
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local function pickup(s)
+    local a,sim=db.actor,alife()
+    if not sim then return end -- COOP: skad2 tower_pick
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadTower 'pf_skad_tower.script: alife()==nil guard in pickup (edit 58)' '-- COOP: skad2 tower_pick' $o $n
+
+# 2a.5b: pf_skad_tower.script (ambush)
+$o = @'
+local function ambush(s,now)
+    local sim=alife()
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local function ambush(s,now)
+    local sim=alife(); if not sim then return end -- COOP: skad2 tower_ambush
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadTower 'pf_skad_tower.script: alife()==nil guard in ambush (edit 58)' '-- COOP: skad2 tower_ambush' $o $n
+
+# 2a.5c: pf_skad_tower.script (reward)
+$o = @'
+local function reward(s)
+    local a=db.actor
+    local size=system_ini():r_u32(s.ammo,"box_size")
+    if size<1 then return end
+    while s.paid<300 do
+        local n=math.min(300-s.paid,size)
+        if not alife():create_ammo(s.ammo,a:position(),a:level_vertex_id(),a:game_vertex_id(),a:id(),n) then return end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local function reward(s)
+    local a=db.actor
+    local sim=alife(); if not sim then return end -- COOP: skad2 tower_reward
+    local size=system_ini():r_u32(s.ammo,"box_size")
+    if size<1 then return end
+    while s.paid<300 do
+        local n=math.min(300-s.paid,size)
+        if not sim:create_ammo(s.ammo,a:position(),a:level_vertex_id(),a:game_vertex_id(),a:id(),n) then return end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadTower 'pf_skad_tower.script: alife()==nil guard in reward (edit 58)' '-- COOP: skad2 tower_reward' $o $n
+
+# 2a.6: pf_skad_walk.script (pay)
+$o = @'
+local function pay(s)
+    local a=db.actor
+    local capacity=system_ini():r_u32(s.ammo,"box_size")
+    if capacity<1 then return end
+    while s.paid<s.total do
+        local n=math.min(capacity,s.total-s.paid)
+        local box=alife():create_ammo(s.ammo,a:position(),a:level_vertex_id(),a:game_vertex_id(),a:id(),n)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local function pay(s)
+    local a=db.actor
+    local sim=alife(); if not sim then return end -- COOP: skad2 walk_pay
+    local capacity=system_ini():r_u32(s.ammo,"box_size")
+    if capacity<1 then return end
+    while s.paid<s.total do
+        local n=math.min(capacity,s.total-s.paid)
+        local box=sim:create_ammo(s.ammo,a:position(),a:level_vertex_id(),a:game_vertex_id(),a:id(),n)
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadWalk 'pf_skad_walk.script: alife()==nil guard in pay (edit 58)' '-- COOP: skad2 walk_pay' $o $n
+
+# 2a.7: pf_skad_front.script (stand_down)
+$o = @'
+    local sim=alife()
+    if not f.home then
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    local sim=alife(); if not sim then return end -- COOP: skad2 front_stand
+    if not f.home then
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadFront 'pf_skad_front.script: alife()==nil guard in stand_down (edit 58)' '-- COOP: skad2 front_stand' $o $n
+
+# 2a.8: pf_skadovsk.script (remove_indoor_torch)
+$o = @'
+    local sim = alife()
+    local item = sim:object(torch:id(),true)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    local sim = alife(); if not sim then return end -- COOP: skad2 indoor_torch
+    local item = sim:object(torch:id(),true)
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadMain 'pf_skadovsk.script: alife()==nil guard in remove_indoor_torch (edit 58)' '-- COOP: skad2 indoor_torch' $o $n
+
+# 2b.1: pf_skadovsk.script (prepare neutrality for all living players)
+$o = @'
+    o:set_relation(game_object.neutral,db.actor)
+    o:force_set_goodwill(0,db.actor)
+    db.actor:set_relation(game_object.neutral,o)
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    o:set_relation(game_object.neutral,db.actor)
+    o:force_set_goodwill(0,db.actor)
+    db.actor:set_relation(game_object.neutral,o)
+    -- COOP: skad2 prepare_all: keep Skadovsk crew neutral to every living player
+    pcall(function()
+        for _, pl in pairs(coop_actor.players()) do
+            if pl ~= db.actor and pl:alive() then
+                o:set_relation(game_object.neutral,pl)
+                o:force_set_goodwill(0,pl)
+                pl:set_relation(game_object.neutral,o)
+            end
+        end
+    end)
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadMain 'pf_skadovsk.script: keep crew neutral to all living players (edit 58)' '-- COOP: skad2 prepare_all' $o $n
+
+# 2b.2: pf_skadovsk.script (near_all)
+$o = @'
+    if not loading and not db.actor:is_talking() and (a.x+960)^2+(a.z+1358)^2<30^2 then
+        pf_skad_sweep.bind_romka()
+    end
+    local near = (a.x-620)^2+(a.z-1381)^2 <= 150^2
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    -- COOP: skad2 near_all: any living player near Romka or Skadovsk counts
+    local okr, near_romka = pcall(function() return coop_actor.any_player_near_xz(-960,-1358,30^2) end)
+    if not loading and not db.actor:is_talking() and ((a.x+960)^2+(a.z+1358)^2<30^2 or (okr and near_romka)) then
+        pf_skad_sweep.bind_romka()
+    end
+    local okn, near_skad = pcall(function() return coop_actor.any_player_near_xz(620,1381,150^2) end)
+    local near = (a.x-620)^2+(a.z-1381)^2 <= 150^2 or (okn and near_skad)
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadMain 'pf_skadovsk.script: any living player near Romka or Skadovsk counts (edit 58)' '-- COOP: skad2 near_all' $o $n
+
+# 2b.3: pf_skadovsk.script (keep_near_all)
+$o = @'
+            if runtime.returned then pf_skad_front.keep_near(sim,s,r,(a.x-622)^2+(a.z-1382)^2<=55^2) end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+            if runtime.returned then
+                local okk, nk = pcall(function() return coop_actor.any_player_near_xz(622,1382,55^2) end) -- COOP: skad2 keep_near_all
+                pf_skad_front.keep_near(sim,s,r,(a.x-622)^2+(a.z-1382)^2<=55^2 or (okk and nk))
+            end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadMain 'pf_skadovsk.script: keep_near counts any living player (edit 58)' '-- COOP: skad2 keep_near_all' $o $n
+
+# 2b.4: pf_skad_bandits.script (bandits_needed)
+$o = @'
+function needed(a)
+    return near(a) or pf_skad_sweep.bandits_requested()
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function needed(a)
+    local ok, np = pcall(function() return coop_actor.any_player_near_xz(-833,-1479,130^2) end) -- COOP: skad2 bandits_needed
+    return near(a) or (ok and np) or pf_skad_sweep.bandits_requested()
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadBandits 'pf_skad_bandits.script: needed counts any living player (edit 58)' '-- COOP: skad2 bandits_needed' $o $n
+
+# 2b.5: pf_skad_front.script (check_leave_all)
+$o = @'
+    local away=(p.x-622)^2+(p.z-1382)^2>55^2
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    local okw, nw = pcall(function() return coop_actor.any_player_near_xz(622,1382,55^2) end) -- COOP: skad2 check_leave_all
+    local away=(p.x-622)^2+(p.z-1382)^2>55^2 and not (okw and nw)
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadFront 'pf_skad_front.script: check_leave counts any living player (edit 58)' '-- COOP: skad2 check_leave_all' $o $n
+
+# 2b.6: lz_nm_core.script (alife()==nil guard in server_object)
+$lzCore = @((Join-Path $GameDir 'ixr_addons\zz_main\scripts\lz_nm_core.script'))
+$o = @'
+function server_object(item)
+	return item and alife():object(item:id(), true) or nil
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function server_object(item)
+	local sim = alife(); if not sim then return nil end -- COOP: skad2 lz_nm_server_object
+	return item and sim:object(item:id(), true) or nil
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $lzCore 'lz_nm_core.script: alife()==nil guard in server_object (edit 58)' '-- COOP: skad2 lz_nm_server_object' $o $n
+
+# 2b.7: pf_skad_orders.script (host-only guard on ask_novikov)
+$o = @'
+function ask_novikov()
+    local s=state()
+    return s~=nil and s.tri=="novikov" and db.actor:has_info("pf_novikov_upgrade_intro_done")
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function ask_novikov()
+    local s=state()
+    if coop_talk and coop_talk.is_remote_actor and coop_talk.is_remote_actor() then return false end -- COOP: skad2 orders_novikov_host
+    return s~=nil and s.tri=="novikov" and db.actor:has_info("pf_novikov_upgrade_intro_done")
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadOrders 'pf_skad_orders.script: host-only guard in ask_novikov (edit 58)' '-- COOP: skad2 orders_novikov_host' $o $n
+
 $alifeSrc  = Join-Path $GameDir 'gamedata\spawns\all.spawn'
 $alifeDst  = Join-Path $GameDir 'gamedata\levels\pripyat_full\alife.spawn'
 $alifeTodo = $false
