@@ -1,0 +1,207 @@
+-- COOP: cook1. Campfire cooking for clients. Kord's cooking (pf_hf_campfire_cooking) needs an A-Life, which only the host has.
+--  * client: the window of Kord runs here. "alife" is shadowed inside the two cooking modules only (ingredients are counted from the
+--    local inventory, the camera aims at the local object); the cook button becomes a request "campcook <station id>;<output>".
+--  * host: runs Kord's own cook() in the name of that player (db.actor is a stand-in for the time of the call). The server entities of
+--    carried items and the creation of the result already work for co-op players (engine, furnpick1).
+-- The fire itself (is_on) is shared by coop_furnstate.
+
+local TAG_REQ, TAG_RES = "campcook", "campres"
+local MAX_DIST = 6 -- host: the player must be this close to the campfire (m)
+local REQ_MIN_MS = 800
+
+local function L(text)
+    pcall(function() log(text) end)
+    pcall(function()
+        local f = io.open(getFS():update_path("$logs$", "coop_lua.log"), "a")
+        if f then f:write(text .. "\n") f:close() end
+    end)
+end
+
+-- ---------------------------------------------------------------- host
+local last_req = {}
+
+function stand_in(real, lv, gv)
+    local own = {
+        level_vertex_id = function() return lv end,
+        game_vertex_id = function() return gv end,
+        give_game_news = function() end,
+        -- the native iterate_inventory takes a real game object as its second argument, not this table
+        iterate_inventory = function(_, fn) return real:iterate_inventory(fn, real) end,
+    }
+    return setmetatable({}, {
+        __index = function(_, key)
+            local f = own[key]
+            if f then return f end
+            local v = real[key]
+            local t = type(v)
+            if t == "function" or t == "userdata" then
+                return function(_, ...) return v(real, ...) end
+            end
+            return v
+        end
+    })
+end
+
+local function answer(actor_id, ok, message)
+    coop_net.send(TAG_RES, tostring(actor_id) .. "," .. (ok and "1" or "0") .. "," .. tostring(message))
+end
+
+local function host_on_cook(actor_id, payload)
+    actor_id = tonumber(actor_id)
+    local id_s, output = string.match(payload or "", "^(%d+);([%w_]+)$")
+    local id = tonumber(id_s)
+    if not actor_id or not id or not db.actor then return end
+    local t = time_global()
+    if last_req[actor_id] and t - last_req[actor_id] < REQ_MIN_MS then return end
+    last_req[actor_id] = t
+    local real = level.object_by_id(actor_id)
+    local object = level.object_by_id(id)
+    if not real or not real:alive() or not object or real:position():distance_to(object:position()) > MAX_DIST
+        or not pf_hf_campfire_cooking.recipe(output) then
+        answer(actor_id, false, "pf_hfc_cook_unavailable")
+        return
+    end
+    local lv
+    pcall(function()
+        local v = level.vertex_id(real:position())
+        if type(v) == "number" and v >= 0 and v < 4294967295 then lv = v end
+    end)
+    local proxy = stand_in(real, lv or db.actor:level_vertex_id(), db.actor:game_vertex_id())
+    local furniture = pf_hf_furniture
+    local saved_actor, saved_range = db.actor, furniture.in_interaction_range
+    db.actor = proxy
+    furniture.in_interaction_range = function() return true end -- it judges by the crosshair of the HOST; the distance is checked above
+    local ok, done, message = xpcall(function() return pf_hf_campfire_cooking.cook(id, output) end, debug.traceback)
+    db.actor = saved_actor
+    furniture.in_interaction_range = saved_range
+    if not ok then
+        L("! [coop-cook] host: cook failed: " .. tostring(done))
+        answer(actor_id, false, "pf_hfc_cook_failed")
+        return
+    end
+    L("[coop-cook] host: player " .. actor_id .. " cooks " .. output .. " at " .. id .. " -> " .. tostring(done) .. " " .. tostring(message))
+    answer(actor_id, done, message)
+end
+
+-- ---------------------------------------------------------------- client
+local sent_at = -100000
+local window -- the cooking window of Kord that asked last
+local refresh_at -- COOP: cook2: the counts in the window after the answer
+
+local function show_in_window(ok, message)
+    local shown = false
+    pcall(function()
+        local d = window
+        if not d or not d.id or not d:IsShown() then return end
+        -- COOP: cook2: do not wait for the ids of the ingredients to vanish: the cooked food can get one of them again
+        d.pending = nil
+        refresh_at = time_global() + 500
+        d.controls.feedback:SetText(game.translate_string(message))
+        d.controls.feedback:SetTextColor(ok and GetARGB(255, 178, 222, 154) or GetARGB(255, 231, 121, 104))
+        d.feedback_until = time_global() + 3000
+        d:Refresh()
+        shown = true
+    end)
+    return shown
+end
+
+-- what the cooking code of Kord asks the A-Life about, answered from the local objects
+local client_sim = {
+    object = function(_, id)
+        local object = level.object_by_id(id)
+        if not object then return nil end
+        local parent = object:parent()
+        local angle = vector():set(0, 0, 0)
+        pcall(function() angle = object:get_editor_rotation() end)
+        return {
+            id = id,
+            parent_id = parent and parent:id() or 65535,
+            position = object:position(),
+            angle = angle,
+            section_name = function() return object:section() end,
+        }
+    end
+}
+
+local function client_cook(id, output)
+    local cooking = pf_hf_campfire_cooking
+    local ready, message = cooking.availability(id, output)
+    if not ready then return false, message end
+    local t = time_global()
+    if t - sent_at < REQ_MIN_MS then return false, "pf_hfc_cook_wait" end
+    sent_at = t
+    -- the window waits until the ingredients are gone
+    local left = {}
+    for _, input in ipairs(cooking.recipe(output).ingredients) do left[input.section] = input.amount end
+    local ids = {}
+    db.actor:iterate_inventory(function(_, item)
+        local section = item:section()
+        if left[section] and left[section] > 0 then
+            left[section] = left[section] - 1
+            ids[#ids + 1] = item:id()
+        end
+    end, db.actor)
+    coop_net.send_host(TAG_REQ, id .. ";" .. output)
+    return true, "pf_hfc_cook_wait", ids
+end
+
+local function client_on_result(payload)
+    if not db.actor then return end
+    local who, ok, message = string.match(payload or "", "^(%d+),([01]),([%w_]+)$")
+    if tonumber(who) ~= db.actor:id() then return end
+    L("[coop-cook] client: the host answered " .. ok .. " " .. message)
+    if not show_in_window(ok == "1", message) then pf_hf_furniture.notify(message) end
+end
+
+-- client: the fire helper. Kord's sync asks the A-Life, fails on a client, and the fire appears and goes out at once. Here it follows the
+-- shared is_on of the campfire with the native 3 s transitions; the host alone creates and removes the helper.
+local function client_fire_sync(zone)
+    if zone.removing or time_global() < zone.ready_at or not zone.owner_id then return end
+    local own = pf_hf_furniture.state(zone.owner_id)
+    if not own then return end
+    local want = own.is_on == true
+    if zone.last_on == want then return end
+    zone.last_on = want
+    -- a second turn_off of a disabled zone asserts in the engine
+    if (zone.fire:is_on() == true) == want then return end
+    if want then zone.fire:turn_on() else zone.fire:turn_off() end
+    zone.ready_at = time_global() + 3100
+end
+
+-- ---------------------------------------------------------------- entry point (called every frame)
+local role, failed
+
+local function install()
+    if alife() ~= nil then
+        coop_net.register_client(TAG_REQ, host_on_cook)
+        role = "host"
+    else
+        local sim = function() return client_sim end
+        pf_hf_campfire_cooking.alife = sim
+        ui_pf_hf_campfire_cooking.alife = sim
+        pf_hf_campfire_cooking.cook = client_cook
+        local dialog = ui_pf_hf_campfire_cooking.pf_hfc_cooking_dialog
+        local on_cook = dialog.OnCook
+        dialog.OnCook = function(self)
+            window = self
+            return on_cook(self)
+        end
+        coop_net.register(TAG_RES, client_on_result)
+        pf_hf_campfire_zone_binder.pf_hf_campfire_zone.sync = client_fire_sync
+        role = "client"
+    end
+    L("[coop-cook] ready (" .. role .. ")")
+end
+
+function tick()
+    if refresh_at and time_global() > refresh_at then -- COOP: cook2
+        refresh_at = nil
+        pcall(function() if window.id and window:IsShown() then window:Refresh() end end)
+    end
+    if role or failed or not db.actor then return end
+    local ok, err = pcall(install)
+    if not ok then
+        failed = true
+        L("! [coop-cook] switched off: " .. tostring(err))
+    end
+end

@@ -1,0 +1,1634 @@
+-- COOP: swap1 -- radial menu "Give gear": exchange of backpack items between two players. Steps 1+2 (this file): invitation, the exchange window, live backpacks of both players, the offers.
+-- Steps 3+4 (later): both press "Swap" -> the host checks everything and moves the items.
+-- Flow (all decisions are made by the HOST, coop_net messages "<tag>|<payload>"):
+--   player A (F menu -> gear)   -> host "swinv|<B id>"                  (the host refuses: bad/gone/dead/far/busy)
+--   host -> all  "swask|<B id>|<A id>|<A nick>"                         (B's machine shows the dialog Agree / Decline; busy screen -> answers "busy")
+--   B -> host    "swans|<A id>|1" or "swans|<A id>|0|<reason>"
+--   host -> all  "swopen|<sid>|<A id>|<B id>|<A nick>|<B nick>"         (both machines open the window)   or "swno|<A id>|<reason>" to A
+--   each machine -> host "swst|<sid>|<ver>|<part>|<parts>|<data>"       (my money, my backpack, my offer; the host relays to the partner as "swst2|<to>|<sid>|<from>|...")
+--   close: machine -> host "swclose|<sid>|<reason>"; host -> all "swclosed|<sid>|<who>|<reason>"
+-- The snapshot data is "money#bag#offer", groups are "section,cond,ammo,count,unit weight in grams" joined with "~". Items of one group are identical (section, condition %, ammo in the box), the ids stay on the owner's machine.
+-- UI: ui_coop_pmenu.xml (swap_dialog, swap_ask); the cells are created here from the templates c_bg / c_icon / c_cnt. Layout and cell sizes follow the trade window of the game (actor_menu_16.xml).
+local MAX_HOST   = 6.0     -- the host refuses an invitation over this distance
+local MAX_KEEP   = 5.0     -- an open window / dialog closes when the other player is farther than this
+local ASK_TIME   = 30000   -- the invited player has this long (ms) to answer
+local HOST_TTL   = 45000   -- the host forgets an unanswered invitation / a silent session after this long (ms)
+local POLL_MS    = 350     -- how often my inventory is read
+local SEND_GAP   = 150     -- min ms between two state sends
+local BEAT_MS    = 4000    -- the state is re-sent at least this often
+local FAST_MS    = 600     -- after the window is opened the state is re-sent a few times at this interval (the partner's window may open a bit later)
+local CHUNK      = 600     -- chars of data in one message
+local MAX_GROUPS = 150
+local MAX_OFFER_ITEMS = 60 -- items (ammo boxes count one each) in one offer
+local OVER_KG = 20 -- the exchange may leave a player at most this many kg above the limit shown in his inventory
+
+local LEFT_X = 22
+local OFFER_Y, OFFER_ROWS = 114, 4
+local BAG_Y, BAG_ROWS = 340, 9
+local BTN_Y = 292
+local POOL_BAG, POOL_OFFER, N_EXTRA = 72, 40, 16
+local LAST_SLOT = 23
+
+local MAIN_SLOT   = {[2] = "pistol", [3] = "rifle", [7] = "outfit", [9] = "detector", [12] = "helmet"}
+local HIDDEN_SLOT = {[1] = true, [5] = true, [6] = true, [8] = true, [10] = true, [13] = true} -- knife, binoculars, bolt, pda, torch, the backpack itself: never shown, never moved
+local GRENADE_SLOT = 4 -- COOP: swap7: slot 4 = grenades; the engine shows a grenade of this slot among the BACKPACK items (UIActorMenuInventory.cpp GetSlotList), so the exchange treats it as one
+local BLACKLIST   = {mp_players_rukzak = true, device_pda = true}
+
+local PANELS = {
+    pbag = {side = "l", y = BAG_Y,   rows = BAG_ROWS,   pool = POOL_BAG},
+    poff = {side = "l", y = OFFER_Y, rows = OFFER_ROWS, pool = POOL_OFFER},
+    mbag = {side = "r", y = BAG_Y,   rows = BAG_ROWS,   pool = POOL_BAG},
+    moff = {side = "r", y = OFFER_Y, rows = OFFER_ROWS, pool = POOL_OFFER}
+}
+
+local swap_wnd = nil
+local ask_wnd = nil
+
+-- COOP: swap5: the setting "window of the exchange" (userdata\coop_numbers.txt, line swapwnd): 0 = the simple Lua window (legacy), 1 = the engine trade window (authentic).
+-- Read every time a window opens, so it can be changed without leaving the game. The two players may use different windows: the wire is the same.
+local SETTING_ENGINE = "swapwnd"
+local function want_engine()
+    local ok, v = pcall(function() return coop_settings.read_int(SETTING_ENGINE, 0) end)
+    if not ok or v ~= 1 then return false end
+    local ok2, has = pcall(function() return level.coop_swap_open ~= nil end)
+    return ok2 and has == true
+end
+
+-- ================================================================ helpers
+
+local function clog(msg)
+    pcall(function()
+        local f = io.open(getFS():update_path("$logs$", "coop_lua.log"), "a")
+        if f then f:write(tostring(msg) .. "\n") f:close() end
+    end)
+end
+
+local function tr(id)
+    local ok, s = pcall(game.translate_string, id)
+    if ok and type(s) == "string" then return s end
+    return id
+end
+
+local function tip(text)
+    pcall(function() news_manager.send_tip(db.actor, text, nil, nil, nil, nil) end)
+end
+
+local function my_id()
+    if db.actor then return db.actor:id() end
+    return nil
+end
+
+local function is_host()
+    return alife() ~= nil
+end
+
+local function players()
+    local ok, p = pcall(function() return coop_actor.players() end)
+    if ok and type(p) == "table" then return p end
+    return {}
+end
+
+local function is_alive(o)
+    local ok, a = pcall(function() return o:alive() end)
+    return ok and (a == true or a == 1)
+end
+
+local function nick_of(o)
+    local ok, n = pcall(function() return o:name() end)
+    if ok and n then return tostring(n) end
+    return "?"
+end
+
+local function player_near(id, radius)
+    if not db.actor or not is_alive(db.actor) or not id then return nil end
+    local o = level.object_by_id(id)
+    if not o or not players()[id] or not is_alive(o) then return nil end
+    local ok, d = pcall(function() return db.actor:position():distance_to(o:position()) end)
+    if not ok or d > radius then return nil end
+    return o
+end
+
+local function aspect_x()
+    local d = device()
+    local w, h = d.width or 1024, d.height or 768
+    return 1024 * h / (768 * w)
+end
+
+local function my_money()
+    local m = 0
+    pcall(function() m = db.actor:money() end)
+    return math.floor(m or 0)
+end
+
+local function split(s, sep)
+    local out, pos = {}, 1
+    while true do
+        local i = string.find(s, sep, pos, true)
+        if not i then
+            out[#out + 1] = string.sub(s, pos)
+            break
+        end
+        out[#out + 1] = string.sub(s, pos, i - 1)
+        pos = i + 1
+    end
+    return out
+end
+
+local function can_show_modal()
+    if not db.actor or not is_alive(db.actor) then return false end
+    local ok, r = pcall(function() return level.main_input_receiver and level.main_input_receiver() end)
+    if ok and r then return false end
+    local ok2, ed = pcall(function() return pf_runtime_editor and pf_runtime_editor.is_active and pf_runtime_editor.is_active() end)
+    if ok2 and ed then return false end
+    return true
+end
+
+-- called from coop_pmenu.use_player_impl: true while one of our windows is on the screen
+function is_ui_open()
+    -- COOP: swap2 -- a window that was hidden from outside (e.g. by a HUD animation) is closed for real, the partner is told
+    if swap_wnd ~= nil and swap_wnd.open == true and swap_wnd.mode ~= "engine" and swap_wnd.t_opened and time_global() - swap_wnd.t_opened > 1500 then
+        local ok, shown = pcall(function() return swap_wnd:IsShown() end)
+        if ok and shown == false then
+            clog("[coop-swap] the window was hidden from outside: closing the session")
+            swap_wnd:Finish("hidden")
+        end
+    end
+    return (swap_wnd ~= nil and swap_wnd.open == true) or (ask_wnd ~= nil and ask_wnd.open == true)
+end
+
+-- send to every machine and also handle on this one (the host never receives its own broadcast)
+local function bcast(tag, payload, local_handler)
+    local ok, err = pcall(coop_net.send, tag, payload)
+    if not ok then clog("[coop-swap] send " .. tag .. " failed: " .. tostring(err)) end
+    if local_handler then
+        local ok2, err2 = pcall(local_handler, payload)
+        if not ok2 then clog("[coop-swap] ERROR (host machine) in " .. tag .. ": " .. tostring(err2)) end
+    end
+end
+
+-- ---- items: grid size / icon / title from the ini (cached)
+local INFO = {}
+local function item_info(sect)
+    local e = INFO[sect]
+    if e then return e end
+    e = {gx = 0, gy = 0, gw = 1, gh = 1, scale = 1, texture = "ui\\ui_icon_equipment", title = tostring(sect)}
+    pcall(function()
+        local ini = system_ini()
+        if not ini:section_exist(sect) then return end
+        local function num(key, fb)
+            return ini:line_exist(sect, key) and (tonumber(ini:r_string(sect, key)) or fb) or fb
+        end
+        e.gx, e.gy = num("inv_grid_x", 0), num("inv_grid_y", 0)
+        e.gw, e.gh = math.max(1, math.floor(num("inv_grid_width", 1))), math.max(1, math.floor(num("inv_grid_height", 1)))
+        e.scale = math.max(num("inv_scale", 1), 0.01)
+        if ini:line_exist(sect, "icons_texture") then e.texture = ini:r_string(sect, "icons_texture") end
+        if ini:line_exist(sect, "inv_name") then e.title = tr(ini:r_string(sect, "inv_name")) end
+    end)
+    INFO[sect] = e
+    return e
+end
+
+-- the icon of an item fitted into the box (x, y, w, h); a = aspect factor so that the picture keeps its proportions on a wide screen
+local function put_icon(ctrl, sect, x, y, w, h, a)
+    local info = item_info(sect)
+    local nw, nh = math.max(info.gw * 50 * info.scale, 1), math.max(info.gh * 50 * info.scale, 1)
+    if not pcall(function() ctrl:InitTexture(info.texture) end) then
+        pcall(function() ctrl:InitTexture("ui\\ui_icon_equipment") end)
+    end
+    local rx, ry = info.gx * 50 * info.scale, info.gy * 50 * info.scale
+    ctrl:SetTextureRect(Frect():set(rx, ry, rx + nw, ry + nh))
+    local sw, sh = math.max(w / a - 4, 4), math.max(h - 4, 4)
+    local f = math.min(sw / nw, sh / nh)
+    local dw, dh = nw * f * a, nh * f
+    ctrl:SetStretchTexture(true)
+    ctrl:SetWndPos(vector2():set(x + (w - dw) * 0.5, y + (h - dh) * 0.5))
+    ctrl:SetWndSize(vector2():set(dw, dh))
+    ctrl:Show(true)
+end
+
+-- ---- my inventory: the backpack items grouped, the equipped ones apart
+local function is_noequip_section(sect)
+    return string.find(sect, "^wpn_knife") ~= nil or string.find(sect, "^bolt") ~= nil or string.find(sect, "^device_torch") ~= nil
+        or string.find(sect, "^torch") ~= nil or string.find(sect, "^wpn_binoc") ~= nil
+end
+
+-- COOP: swap5: is this item (id) in the inventory of my actor?
+local function owned_by_me(id)
+    local ok, r = pcall(function()
+        local o = level.object_by_id(id)
+        if not o then return false end
+        local p = o:parent()
+        return p ~= nil and p:id() == my_id()
+    end)
+    return ok and r == true
+end
+
+local function hash_str(s)
+    local h = 5381
+    for i = 1, #s do h = (h * 33 + string.byte(s, i)) % 4294967296 end
+    return h
+end
+
+-- the inventory of an actor object: mine, or (on the host) that of another player.
+-- items[key]: identical things in the backpack (ammo boxes of one section are ONE group): ids / wts (grams) / rds (rounds) are parallel lists, the fullest ammo box first, others by id.
+local function scan_inventory(actor)
+    actor = actor or db.actor
+    local out = {items = {}, keys = {}, main = {}, extras = {}, ruck = {}}
+    if not actor then return out end
+    local slotted = {}
+    for s = 1, LAST_SLOT do
+        local ok, it = pcall(function() return actor:item_in_slot(s) end)
+        if ok and it then
+            local okid, id = pcall(function() return it:id() end)
+            if okid and id then slotted[id] = s end
+        end
+    end
+    pcall(function()
+        actor:iterate_inventory(function(owner, item)
+            local sect = item:section()
+            local id = item:id()
+            if BLACKLIST[sect] then return end
+            local s = slotted[id]
+            if s == GRENADE_SLOT then s = nil end -- COOP: swap7
+            if s and HIDDEN_SLOT[s] then return end
+            if s and MAIN_SLOT[s] then
+                out.main[s] = {id = id, section = sect}
+                return
+            end
+            local onbelt = false
+            pcall(function() onbelt = (actor:is_on_belt(item) == true) end)
+            if s or onbelt then
+                if not is_noequip_section(sect) then out.extras[#out.extras + 1] = {id = id, section = sect} end
+                return
+            end
+            local cond, ammo, w = 100, 0, 0
+            pcall(function() cond = math.floor(item:condition() * 100 + 0.5) end)
+            pcall(function() ammo = math.floor(item:ammo_get_count() or 0) end)
+            pcall(function() w = math.floor(item:weight() * 1000 + 0.5) end)
+            local isammo = (ammo > 0) or (string.find(sect, "^ammo_") ~= nil)
+            local key = isammo and (sect .. ",A") or (sect .. "," .. cond)
+            local e = out.items[key]
+            if not e then
+                e = {section = sect, cond = isammo and 100 or cond, isammo = isammo, ids = {}, wts = {}, rds = {}}
+                out.items[key] = e
+                out.keys[#out.keys + 1] = key
+            end
+            local i = #e.ids + 1
+            e.ids[i], e.wts[i], e.rds[i] = id, w, ammo
+            out.ruck[id] = true
+        end, actor)
+    end)
+    for _, key in ipairs(out.keys) do
+        local e = out.items[key]
+        local order = {}
+        for i = 1, #e.ids do order[i] = i end
+        table.sort(order, function(p, q)
+            if e.isammo and e.rds[p] ~= e.rds[q] then return e.rds[p] > e.rds[q] end
+            return e.ids[p] < e.ids[q]
+        end)
+        local ids, wts, rds = {}, {}, {}
+        for i, o in ipairs(order) do ids[i], wts[i], rds[i] = e.ids[o], e.wts[o], e.rds[o] end
+        e.ids, e.wts, e.rds = ids, wts, rds
+    end
+    table.sort(out.keys)
+    table.sort(out.extras, function(p, q) return p.id < q.id end)
+    return out
+end
+
+-- ---- groups: serialisation and layout
+local function ser_groups(list)
+    local t = {}
+    for i = 1, math.min(#list, MAX_GROUPS) do
+        local g = list[i]
+        t[#t + 1] = string.format("%s,%d,%d,%d,%d", g.section, g.cond, g.ammo, g.count, g.w)
+    end
+    return table.concat(t, "~")
+end
+
+local function parse_groups(s)
+    local out = {}
+    if not s or s == "" then return out end
+    for _, part in ipairs(split(s, "~")) do
+        local f = split(part, ",")
+        if f[1] and f[1] ~= "" then
+            out[#out + 1] = {
+                section = f[1],
+                cond = tonumber(f[2]) or 100,
+                ammo = tonumber(f[3]) or 0,
+                count = math.max(1, tonumber(f[4]) or 1),
+                w = tonumber(f[5]) or 0
+            }
+        end
+    end
+    return out
+end
+
+-- adds the grid size and sorts (big items first), so the picture is the same for the same content
+local function prep(list)
+    for _, g in ipairs(list) do
+        local info = item_info(g.section)
+        g.gw, g.gh = info.gw, info.gh
+    end
+    table.sort(list, function(p, q)
+        local ap, aq = p.gw * p.gh, q.gw * q.gh
+        if ap ~= aq then return ap > aq end
+        if p.section ~= q.section then return p.section < q.section end
+        if p.cond ~= q.cond then return p.cond > q.cond end
+        return p.ammo > q.ammo
+    end)
+    return list
+end
+
+-- puts the groups on a grid of "cols" columns (first free place, row by row); returns the placed list and the number of rows used
+local function pack(groups, cols)
+    local occ = {}
+    local out, maxr = {}, 0
+    local function free(r, c, w, h)
+        for rr = r, r + h - 1 do
+            local row = occ[rr]
+            if row then
+                for cc = c, c + w - 1 do
+                    if row[cc] then return false end
+                end
+            end
+        end
+        return true
+    end
+    for _, g in ipairs(groups) do
+        local w, h = math.min(g.gw, cols), g.gh
+        local placed = false
+        local r = 0
+        while not placed do
+            for c = 0, cols - w do
+                if free(r, c, w, h) then
+                    for rr = r, r + h - 1 do
+                        occ[rr] = occ[rr] or {}
+                        for cc = c, c + w - 1 do occ[rr][cc] = true end
+                    end
+                    out[#out + 1] = {g = g, c = c, r = r, w = w, h = h}
+                    if r + h > maxr then maxr = r + h end
+                    placed = true
+                    break
+                end
+            end
+            r = r + 1
+        end
+    end
+    return out, maxr
+end
+
+local function geom()
+    local a = aspect_x()
+    local cw = (a < 0.9) and 33 or 41
+    local cols = math.max(1, math.floor(347 / cw))
+    return {a = a, cw = cw, ch = 41, cols = cols, pw = cols * cw}
+end
+
+local function detail_text(g)
+    local parts = {}
+    if g.ammo and g.ammo > 0 then
+        parts[#parts + 1] = tr("coop_sw_ammo") .. " " .. tostring(g.ammo) .. " (" .. tr("coop_sw_boxes") .. " " .. tostring(g.count) .. ")"
+    else
+        parts[#parts + 1] = tr("coop_sw_cond") .. " " .. tostring(g.cond) .. "%"
+        if g.count and g.count > 1 then parts[#parts + 1] = "x" .. tostring(g.count) end
+    end
+    parts[#parts + 1] = tr("coop_sw_weight") .. " " .. string.format("%.2f", (g.w or 0) / 1000) .. " " .. tr("coop_sw_kg")
+    return table.concat(parts, "   ")
+end
+
+local function groups_weight(list)
+    local sum = 0
+    for _, g in ipairs(list) do sum = sum + g.w end -- g.w = the weight of the WHOLE group in grams
+    return sum / 1000
+end
+
+-- ================================================================ host: invitations and sessions
+local H_inv = {}   -- [invited id] = {from = id, t = ms}
+local H_ses = {}   -- [sid] = {a = id, b = id, t = ms}
+local H_by = {}    -- [player id] = sid
+local H_next = 1
+
+local function h_end(sid, who, reason)
+    local s = H_ses[sid]
+    if not s then return end
+    H_ses[sid] = nil
+    if H_by[s.a] == sid then H_by[s.a] = nil end
+    if H_by[s.b] == sid then H_by[s.b] = nil end
+    clog("[coop-swap] session " .. tostring(sid) .. " closed by " .. tostring(who) .. ": " .. tostring(reason))
+    bcast("swclosed", string.format("%d|%d|%s", sid, who or 0, tostring(reason or "user")), function(p) on_swclosed(p) end)
+end
+
+local function h_purge()
+    local now = time_global()
+    for tid, e in pairs(H_inv) do
+        if now - e.t > HOST_TTL then H_inv[tid] = nil end
+    end
+    for sid, s in pairs(H_ses) do
+        if now - s.t > HOST_TTL then h_end(sid, 0, "timeout") end
+    end
+end
+
+local function h_busy(pid)
+    h_purge()
+    if H_by[pid] or H_inv[pid] then return true end
+    for _, e in pairs(H_inv) do
+        if e.from == pid then return true end
+    end
+    return false
+end
+
+local function send_no(aid, reason)
+    bcast("swno", tostring(aid) .. "|" .. tostring(reason), function(p) on_swno(p) end)
+end
+
+-- the host checks both players (known, alive, near)
+local function h_check_pair(aid, bid)
+    local pl = players()
+    local a, b = level.object_by_id(aid), level.object_by_id(bid)
+    if not a or not b or not pl[aid] or not pl[bid] then return nil, "gone" end
+    if not is_alive(a) or not is_alive(b) then return nil, "dead" end
+    local ok, d = pcall(function() return a:position():distance_to(b:position()) end)
+    if not ok or d > MAX_HOST then return nil, "far" end
+    return a, b
+end
+
+-- the confirmation flags of both players go to every machine
+local function h_ready_broadcast(sid)
+    local s = H_ses[sid]
+    if not s then return end
+    bcast("swrdyst", string.format("%d|%d|%d|%d|%d", sid, s.a, s.rdy[s.a] and 1 or 0, s.b, s.rdy[s.b] and 1 or 0), function(p) on_swrdyst(p) end)
+end
+
+-- both players confirmed: the host checks everything and moves the items (A gives A's list to B, B gives B's list to A)
+local function h_execute(sid)
+    local s = H_ses[sid]
+    if not s then return end
+    local aid, bid = s.a, s.b
+    local function finish(ok, reason, extra)
+        s.rdy[aid], s.rdy[bid] = false, false
+        s.ids = {}
+        h_ready_broadcast(sid)
+        if ok then
+            bcast("swdone", string.format("%d|1|%d|%d", sid, reason, extra), function(p) on_swdone(p) end)
+        else
+            clog("[coop-swap] session " .. tostring(sid) .. ": swap NOT done: " .. tostring(reason))
+            bcast("swdone", string.format("%d|0|%s|%s", sid, reason, extra or ""), function(p) on_swdone(p) end)
+        end
+    end
+    local a, b = h_check_pair(aid, bid)
+    if not a then return finish(false, b) end
+    local ida, idb = s.ids[aid] or {}, s.ids[bid] or {}
+    if #ida + #idb == 0 then return finish(false, "empty") end
+    local sa, sb = scan_inventory(a), scan_inventory(b)
+    local movesa, movesb = {}, {}
+    for _, id in ipairs(ida) do
+        local it = level.object_by_id(id)
+        if not it or not sa.ruck[id] then
+            clog("[coop-swap] session " .. tostring(sid) .. ": item " .. tostring(id) .. " of " .. nick_of(a) .. " is not in his backpack any more (object " .. tostring(it ~= nil) .. ", backpack groups seen " .. tostring(#sa.keys) .. ")")
+            return finish(false, "changed")
+        end
+        movesa[#movesa + 1] = it
+    end
+    for _, id in ipairs(idb) do
+        local it = level.object_by_id(id)
+        if not it or not sb.ruck[id] then
+            clog("[coop-swap] session " .. tostring(sid) .. ": item " .. tostring(id) .. " of " .. nick_of(b) .. " is not in his backpack any more (object " .. tostring(it ~= nil) .. ", backpack groups seen " .. tostring(#sb.keys) .. ")")
+            return finish(false, "changed")
+        end
+        movesb[#movesb + 1] = it
+    end
+    -- weight: nobody may end up carrying more than his limit after getting MORE weight than he gives
+    local function weight_of(list)
+        local kg = 0
+        for _, it in ipairs(list) do
+            local okw, w = pcall(function() return it:weight() end)
+            if okw and w then kg = kg + w end
+        end
+        return kg
+    end
+    local kga, kgb = weight_of(movesa), weight_of(movesb)
+    local function too_heavy(who, give_kg, get_kg)
+        if get_kg <= give_kg then return false end -- not heavier than before: always allowed
+        local okt, total = pcall(function() return who:get_total_weight() end)
+        local okm, maxw = pcall(function() return level.coop_max_carry(who:id()) end)
+        if not okt or not okm or not total or not maxw or maxw <= 0 then return false end
+        local after = total - give_kg + get_kg
+        local bad = after > maxw + OVER_KG
+        if bad then clog("[coop-swap] weight check: " .. nick_of(who) .. " would carry " .. string.format("%.1f", after) .. " kg, the limit is " .. string.format("%.1f", maxw) .. " + " .. tostring(OVER_KG)) end
+        return bad
+    end
+    if too_heavy(a, kga, kgb) then return finish(false, "heavy", tostring(aid)) end
+    if too_heavy(b, kgb, kga) then return finish(false, "heavy", tostring(bid)) end
+    -- everything is checked: move (the server sends the ownership events to every machine)
+    for _, it in ipairs(movesa) do a:transfer_item(it, b) end
+    for _, it in ipairs(movesb) do b:transfer_item(it, a) end
+    local names = {}
+    for _, it in ipairs(movesa) do names[#names + 1] = it:section() end
+    local namesb = {}
+    for _, it in ipairs(movesb) do namesb[#namesb + 1] = it:section() end
+    clog("[coop-swap] session " .. tostring(sid) .. ": SWAP DONE: " .. nick_of(a) .. " gave " .. tostring(#movesa) .. " (" .. table.concat(names, ",") .. "), " .. nick_of(b) .. " gave " .. tostring(#movesb) .. " (" .. table.concat(namesb, ",") .. ")")
+    finish(true, #movesa, #movesb)
+end
+
+-- HOST: a player asks to start an exchange with another one
+function on_swinv(actor_id, payload)
+    if not is_host() then return end
+    actor_id = tonumber(actor_id)
+    local tid = tonumber(string.match(payload or "", "^(%d+)"))
+    local function refuse(reason)
+        clog("[coop-swap] invitation refused: from=" .. tostring(actor_id) .. " to=" .. tostring(tid) .. " reason=" .. reason)
+        if actor_id then send_no(actor_id, reason) end
+    end
+    if not actor_id or not tid or tid == actor_id then return refuse("bad") end
+    local a, b = h_check_pair(actor_id, tid)
+    if not a then return refuse(b) end
+    if h_busy(actor_id) or h_busy(tid) then return refuse("busy") end
+    H_inv[tid] = {from = actor_id, t = time_global()}
+    clog("[coop-swap] invitation: " .. nick_of(a) .. " (" .. tostring(actor_id) .. ") -> " .. nick_of(b) .. " (" .. tostring(tid) .. ")")
+    bcast("swask", string.format("%d|%d|%s", tid, actor_id, nick_of(a)), function(p) on_swask(p) end)
+end
+
+-- HOST: the invited player answers
+function on_swans(actor_id, payload)
+    if not is_host() then return end
+    actor_id = tonumber(actor_id)
+    local fid, yes, reason = string.match(payload or "", "^(%d+)|(%d)|?(.*)$")
+    fid = tonumber(fid)
+    if not actor_id or not fid then return end
+    local inv = H_inv[actor_id]
+    if not inv or inv.from ~= fid then return end
+    H_inv[actor_id] = nil
+    if yes ~= "1" then
+        clog("[coop-swap] invitation declined by " .. tostring(actor_id) .. ": " .. tostring(reason))
+        return send_no(fid, (reason ~= "" and reason) or "no")
+    end
+    local a, b = h_check_pair(fid, actor_id)
+    if not a then return send_no(fid, b) end
+    local sid = H_next
+    H_next = H_next + 1
+    H_ses[sid] = {a = fid, b = actor_id, t = time_global(), sig = {}, rdy = {}, ids = {}}
+    H_by[fid] = sid
+    H_by[actor_id] = sid
+    clog("[coop-swap] session " .. tostring(sid) .. " opened: " .. nick_of(a) .. " (" .. tostring(fid) .. ") <-> " .. nick_of(b) .. " (" .. tostring(actor_id) .. ")")
+    bcast("swopen", string.format("%d|%d|%d|%s|%s", sid, fid, actor_id, nick_of(a), nick_of(b)), function(p) on_swopen(p) end)
+end
+
+-- HOST: a player closes the exchange
+function on_swclose(actor_id, payload)
+    if not is_host() then return end
+    actor_id = tonumber(actor_id)
+    local sid, reason = string.match(payload or "", "^(%d+)|?(.*)$")
+    sid = tonumber(sid)
+    local s = sid and H_ses[sid]
+    if not s or not actor_id or (s.a ~= actor_id and s.b ~= actor_id) then return end
+    h_end(sid, actor_id, (reason ~= "" and reason) or "user")
+end
+
+-- HOST: a state chunk of a player; relay it to the partner
+function on_swst(actor_id, payload)
+    if not is_host() then return end
+    actor_id = tonumber(actor_id)
+    local sid, ver, part, n, osig, data = string.match(payload or "", "^(%d+)|(%d+)|(%d+)|(%d+)|(%d+)|(.*)$")
+    sid = tonumber(sid)
+    local s = sid and H_ses[sid]
+    if not s or not actor_id or (s.a ~= actor_id and s.b ~= actor_id) then return end
+    s.t = time_global()
+    -- the offer of a player changed: every confirmation is void
+    osig = tonumber(osig)
+    if s.sig[actor_id] ~= osig then
+        s.sig[actor_id] = osig
+        if s.rdy[s.a] or s.rdy[s.b] then
+            s.rdy[s.a], s.rdy[s.b] = false, false
+            s.ids = {}
+            h_ready_broadcast(sid)
+        end
+    end
+    local to = (s.a == actor_id) and s.b or s.a
+    local out = string.format("%d|%d|%d|%s|%s|%s|%d|%s", to, sid, actor_id, ver, part, n, osig, data)
+    if to == my_id() then
+        on_swst2(out)
+    else
+        pcall(coop_net.send, "swst2", out)
+    end
+end
+
+-- HOST: a player confirms (or withdraws) the exchange. The confirmation names the offer signatures the player saw; if anything changed meanwhile it is refused.
+function on_swrdy(actor_id, payload)
+    if not is_host() then return end
+    actor_id = tonumber(actor_id)
+    local sid, flag, osig, seen, idstr = string.match(payload or "", "^(%d+)|(%d)|(%d+)|(%d+)|(.*)$")
+    sid = tonumber(sid)
+    local s = sid and H_ses[sid]
+    if not s or not actor_id or (s.a ~= actor_id and s.b ~= actor_id) then return end
+    s.t = time_global()
+    local other = (s.a == actor_id) and s.b or s.a
+    if flag ~= "1" then
+        s.rdy[actor_id] = false
+        s.ids[actor_id] = nil
+        return h_ready_broadcast(sid)
+    end
+    if s.sig[actor_id] ~= tonumber(osig) or s.sig[other] ~= tonumber(seen) then
+        clog("[coop-swap] session " .. tostring(sid) .. ": confirmation of " .. tostring(actor_id) .. " refused (the offers changed)")
+        return bcast("swrno", tostring(actor_id) .. "|stale", function(p) on_swrno(p) end)
+    end
+    local ids = {}
+    for part in string.gmatch(idstr or "", "(%d+)") do ids[#ids + 1] = tonumber(part) end
+    if #ids > MAX_OFFER_ITEMS then
+        return bcast("swrno", tostring(actor_id) .. "|bad", function(p) on_swrno(p) end)
+    end
+    s.rdy[actor_id] = true
+    s.ids[actor_id] = ids
+    clog("[coop-swap] session " .. tostring(sid) .. ": " .. tostring(actor_id) .. " confirmed (" .. tostring(#ids) .. " items offered)")
+    h_ready_broadcast(sid)
+    if s.rdy[s.a] and s.rdy[s.b] then h_execute(sid) end
+end
+
+-- ================================================================ every machine: the messages of the host
+local function send_answer(fid, yes, reason)
+    local payload
+    if yes then payload = tostring(fid) .. "|1" else payload = tostring(fid) .. "|0|" .. tostring(reason or "no") end
+    if is_host() then on_swans(my_id(), payload) else pcall(coop_net.send_host, "swans", payload) end
+end
+
+local function request_close(sid, reason)
+    local p = tostring(sid) .. "|" .. tostring(reason or "user")
+    if is_host() then on_swclose(my_id(), p) else pcall(coop_net.send_host, "swclose", p) end
+end
+
+-- the invited machine: show the dialog
+function on_swask(payload)
+    local tid, fid, nick = string.match(payload or "", "^(%d+)|(%d+)|(.*)$")
+    if not tid or tonumber(tid) ~= my_id() then return end
+    fid = tonumber(fid)
+    if not can_show_modal() then
+        send_answer(fid, false, "busy")
+        return
+    end
+    ask_wnd = ask_wnd or coop_swap_ask()
+    ask_wnd:Open(fid, nick)
+end
+
+-- the inviting machine: the answer was no
+function on_swno(payload)
+    local aid, reason = string.match(payload or "", "^(%d+)|(.*)$")
+    if not aid or tonumber(aid) ~= my_id() then return end
+    local key = "coop_sw_no_" .. tostring(reason)
+    local text = tr(key)
+    if text == key then text = tr("coop_sw_no_bad") end
+    tip(text)
+end
+
+-- both machines: open the exchange window
+function on_swopen(payload)
+    local sid, a, b, na, nb = string.match(payload or "", "^(%d+)|(%d+)|(%d+)|([^|]*)|(.*)$")
+    if not sid then return end
+    sid, a, b = tonumber(sid), tonumber(a), tonumber(b)
+    local me = my_id()
+    local partner, pnick
+    if me == a then partner, pnick = b, nb elseif me == b then partner, pnick = a, na else return end
+    if not can_show_modal() then
+        request_close(sid, "busy")
+        return
+    end
+    swap_wnd = swap_wnd or coop_swap_wnd()
+    swap_wnd:Open(sid, partner, pnick)
+end
+
+function on_swclosed(payload)
+    local sid, who, reason = string.match(payload or "", "^(%d+)|(%d+)|(.*)$")
+    if not sid then return end
+    if swap_wnd and swap_wnd.open and swap_wnd.sid == tonumber(sid) then
+        swap_wnd:CloseRemote(tonumber(who), reason)
+    end
+end
+
+-- the partner's state chunk
+function on_swst2(payload)
+    local to, sid, from, ver, part, n, osig, data = string.match(payload or "", "^(%d+)|(%d+)|(%d+)|(%d+)|(%d+)|(%d+)|(%d+)|(.*)$")
+    if not to or tonumber(to) ~= my_id() then return end
+    if swap_wnd and swap_wnd.open and swap_wnd.sid == tonumber(sid) and swap_wnd.partner == tonumber(from) then
+        swap_wnd:OnChunk(tonumber(ver), tonumber(part), tonumber(n), tonumber(osig), data)
+    end
+end
+
+local function send_ready(sid, on, osig, seen, ids)
+    local payload = string.format("%d|%d|%d|%d|%s", sid, on and 1 or 0, osig or 0, seen or 0, table.concat(ids or {}, ","))
+    if is_host() then on_swrdy(my_id(), payload) else pcall(coop_net.send_host, "swrdy", payload) end
+end
+
+-- the confirmation flags (both players)
+function on_swrdyst(payload)
+    local sid, ia, fa, ib, fb = string.match(payload or "", "^(%d+)|(%d+)|(%d)|(%d+)|(%d)$")
+    if not sid then return end
+    if swap_wnd and swap_wnd.open and swap_wnd.sid == tonumber(sid) then
+        swap_wnd:SetReady(tonumber(ia), fa == "1", tonumber(ib), fb == "1")
+    end
+end
+
+-- a confirmation was refused
+function on_swrno(payload)
+    local aid, reason = string.match(payload or "", "^(%d+)|(.*)$")
+    if not aid or tonumber(aid) ~= my_id() then return end
+    local key = "coop_sw_r_" .. tostring(reason)
+    local text = tr(key)
+    if text == key then text = tr("coop_sw_x_bad") end
+    tip(text)
+end
+
+-- the result of the swap
+function on_swdone(payload)
+    local sid, ok, a, b = string.match(payload or "", "^(%d+)|(%d)|([^|]*)|?(.*)$")
+    if not sid then return end
+    if swap_wnd and swap_wnd.open and swap_wnd.sid == tonumber(sid) then
+        swap_wnd:OnSwapDone(ok == "1", a, b)
+    end
+end
+
+local function guard(name, fn)
+    return function(a, b)
+        local ok, err = pcall(fn, a, b)
+        if not ok then clog("[coop-swap] ERROR in " .. name .. ": " .. tostring(err)) end
+    end
+end
+
+coop_net.register_client("swinv", guard("swinv", on_swinv))
+coop_net.register_client("swans", guard("swans", on_swans))
+coop_net.register_client("swclose", guard("swclose", on_swclose))
+coop_net.register_client("swst", guard("swst", on_swst))
+coop_net.register_client("swrdy", guard("swrdy", on_swrdy))
+coop_net.register("swask", guard("swask", function(p) if not is_host() then on_swask(p) end end))
+coop_net.register("swno", guard("swno", function(p) if not is_host() then on_swno(p) end end))
+coop_net.register("swopen", guard("swopen", function(p) if not is_host() then on_swopen(p) end end))
+coop_net.register("swclosed", guard("swclosed", function(p) if not is_host() then on_swclosed(p) end end))
+coop_net.register("swst2", guard("swst2", function(p) if not is_host() then on_swst2(p) end end))
+coop_net.register("swrdyst", guard("swrdyst", function(p) if not is_host() then on_swrdyst(p) end end))
+coop_net.register("swrno", guard("swrno", function(p) if not is_host() then on_swrno(p) end end))
+coop_net.register("swdone", guard("swdone", function(p) if not is_host() then on_swdone(p) end end))
+
+-- ================================================================ the invitation dialog (the invited player)
+class "coop_swap_ask" (CUIScriptWnd)
+
+function coop_swap_ask:__init() super()
+    local xml = CScriptXmlInit()
+    xml:ParseFile("ui_coop_pmenu.xml")
+    xml:InitWindow("swap_ask", 0, self)
+    xml:InitStatic("swap_ask:shade", self)
+    self.form = xml:InitStatic("swap_ask:form", self)
+    self.caption = xml:InitTextWnd("swap_ask:form:caption", self.form)
+    self.prompt = xml:InitTextWnd("swap_ask:form:prompt", self.form)
+    self.btn_yes = xml:Init3tButton("swap_ask:form:yes_button", self.form)
+    self:Register(self.btn_yes, "sw_yes")
+    self.btn_no = xml:Init3tButton("swap_ask:form:no_button", self.form)
+    self:Register(self.btn_no, "sw_no")
+    self:AddCallback("sw_yes", ui_events.BUTTON_CLICKED, self.Yes, self)
+    self:AddCallback("sw_no", ui_events.BUTTON_CLICKED, self.No, self)
+    self.open = false
+    self:SetAutoDelete(false)
+end
+
+function coop_swap_ask:__finalize()
+end
+
+function coop_swap_ask:Open(fid, nick)
+    self.fid = fid
+    self.nick = nick
+    self.caption:SetText(tr("coop_sw_ask_caption"))
+    self.prompt:SetText(string.format(tr("coop_sw_ask_text"), nick))
+    self.t_open = time_global()
+    self.t_check = self.t_open
+    self.open = true
+    self:ShowDialog(true)
+end
+
+function coop_swap_ask:Reply(yes, reason)
+    if not self.open then return end
+    self.open = false
+    self:HideDialog()
+    send_answer(self.fid, yes, reason)
+end
+
+function coop_swap_ask:Yes()
+    self:Reply(true)
+end
+
+function coop_swap_ask:No()
+    self:Reply(false, "no")
+end
+
+function coop_swap_ask:Update()
+    CUIScriptWnd.Update(self)
+    if not self.open then return end
+    local now = time_global()
+    if now - self.t_open >= ASK_TIME then
+        self:Reply(false, "timeout")
+        return
+    end
+    if now - self.t_check >= 500 then
+        self.t_check = now
+        if not player_near(self.fid, MAX_HOST + 1.0) then self:Reply(false, "far") end
+    end
+end
+
+function coop_swap_ask:OnKeyboard(dik, action)
+    CUIScriptWnd.OnKeyboard(self, dik, action)
+    if self.open and action == ui_events.WINDOW_KEY_PRESSED then
+        if dik_to_bind(dik) == key_bindings.kQUIT or dik == DIK_keys.DIK_ESCAPE then
+            self:No()
+        elseif dik == 40 or dik == DIK_keys.DIK_RETURN then
+            self:Yes()
+        end
+    end
+    return true
+end
+
+-- ================================================================ the exchange window
+class "coop_swap_wnd" (CUIScriptWnd)
+
+function coop_swap_wnd:__init() super()
+    local xml = CScriptXmlInit()
+    xml:ParseFile("ui_coop_pmenu.xml")
+    xml:InitWindow("swap_dialog", 0, self)
+    xml:InitStatic("swap_dialog:shade", self)
+    xml:InitStatic("swap_dialog:frame_l", self)
+    xml:InitStatic("swap_dialog:frame_m", self)
+    xml:InitStatic("swap_dialog:frame_r", self)
+    self.title = xml:InitTextWnd("swap_dialog:title", self)
+    self.money_l = xml:InitTextWnd("swap_dialog:money_l", self)
+    self.money_r = xml:InitTextWnd("swap_dialog:money_r", self)
+    self.cap_off_l = xml:InitTextWnd("swap_dialog:cap_off_l", self)
+    self.cap_off_r = xml:InitTextWnd("swap_dialog:cap_off_r", self)
+    self.cap_bag_l = xml:InitTextWnd("swap_dialog:cap_bag_l", self)
+    self.cap_bag_r = xml:InitTextWnd("swap_dialog:cap_bag_r", self)
+    self.weight_l = xml:InitTextWnd("swap_dialog:weight_l", self)
+    self.weight_r = xml:InitTextWnd("swap_dialog:weight_r", self)
+    self.ready_l = xml:InitTextWnd("swap_dialog:ready_l", self)
+    self.ready_r = xml:InitTextWnd("swap_dialog:ready_r", self)
+    self.hint1 = xml:InitTextWnd("swap_dialog:hint1", self)
+    self.hint2 = xml:InitTextWnd("swap_dialog:hint2", self)
+    self.scrollhint = xml:InitTextWnd("swap_dialog:scrollhint", self)
+    local function make_cell()
+        local c = {}
+        c.bg = xml:InitStatic("swap_dialog:c_bg", self)
+        c.icon = xml:InitStatic("swap_dialog:c_icon", self)
+        c.cnt = xml:InitTextWnd("swap_dialog:c_cnt", self)
+        c.bg:Show(false)
+        c.icon:Show(false)
+        c.cnt:Show(false)
+        return c
+    end
+    self.pool = {}
+    for name, P in pairs(PANELS) do
+        local pool = {}
+        for i = 1, P.pool do pool[i] = make_cell() end
+        self.pool[name] = pool
+    end
+    self.slotc = {}
+    for slot in pairs(MAIN_SLOT) do self.slotc[slot] = make_cell() end
+    self.extra = {}
+    for i = 1, N_EXTRA do self.extra[i] = make_cell() end
+    self.hover = xml:InitStatic("swap_dialog:hover", self)
+    self.hover:Show(false)
+    self.btn_swap = xml:Init3tButton("swap_dialog:swap_button", self)
+    self:Register(self.btn_swap, "sw_swap")
+    self.btn_cancel = xml:Init3tButton("swap_dialog:cancel_button", self)
+    self:Register(self.btn_cancel, "sw_cancel")
+    self:AddCallback("sw_swap", ui_events.BUTTON_CLICKED, self.OnSwap, self)
+    self:AddCallback("sw_cancel", ui_events.BUTTON_CLICKED, self.OnCancel, self)
+    pcall(function() self.btn_swap:Enable(false) end) -- steps 3+4 switch it on
+    self.mode = "lua" -- COOP: swap5: "engine" = the engine trade window shows the items, this object is only the session
+    self.offer_ids = {} -- COOP: swap5: engine mode: the ids of the items in my offer (set)
+    self.open = false
+    self.hits = {}
+    self.offer = {}
+    self.scroll = {}
+    self.more = {}
+    self:SetAutoDelete(false)
+end
+
+function coop_swap_wnd:__finalize()
+end
+
+local function put(ctrl, x, y, w, h)
+    ctrl:SetWndPos(vector2():set(x, y))
+    ctrl:SetWndSize(vector2():set(w, h))
+end
+
+function coop_swap_wnd:Open(sid, partner, pnick)
+    self.sid, self.partner, self.pnick = sid, partner, pnick
+    local g = geom()
+    self.g = g
+    self.rx = 1024 - LEFT_X - g.pw
+    self.cx0 = LEFT_X + g.pw + 14
+    self.cw_mid = self.rx - 14 - self.cx0
+    self.offer = {}
+    self.scroll = {pbag = 0, poff = 0, mbag = 0, moff = 0}
+    self.more = {}
+    self.partner_st = nil
+    self.inbox = {}
+    self.p_ver = 0
+    self.p_osig = nil
+    self.osig = 0
+    self.ver = 0
+    self.fast = 4
+    self.snap = nil
+    self.eqsig = nil
+    self.hot = false
+    self.hits = {}
+    self.ready_me, self.ready_p = false, false
+    self.note, self.note_until = nil, 0
+    self.offer_ids = {} -- COOP: swap5
+    self.mode = want_engine() and "engine" or "lua" -- COOP: swap5
+    self.view_sig = nil
+    -- fixed positions that depend on the screen
+    put(self.money_l, LEFT_X, 70, g.pw, 24)
+    put(self.money_r, self.rx, 70, g.pw, 24)
+    put(self.cap_off_l, LEFT_X, OFFER_Y - 18, g.pw, 16)
+    put(self.cap_off_r, self.rx, OFFER_Y - 18, g.pw, 16)
+    put(self.cap_bag_l, LEFT_X, BAG_Y - 18, g.pw, 16)
+    put(self.cap_bag_r, self.rx, BAG_Y - 18, g.pw, 16)
+    put(self.weight_l, LEFT_X, BTN_Y, 100, 26)
+    put(self.ready_l, LEFT_X + 100, BTN_Y, g.pw - 100, 26)
+    put(self.weight_r, self.rx + 144, BTN_Y, 70, 26)
+    put(self.ready_r, self.rx + 214, BTN_Y, g.pw - 214, 26)
+    self.btn_swap:SetWndPos(vector2():set(self.rx, BTN_Y))
+    self.title:SetText(tr("coop_sw_title"))
+    self:Rescan()
+    if self.mode ~= "engine" then self:Render() end
+    local now = time_global()
+    self.t_poll, self.t_check, self.t_sent = now, now, 0
+    self.open = true
+    self.t_opened = time_global()
+    clog("[coop-swap] window opened: session " .. tostring(sid) .. ", partner " .. tostring(pnick) .. " (" .. tostring(partner) .. "), window: " .. self.mode)
+    if self.mode == "engine" then -- COOP: swap5: the engine window (C++) shows the items; if it cannot be opened the simple window is used
+        local okw, resw = pcall(level.coop_swap_open, partner)
+        if not (okw and resw == true) then
+            clog("[coop-swap] the engine window could not be opened (ok=" .. tostring(okw) .. " res=" .. tostring(resw) .. "): the simple window is used")
+            self.mode = "lua"
+            self.offer_ids = {}
+            self:Rescan()
+            self:Render()
+        end
+    end
+    if self.mode ~= "engine" then self:ShowDialog(true) end
+    self:SendState()
+end
+
+-- ---- my inventory -> snapshot
+function coop_swap_wnd:MyGroups()
+    local bag, off = {}, {}
+    local inv = self.inv or {keys = {}, items = {}}
+    for _, key in ipairs(inv.keys) do
+        local e = inv.items[key]
+        local n_off = math.min(self.offer[key] or 0, #e.ids)
+        local by_id = (self.mode == "engine") -- COOP: swap5: in the engine window the offer is a set of ids, in the simple one "the first n of the group"
+        local function part(want_offered)
+            local cnt, w, rd = 0, 0, 0
+            for i = 1, #e.ids do
+                local offered
+                if by_id then offered = (self.offer_ids[e.ids[i]] == true) else offered = (i <= n_off) end
+                if offered == want_offered then
+                    cnt = cnt + 1
+                    w = w + e.wts[i]
+                    rd = rd + e.rds[i]
+                end
+            end
+            return cnt, w, rd
+        end
+        local nb, wb, rb = part(false)
+        if nb > 0 then bag[#bag + 1] = {section = e.section, cond = e.cond, ammo = e.isammo and rb or 0, w = wb, count = nb, key = key} end
+        local no, wo, ro = part(true)
+        if no > 0 then off[#off + 1] = {section = e.section, cond = e.cond, ammo = e.isammo and ro or 0, w = wo, count = no, key = key} end
+    end
+    return bag, off
+end
+
+function coop_swap_wnd:Snapshot()
+    local bag, off = self:MyGroups()
+    local offs = ser_groups(off)
+    local idstr = table.concat(self:OfferIds(), ",") -- COOP: swap5: wire v2: the ids of the offered items (the engine window of the other player shows the real items)
+    self.osig = hash_str(offs .. "|" .. idstr)
+    return tostring(my_money()) .. "#" .. ser_groups(bag) .. "#" .. offs .. "#" .. idstr
+end
+
+function coop_swap_wnd:EquipSig()
+    local t = {}
+    for slot, e in pairs(self.inv.main) do t[#t + 1] = slot .. ":" .. e.id end
+    table.sort(t)
+    for _, e in ipairs(self.inv.extras) do t[#t + 1] = "x" .. e.id end
+    return table.concat(t, ",")
+end
+
+function coop_swap_wnd:Rescan()
+    local inv = scan_inventory()
+    self.inv = inv
+    if self.mode == "engine" then -- COOP: swap5: an offered item that is no more in my inventory leaves the offer
+        for id in pairs(self.offer_ids) do
+            if not owned_by_me(id) then self.offer_ids[id] = nil end
+        end
+    end
+    for key, n in pairs(self.offer) do
+        local e = inv.items[key]
+        if not e then
+            self.offer[key] = nil
+        elseif n > #e.ids then
+            self.offer[key] = #e.ids
+        end
+    end
+    local snap = self:Snapshot()
+    if snap ~= self.snap then
+        self.snap = snap
+        self.dirty = true
+        self.relayout = true
+    end
+    local eq = self:EquipSig()
+    if eq ~= self.eqsig then
+        self.eqsig = eq
+        self.relayout = true
+    end
+end
+
+function coop_swap_wnd:SendState()
+    self.t_sent = time_global()
+    self.dirty = false
+    if self.fast > 0 then self.fast = self.fast - 1 end
+    local snap = self.snap or ""
+    self.ver = self.ver + 1
+    local n = math.max(1, math.ceil(#snap / CHUNK))
+    for i = 1, n do
+        local piece = string.sub(snap, (i - 1) * CHUNK + 1, i * CHUNK)
+        local p = string.format("%d|%d|%d|%d|%d|%s", self.sid, self.ver, i, n, self.osig, piece)
+        if is_host() then on_swst(my_id(), p) else pcall(coop_net.send_host, "swst", p) end
+    end
+end
+
+-- ---- the partner's snapshot
+function coop_swap_wnd:OnChunk(ver, part, n, osig, data)
+    if not ver or not part or not n or ver < self.p_ver or n < 1 or part < 1 or part > n then return end
+    local e = self.inbox[ver]
+    if not e then
+        e = {n = n, parts = {}, got = 0, osig = osig}
+        self.inbox[ver] = e
+    end
+    if not e.parts[part] then
+        e.parts[part] = data
+        e.got = e.got + 1
+    end
+    if e.got >= e.n then
+        for v in pairs(self.inbox) do
+            if v <= ver then self.inbox[v] = nil end
+        end
+        self.p_ver = ver
+        local ok, s = pcall(function() return table.concat(e.parts, "", 1, e.n) end)
+        if ok then
+            self.p_osig = e.osig
+            self:ApplyPartner(s)
+        end
+    end
+end
+
+function coop_swap_wnd:ApplyPartner(s)
+    local f = split(s, "#")
+    local first = (self.partner_st == nil)
+    self.partner_st = {money = tonumber(f[1]) or 0, bag = parse_groups(f[2] or ""), off = parse_groups(f[3] or ""), ids_csv = f[4] or ""} -- COOP: swap5: ids = wire v2
+    self.relayout = true
+    if first then
+        clog("[coop-swap] first state of the partner: " .. tostring(#self.partner_st.bag) .. " groups in the backpack, " .. tostring(#self.partner_st.off) .. " offered")
+    end
+end
+
+-- ---- drawing
+function coop_swap_wnd:PlaceCell(cell, sect, x, y, w, h, text)
+    put(cell.bg, x, y, w, h)
+    cell.bg:Show(true)
+    if sect then
+        put_icon(cell.icon, sect, x, y, w, h, self.g.a)
+    else
+        cell.icon:Show(false)
+    end
+    if text and text ~= "" then
+        put(cell.cnt, x, y, w - 2, h - 1)
+        cell.cnt:SetText(text)
+        cell.cnt:Show(true)
+    else
+        cell.cnt:Show(false)
+    end
+end
+
+function coop_swap_wnd:RenderPanel(name, groups)
+    local P = PANELS[name]
+    local g = self.g
+    local x0 = (P.side == "l") and LEFT_X or self.rx
+    local entries, total_rows = pack(groups, g.cols)
+    local scroll = self.scroll[name] or 0
+    local max_scroll = math.max(0, total_rows - P.rows)
+    if scroll > max_scroll then
+        scroll = max_scroll
+        self.scroll[name] = scroll
+    end
+    self.more[name] = (total_rows > P.rows)
+    local pool = self.pool[name]
+    local used = 0
+    for _, e in ipairs(entries) do
+        if e.r >= scroll and e.r + e.h <= scroll + P.rows then
+            if used >= #pool then break end
+            used = used + 1
+            local x, y = x0 + e.c * g.cw, P.y + (e.r - scroll) * g.ch
+            local w, h = e.w * g.cw, e.h * g.ch
+            local gr = e.g
+            local text = ""
+            if gr.ammo > 0 then text = tostring(gr.ammo) elseif gr.count > 1 then text = "x" .. tostring(gr.count) end
+            self:PlaceCell(pool[used], gr.section, x, y, w, h, text)
+            self.hits[#self.hits + 1] = {x = x, y = y, w = w, h = h, kind = name, group = gr}
+        end
+    end
+    for i = used + 1, #pool do
+        local c = pool[i]
+        c.bg:Show(false)
+        c.icon:Show(false)
+        c.cnt:Show(false)
+    end
+end
+
+function coop_swap_wnd:RenderEquip()
+    local g = self.g
+    local cw, ch = g.cw, g.ch
+    local bx = self.cx0 + math.floor((self.cw_mid - (5 * cw + 8)) / 2)
+    local hy = OFFER_Y + 2 * ch + 8 + ch + 8
+    local boxes = {
+        [3]  = {bx, OFFER_Y, 5 * cw, 2 * ch},
+        [2]  = {bx, OFFER_Y + 2 * ch + 8, 3 * cw, ch},
+        [12] = {bx, hy, 2 * cw, 2 * ch},
+        [7]  = {bx + 2 * cw + 8, hy, 3 * cw, 3 * ch},
+        [9]  = {bx, hy + 2 * ch + 8, 2 * cw, ch}
+    }
+    for slot in pairs(MAIN_SLOT) do
+        local b = boxes[slot]
+        local e = self.inv.main[slot]
+        self:PlaceCell(self.slotc[slot], e and e.section or nil, b[1], b[2], b[3], b[4], "")
+        if e then
+            self.hits[#self.hits + 1] = {x = b[1], y = b[2], w = b[3], h = b[4], kind = "slot", id = e.id, section = e.section}
+        end
+    end
+    -- the other equipped things (knife, grenades, quick slots, the belt ...): small cells
+    local ey = hy + 3 * ch + 24
+    local cols_e = math.max(1, math.floor(self.cw_mid / cw))
+    local ex0 = self.cx0 + math.floor((self.cw_mid - cols_e * cw) / 2)
+    local used = 0
+    for i, e in ipairs(self.inv.extras) do
+        if i > N_EXTRA then break end
+        used = i
+        local col, row = (i - 1) % cols_e, math.floor((i - 1) / cols_e)
+        local x, y = ex0 + col * cw, ey + row * ch
+        self:PlaceCell(self.extra[i], e.section, x, y, cw, ch, "")
+        self.hits[#self.hits + 1] = {x = x, y = y, w = cw, h = ch, kind = "extra", id = e.id, section = e.section}
+    end
+    for i = used + 1, N_EXTRA do
+        local c = self.extra[i]
+        c.bg:Show(false)
+        c.icon:Show(false)
+        c.cnt:Show(false)
+    end
+    local rows_e = math.max(1, math.ceil(math.min(#self.inv.extras, N_EXTRA) / cols_e))
+    local ty = ey + rows_e * ch + 12
+    put(self.hint1, self.cx0, ty, self.cw_mid, 22)
+    put(self.hint2, self.cx0, ty + 24, self.cw_mid, 90)
+    put(self.scrollhint, self.cx0, 660, self.cw_mid, 22)
+end
+
+function coop_swap_wnd:RenderTexts()
+    local st = self.partner_st
+    if st then
+        self.money_l:SetText(string.format(tr("coop_sw_money"), self.pnick, math.floor(st.money)))
+    else
+        self.money_l:SetText(self.pnick .. ": ...")
+    end
+    self.money_r:SetText(string.format(tr("coop_sw_money"), tr("coop_sw_you"), my_money()))
+    self.cap_off_l:SetText(string.format(tr("coop_sw_cap_off_l"), self.pnick))
+    self.cap_off_r:SetText(tr("coop_sw_cap_off_r"))
+    self.cap_bag_l:SetText(string.format(tr("coop_sw_cap_bag_l"), self.pnick))
+    self.cap_bag_r:SetText(tr("coop_sw_cap_bag_r"))
+    local _, moff = self:MyGroups()
+    local poff = st and st.off or {}
+    self.weight_l:SetText(string.format("%.1f", groups_weight(poff)) .. " " .. tr("coop_sw_kg"))
+    self.weight_r:SetText(string.format("%.1f", groups_weight(moff)) .. " " .. tr("coop_sw_kg"))
+    pcall(function() self.btn_swap:Enable(#moff > 0 or #poff > 0) end)
+    self.ready_l:SetText(self.ready_p and tr("coop_sw_ready") or "")
+    self.ready_r:SetText(self.ready_me and tr("coop_sw_ready_me") or "")
+    local any_more = self.more.pbag or self.more.poff or self.more.mbag or self.more.moff
+    local msg = ""
+    if self.note and time_global() < self.note_until then
+        msg = self.note
+    elseif self.ready_me then
+        msg = tr("coop_sw_unready_hint")
+    elseif any_more then
+        msg = tr("coop_sw_scroll")
+    end
+    self.scrollhint:SetText(msg)
+end
+
+function coop_swap_wnd:Render()
+    self.relayout = false
+    self.hits = {}
+    local bag, off = self:MyGroups()
+    prep(bag)
+    prep(off)
+    local pbag, poff = {}, {}
+    if self.partner_st then pbag, poff = self.partner_st.bag, self.partner_st.off end
+    prep(pbag)
+    prep(poff)
+    self:RenderPanel("mbag", bag)
+    self:RenderPanel("moff", off)
+    self:RenderPanel("pbag", pbag)
+    self:RenderPanel("poff", poff)
+    self:RenderEquip()
+    self:RenderTexts()
+    self.hot = false
+end
+
+-- ---- cursor
+function coop_swap_wnd:HitAt(cx, cy)
+    for _, h in ipairs(self.hits) do
+        if cx >= h.x and cx < h.x + h.w and cy >= h.y and cy < h.y + h.h then return h end
+    end
+    return nil
+end
+
+function coop_swap_wnd:UpdateHover()
+    local cur = GetCursorPosition()
+    local hit = self:HitAt(cur.x, cur.y)
+    if hit == self.hot then return end
+    self.hot = hit
+    if not hit then
+        self.hover:Show(false)
+        self.hint1:SetText("")
+        self.hint2:SetText("")
+        return
+    end
+    put(self.hover, hit.x, hit.y, hit.w, hit.h)
+    self.hover:Show(true)
+    local sect = hit.section or hit.group.section
+    self.hint1:SetText(item_info(sect).title)
+    local text
+    if hit.kind == "mbag" then
+        text = detail_text(hit.group) .. "\\n" .. tr(hit.group.ammo > 0 and "coop_sw_act_bag_ammo" or "coop_sw_act_bag")
+    elseif hit.kind == "moff" then
+        text = detail_text(hit.group) .. "\\n" .. tr(hit.group.ammo > 0 and "coop_sw_act_off_ammo" or "coop_sw_act_off")
+    elseif hit.kind == "pbag" or hit.kind == "poff" then
+        text = detail_text(hit.group)
+    else
+        text = tr("coop_sw_act_slot")
+    end
+    self.hint2:SetText(text)
+end
+
+-- ---- actions
+function coop_swap_wnd:OfferCount()
+    local n = 0
+    for _, c in pairs(self.offer) do n = n + c end
+    return n
+end
+
+function coop_swap_wnd:OfferIds()
+    local ids = {}
+    if self.mode == "engine" then -- COOP: swap5
+        for id in pairs(self.offer_ids) do ids[#ids + 1] = id end
+        table.sort(ids)
+        return ids
+    end
+    for key, n in pairs(self.offer) do
+        local e = self.inv.items[key]
+        if e then
+            for i = 1, math.min(n, #e.ids) do ids[#ids + 1] = e.ids[i] end
+        end
+    end
+    table.sort(ids)
+    return ids
+end
+
+function coop_swap_wnd:Click(whole)
+    local cur = GetCursorPosition()
+    local hit = self:HitAt(cur.x, cur.y)
+    if not hit then return end
+    if hit.kind == "mbag" then
+        local key = hit.group.key
+        local e = self.inv.items[key]
+        if not e then return end
+        local have = #e.ids - (self.offer[key] or 0)
+        local n = whole and have or math.min(1, have)
+        local room = MAX_OFFER_ITEMS - self:OfferCount()
+        if n > room then
+            n = room
+            tip(string.format(tr("coop_sw_too_many"), MAX_OFFER_ITEMS))
+        end
+        if n > 0 then
+            self.offer[key] = (self.offer[key] or 0) + n
+            self:Rescan()
+            self:Render()
+        end
+    elseif hit.kind == "moff" then
+        local key = hit.group.key
+        local have = self.offer[key] or 0
+        local n = whole and have or math.min(1, have)
+        if n > 0 then
+            self.offer[key] = have - n
+            if self.offer[key] <= 0 then self.offer[key] = nil end
+            self:Rescan()
+            self:Render()
+        end
+    elseif hit.kind == "slot" or hit.kind == "extra" then
+        local ok, res = pcall(function() return level.coop_item_to_ruck(hit.id) end)
+        clog("[coop-swap] to the backpack: item " .. tostring(hit.id) .. " (" .. tostring(hit.section) .. ") ok=" .. tostring(ok) .. " res=" .. tostring(res))
+        self.t_poll = time_global() - POLL_MS + 250 -- read my inventory again soon: the move comes back through the network
+    end
+end
+
+function coop_swap_wnd:Scroll(dir)
+    local cur = GetCursorPosition()
+    local name = ((cur.x < 512) and "p" or "m") .. ((cur.y < BTN_Y) and "off" or "bag")
+    self.scroll[name] = math.max(0, (self.scroll[name] or 0) + dir)
+    self:Render()
+end
+
+-- can I carry what I get? (not worse than before, or not above my limit)
+function coop_swap_wnd:CanCarry(st)
+    local _, moff = self:MyGroups()
+    local out_kg, in_kg = groups_weight(moff), groups_weight(st.off)
+    local total, maxw = 0, 0
+    pcall(function() total = db.actor:get_total_weight() end)
+    pcall(function() maxw = level.coop_max_carry(my_id()) end)
+    if not maxw or maxw <= 0 then return true end
+    return (in_kg <= out_kg) or (total - out_kg + in_kg <= maxw + OVER_KG)
+end
+
+-- the button "Swap": confirm the offers as they are now (a second press withdraws the confirmation)
+function coop_swap_wnd:OnSwap()
+    if not self.open then return end
+    if self.ready_me then
+        self.note, self.note_until = nil, 0
+        self.withdrawn_at = time_global()
+        send_ready(self.sid, false)
+        return
+    end
+    local st = self.partner_st
+    if not st or not self.p_osig then return end
+    self:Rescan()
+    if self.dirty then self:SendState() end -- the host must know my newest offer before it reads the confirmation
+    local _, moff = self:MyGroups()
+    if #moff == 0 and #st.off == 0 then
+        tip(tr("coop_sw_nothing"))
+        return
+    end
+    if not self:CanCarry(st) then
+        tip(tr("coop_sw_heavy"))
+        return
+    end
+    send_ready(self.sid, true, self.osig, self.p_osig, self:OfferIds())
+end
+
+-- the host tells who confirmed
+function coop_swap_wnd:SetReady(ia, fa, ib, fb)
+    local me = my_id()
+    local mine, theirs
+    if me == ia then mine, theirs = fa, fb else mine, theirs = fb, fa end
+    local was = self.ready_me or self.ready_p
+    local recent = self.withdrawn_at and (time_global() - self.withdrawn_at < 2500)
+    self.ready_me, self.ready_p = mine, theirs
+    if was and not mine and not theirs and not recent and not self.just_done then
+        self.note, self.note_until = tr("coop_sw_reset"), time_global() + 5000
+        if self.mode == "engine" then tip(self.note) end -- COOP: swap5
+    end
+    self.just_done = false
+    self.relayout = true
+end
+
+-- the result of the swap (the host moved the items, or refused)
+function coop_swap_wnd:OnSwapDone(ok, reason, extra)
+    if not ok and reason == "heavy" then
+        reason = (tonumber(extra) == my_id()) and "heavy_me" or "heavy_p"
+    end
+    if ok then
+        self.just_done = true
+        self.offer = {}
+        if self.mode == "engine" then -- COOP: swap5: both offers are void, the engine window rebuilds its lists
+            self.offer_ids = {}
+            pcall(level.coop_swap_clear)
+        end
+        self.note, self.note_until = tr("coop_sw_done"), time_global() + 5000
+        tip(tr("coop_sw_done"))
+        self.t_poll = time_global() - POLL_MS + 300
+    else
+        local key = "coop_sw_x_" .. tostring(reason)
+        local text = tr(key)
+        if text == key then text = tr("coop_sw_x_bad") end
+        tip(text)
+    end
+    self:Rescan()
+    self.relayout = true
+end
+
+function coop_swap_wnd:OnCancel()
+    self:Finish("user")
+end
+
+-- I close the window (Esc, Cancel, the partner went away ...): tell the host
+function coop_swap_wnd:Finish(reason)
+    if not self.open then return end
+    self.open = false
+    if self.mode == "engine" then pcall(level.coop_swap_close) else self:HideDialog() end -- COOP: swap5
+    request_close(self.sid, reason)
+end
+
+-- the host says the session is over
+function coop_swap_wnd:CloseRemote(who, reason)
+    if not self.open then return end
+    self.open = false
+    if self.mode == "engine" then pcall(level.coop_swap_close) else self:HideDialog() end -- COOP: swap5
+    if who ~= my_id() then
+        local key = "coop_sw_closed_" .. tostring(reason)
+        local text = tr(key)
+        if text == key then text = tr("coop_sw_closed_user") end
+        tip(text)
+    end
+end
+
+-- COOP: swap5: the work of the session that is the same for both windows (checks, reading my inventory, sending my state). false = the session is over.
+function coop_swap_wnd:Step()
+    if not self.open then return false end
+    local now = time_global()
+    if now - self.t_check >= 500 then
+        self.t_check = now
+        if not db.actor or not is_alive(db.actor) then
+            self:Finish("dead")
+            return false
+        end
+        if not player_near(self.partner, MAX_KEEP) then
+            self:Finish("walk")
+            tip(tr("coop_sw_closed_walk"))
+            return false
+        end
+    end
+    if now - self.t_poll >= POLL_MS then
+        self.t_poll = now
+        self:Rescan()
+    end
+    if self.note and now >= self.note_until then
+        self.note = nil
+        self.relayout = true
+    end
+    local gap = (self.fast > 0) and FAST_MS or BEAT_MS
+    if (self.dirty and now - self.t_sent >= SEND_GAP) or now - self.t_sent >= gap then self:SendState() end
+    return self.open
+end
+
+function coop_swap_wnd:Update()
+    CUIScriptWnd.Update(self)
+    if not self.open or self.mode == "engine" then return end
+    if not self:Step() then return end
+    if self.relayout then self:Render() end
+    self:UpdateHover()
+end
+
+-- COOP: swap5: the engine window: the texts for the "price" fields and the button
+function coop_swap_wnd:StatusTexts()
+    local t_me = self.ready_me and tr("coop_sw_ready_me") or ""
+    local t_p = self.ready_p and tr("coop_sw_ready") or ""
+    local btn = self.ready_me and tr("coop_sw_cancel") or tr("coop_sw_swap")
+    return t_me, t_p, btn
+end
+
+-- COOP: swap5: what the other player offers, the confirmations and the button go to the engine window (only when something changed)
+function coop_swap_wnd:PushView()
+    local st = self.partner_st
+    local ids = st and st.ids_csv or ""
+    local money = st and (tostring(math.floor(st.money or 0)) .. " RU") or ""
+    local t_me, t_p, btn = self:StatusTexts()
+    local sig = ids .. "|" .. t_me .. "|" .. t_p .. "|" .. money .. "|" .. btn
+    if sig == self.view_sig then return end
+    self.view_sig = sig
+    local ok, err = pcall(level.coop_swap_view, ids, t_me, t_p, money, btn)
+    if not ok then clog("[coop-swap] ERROR in coop_swap_view: " .. tostring(err)) end
+end
+
+function coop_swap_wnd:Tick()
+    if not self.open or self.mode ~= "engine" then return end
+    if not self:Step() then return end
+    self:PushView()
+end
+
+function coop_swap_wnd:OnKeyboard(dik, action)
+    CUIScriptWnd.OnKeyboard(self, dik, action)
+    if self.open and action == ui_events.WINDOW_KEY_PRESSED then
+        if dik_to_bind(dik) == key_bindings.kQUIT or dik == DIK_keys.DIK_ESCAPE then
+            self:OnCancel()
+        elseif dik == DIK_keys.MOUSE_1 then
+            self:Click(false)
+        elseif dik == DIK_keys.MOUSE_2 then
+            self:Click(true)
+        elseif dik == 201 or dik == 209 then -- PageUp / PageDown
+            self:Scroll(dik == 209 and 1 or -1)
+        end
+    end
+    return true
+end
+
+-- ================================================================ entry points (called from coop_pmenu)
+
+-- the player chose "Give gear" in the radial menu on the player tid
+function start(tid, nick)
+    if not tid then return end
+    tip(string.format(tr("coop_sw_wait"), tostring(nick)))
+    local payload = tostring(tid)
+    if is_host() then on_swinv(my_id(), payload) else pcall(coop_net.send_host, "swinv", payload) end
+end
+
+-- loads this script (the handlers above are registered when the file is loaded)
+function init()
+end
+
+-- ================================================================ COOP: swap5 -- the engine window calls these (UIActorMenuTrade.cpp: coop_swap.ui_*)
+
+-- may this item be exchanged? (my items: not the knife / bolt / torch / binoculars / pda; the other player's: only from his backpack)
+local ALLOW = {}
+local function allow_set(pid)
+    local now = time_global()
+    local c = ALLOW[pid]
+    if c and now - c.t < 400 then return c.set end
+    local set = {}
+    local obj = level.object_by_id(pid)
+    if obj then
+        local inv = scan_inventory(obj)
+        for id in pairs(inv.ruck) do set[id] = true end
+        if pid == my_id() then -- my equipped things may be dragged into the offer (the engine puts them into the backpack first)
+            for _, e in pairs(inv.main) do set[e.id] = true end
+            for _, e in ipairs(inv.extras) do set[e.id] = true end
+        end
+    end
+    ALLOW[pid] = {t = now, set = set}
+    return set
+end
+
+function ui_allowed(obj)
+    local ok, res = pcall(function()
+        if not obj then return false end
+        if BLACKLIST[obj:section()] then return false end
+        local par = obj:parent()
+        if not par then return false end
+        return allow_set(par:id())[obj:id()] == true
+    end)
+    if not ok then
+        clog("[coop-swap] ERROR in ui_allowed: " .. tostring(res))
+        return true
+    end
+    return res == true
+end
+
+-- every frame while the engine window is open
+function ui_tick()
+    local w = swap_wnd
+    if w and w.open and w.mode == "engine" then
+        local ok, err = pcall(w.Tick, w)
+        if not ok then clog("[coop-swap] ERROR in ui_tick: " .. tostring(err)) end
+    end
+end
+
+-- the list of the ids in my offer changed (the player dragged an item)
+function ui_offer(csv)
+    local w = swap_wnd
+    if not (w and w.open and w.mode == "engine") then return end
+    local ok, err = pcall(function()
+        local ids = {}
+        for id in string.gmatch(csv or "", "%d+") do ids[#ids + 1] = tonumber(id) end
+        table.sort(ids)
+        local set, n = {}, 0
+        for _, id in ipairs(ids) do
+            if n >= MAX_OFFER_ITEMS then
+                tip(string.format(tr("coop_sw_too_many"), MAX_OFFER_ITEMS))
+                break
+            end
+            set[id] = true
+            n = n + 1
+        end
+        w.offer_ids = set
+        w:Rescan()
+    end)
+    if not ok then clog("[coop-swap] ERROR in ui_offer: " .. tostring(err)) end
+end
+
+-- the button of the engine window
+function ui_swap()
+    local w = swap_wnd
+    if w and w.open and w.mode == "engine" then
+        local ok, err = pcall(w.OnSwap, w)
+        if not ok then clog("[coop-swap] ERROR in ui_swap: " .. tostring(err)) end
+    end
+end
+
+-- the engine window was closed (Esc, the HUD, ...): the session ends
+function ui_closed()
+    local w = swap_wnd
+    if w and w.open and w.mode == "engine" then
+        clog("[coop-swap] the engine window was closed")
+        w.open = false
+        request_close(w.sid, "user")
+    end
+end

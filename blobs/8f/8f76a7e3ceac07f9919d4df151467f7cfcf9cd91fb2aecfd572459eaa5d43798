@@ -1,0 +1,280 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<string_table>
+  <!-- COOP: pmenu1 -- radial menu on another player (F) -->
+  <string id="pf_fa_coop_interact">
+    <text>Interact ($$ACTION_USE$$)</text>
+  </string>
+  <string id="coop_pm_help">
+    <text>Help</text>
+  </string>
+  <string id="coop_pm_money">
+    <text>Give money</text>
+  </string>
+  <string id="coop_pm_gear">
+    <text>Give gear</text>
+  </string>
+  <string id="coop_pm_hint">
+    <text>LMB - choose. Close: Esc, RMB or F.</text>
+  </string>
+  <string id="coop_pm_soon">
+    <text>This function is coming later.</text>
+  </string>
+  <string id="coop_pm_walked_away">
+    <text>The player moved too far away.</text>
+  </string>
+  <string id="coop_pm_money_caption">
+    <text>Give money to:</text>
+  </string>
+  <string id="coop_pm_money_prompt">
+    <text>Enter the amount you want to give:</text>
+  </string>
+  <string id="coop_pm_money_have">
+    <text>You have: %d RU</text>
+  </string>
+  <string id="coop_pm_money_send">
+    <text>Give</text>
+  </string>
+  <string id="coop_pm_money_cancel">
+    <text>Cancel</text>
+  </string>
+  <string id="coop_pm_money_bad">
+    <text>Enter a number above zero.</text>
+  </string>
+  <string id="coop_pm_money_not_enough">
+    <text>You do not have that much.</text>
+  </string>
+  <string id="coop_pm_money_sent">
+    <text>You gave %d RU to %s.</text>
+  </string>
+  <string id="coop_pm_money_got">
+    <text>%s gave you %d RU.</text>
+  </string>
+  <string id="coop_pm_err_far">
+    <text>The player is too far away.</text>
+  </string>
+  <string id="coop_pm_err_gone">
+    <text>The player is not available.</text>
+  </string>
+  <string id="coop_pm_err_dead">
+    <text>The player is dead.</text>
+  </string>
+  <string id="coop_pm_err_money">
+    <text>You do not have that much.</text>
+  </string>
+  <string id="coop_pm_err_bad">
+    <text>The transfer failed.</text>
+  </string>
+  <string id="coop_pm_med_caption">
+    <text>Help:</text>
+  </string>
+  <string id="coop_pm_med_prompt">
+    <text>Choose what to use:</text>
+  </string>
+  <string id="coop_pm_med_empty">
+    <text>You have no bandages, medkits or anti-rad.</text>
+  </string>
+  <string id="coop_pm_med_apply">
+    <text>Use</text>
+  </string>
+  <string id="coop_pm_med_cancel">
+    <text>Cancel</text>
+  </string>
+  <string id="coop_pm_med_gone">
+    <text>This item is no longer in your inventory.</text>
+  </string>
+  <string id="coop_pm_med_done">
+    <text>You used "%s" on %s.</text>
+  </string>
+  <string id="coop_pm_med_got">
+    <text>%s helped you: %s.</text>
+  </string>
+  <string id="coop_pm_err_item">
+    <text>Item not found.</text>
+  </string>
+  <string id="coop_pm_err_busy">
+    <text>A medicine is already working on the player, wait.</text>
+  </string>
+  <!-- COOP: swap1 -- gear exchange -->
+  <string id="coop_sw_title">
+    <text>Gear exchange</text>
+  </string>
+  <string id="coop_sw_you">
+    <text>You</text>
+  </string>
+  <string id="coop_sw_money">
+    <text>%s: %d RU</text>
+  </string>
+  <string id="coop_sw_cap_off_l">
+    <text>%s offers:</text>
+  </string>
+  <string id="coop_sw_cap_off_r">
+    <text>You offer:</text>
+  </string>
+  <string id="coop_sw_cap_bag_l">
+    <text>Backpack: %s</text>
+  </string>
+  <string id="coop_sw_cap_bag_r">
+    <text>Your backpack</text>
+  </string>
+  <string id="coop_sw_kg">
+    <text>kg</text>
+  </string>
+  <string id="coop_sw_swap">
+    <text>Swap</text>
+  </string>
+  <string id="coop_sw_cancel">
+    <text>Cancel</text>
+  </string>
+  <string id="coop_sw_cond">
+    <text>Condition:</text>
+  </string>
+  <string id="coop_sw_ammo">
+    <text>Rounds:</text>
+  </string>
+  <string id="coop_sw_weight">
+    <text>Weight:</text>
+  </string>
+  <string id="coop_sw_act_bag">
+    <text>LMB - offer 1, RMB - all</text>
+  </string>
+  <string id="coop_sw_act_off">
+    <text>LMB - take back 1, RMB - all</text>
+  </string>
+  <string id="coop_sw_act_slot">
+    <text>LMB - move to the backpack</text>
+  </string>
+  <string id="coop_sw_scroll">
+    <text>PgUp / PgDn - scroll the list</text>
+  </string>
+  <string id="coop_sw_ask_caption">
+    <text>Gear exchange</text>
+  </string>
+  <string id="coop_sw_ask_text">
+    <text>Player %s offers you to exchange gear.</text>
+  </string>
+  <string id="coop_sw_yes">
+    <text>Agree</text>
+  </string>
+  <string id="coop_sw_no">
+    <text>Decline</text>
+  </string>
+  <string id="coop_sw_wait">
+    <text>Waiting for the answer of %s...</text>
+  </string>
+  <string id="coop_sw_no_no">
+    <text>The player declined the exchange.</text>
+  </string>
+  <string id="coop_sw_no_timeout">
+    <text>The player did not answer.</text>
+  </string>
+  <string id="coop_sw_no_busy">
+    <text>The player is busy.</text>
+  </string>
+  <string id="coop_sw_no_far">
+    <text>The player is too far.</text>
+  </string>
+  <string id="coop_sw_no_gone">
+    <text>The player is not available.</text>
+  </string>
+  <string id="coop_sw_no_dead">
+    <text>Exchange is impossible: a player is dead.</text>
+  </string>
+  <string id="coop_sw_no_bad">
+    <text>Could not start the exchange.</text>
+  </string>
+  <string id="coop_sw_closed_user">
+    <text>The partner closed the exchange window.</text>
+  </string>
+  <string id="coop_sw_closed_walk">
+    <text>Exchange cancelled: the players moved apart.</text>
+  </string>
+  <string id="coop_sw_closed_dead">
+    <text>Exchange cancelled.</text>
+  </string>
+  <string id="coop_sw_closed_timeout">
+    <text>Exchange cancelled: no connection with the partner.</text>
+  </string>
+  <string id="coop_sw_closed_busy">
+    <text>Exchange cancelled: the partner is busy.</text>
+  </string>
+  <!-- COOP: swap2 -->
+  <string id="coop_sw_boxes">
+    <text>Boxes:</text>
+  </string>
+  <string id="coop_sw_act_bag_ammo">
+    <text>LMB - offer 1 box, RMB - all</text>
+  </string>
+  <string id="coop_sw_act_off_ammo">
+    <text>LMB - take back 1 box, RMB - all</text>
+  </string>
+  <string id="coop_sw_ready">
+    <text>Ready</text>
+  </string>
+  <string id="coop_sw_ready_me">
+    <text>You are ready</text>
+  </string>
+  <string id="coop_sw_unready_hint">
+    <text>Confirmed. Press "Swap" again to withdraw.</text>
+  </string>
+  <string id="coop_sw_too_many">
+    <text>Too many items: %d at most.</text>
+  </string>
+  <string id="coop_sw_nothing">
+    <text>Nothing is offered.</text>
+  </string>
+  <string id="coop_sw_heavy">
+    <text>You cannot carry that much.</text>
+  </string>
+  <string id="coop_sw_reset">
+    <text>The offers changed, confirmations are cleared.</text>
+  </string>
+  <string id="coop_sw_done">
+    <text>Exchange done.</text>
+  </string>
+  <string id="coop_sw_x_changed">
+    <text>Exchange failed: the items changed.</text>
+  </string>
+  <string id="coop_sw_x_empty">
+    <text>Exchange failed: nothing is offered.</text>
+  </string>
+  <string id="coop_sw_x_far">
+    <text>Exchange failed: the players are too far apart.</text>
+  </string>
+  <string id="coop_sw_x_dead">
+    <text>Exchange failed: a player is dead.</text>
+  </string>
+  <string id="coop_sw_x_gone">
+    <text>Exchange failed: a player has left.</text>
+  </string>
+  <string id="coop_sw_x_heavy_me">
+    <text>Exchange failed: you cannot carry that much.</text>
+  </string>
+  <string id="coop_sw_x_heavy_p">
+    <text>Exchange failed: the partner cannot carry that much.</text>
+  </string>
+  <string id="coop_sw_x_bad">
+    <text>Exchange failed.</text>
+  </string>
+  <string id="coop_sw_r_stale">
+    <text>The offers just changed. Check them and press "Swap" again.</text>
+  </string>
+  <string id="coop_sw_r_bad">
+    <text>Could not confirm the exchange.</text>
+  </string>
+  <!-- COOP: swap5 -- the setting "window of the gear exchange" -->
+  <string id="coop_opt_swapwnd">
+    <text>Player exchange window</text>
+  </string>
+  <string id="coop_opt_swapwnd_hint">
+    <text>The gear exchange window with another player. "Authentic" is the trade window of the game with your backpack and the real backpack of the other player. "Simple (legacy)" is our simplified one. Changes on the fly, the two players may use different windows.</text>
+  </string>
+  <string id="coop_opt_swapwnd_legacy">
+    <text>Simple (legacy)</text>
+  </string>
+  <string id="coop_opt_swapwnd_engine">
+    <text>Authentic</text>
+  </string>
+  <string id="coop_sw_swap_hint">
+    <text>Confirm the exchange. The items change hands when both players have confirmed and neither offer changes.</text>
+  </string>
+</string_table>

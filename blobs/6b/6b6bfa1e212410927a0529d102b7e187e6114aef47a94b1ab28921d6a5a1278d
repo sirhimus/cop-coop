@@ -1,0 +1,294 @@
+<w>
+	<!-- COOP: pmenu1 -- radial menu on another player (F) + the window "give money". The wheel textures (ui_pf_hf_radial_*) and the fonts are Cord's (addons ~HideoutFurniture, zz_main),
+	     the icons ui_coop_pm_* are ours (ui_coop_pmenu.dds). The wheel is placed in code (circle on any aspect ratio), the money window is the layout of the beacon name dialog of Cord. -->
+	<radial x="0" y="0" width="1024" height="768">
+		<shade x="264.667" y="136.667" width="494.667" height="494.667" stretch="1">
+			<texture>ui_pf_hf_radial_shade</texture>
+		</shade>
+		<wheel x="302" y="174" width="420" height="420" stretch="1">
+			<texture>ui_pf_hf_radial_wheel</texture>
+		</wheel>
+		<help_h x="338.167" y="182.167" width="347.667" height="179.667" stretch="1">
+			<texture>ui_pf_hf_radial_cancel_h</texture>
+		</help_h>
+		<money_h x="310.167" y="282.5" width="205.333" height="303.333" stretch="1">
+			<texture>ui_pf_hf_radial_edit_h</texture>
+		</money_h>
+		<gear_h x="508.5" y="282.5" width="205.333" height="303.333" stretch="1">
+			<texture>ui_pf_hf_radial_pickup_h</texture>
+		</gear_h>
+		<title x="262" y="130" width="500" height="33">
+			<text align="c" vert_align="c" font="ui_font_pf_fa_title" r="231" g="226" b="211"/>
+		</title>
+		<title_rule x="423" y="165" width="178" height="1" stretch="1">
+			<texture>ui_pf_hf_radial_rule</texture>
+		</title_rule>
+		<help_icon x="494" y="237" width="36" height="36" stretch="1">
+			<texture>ui_coop_pm_help</texture>
+		</help_icon>
+		<help_label x="432" y="274" width="160" height="28">
+			<text align="c" vert_align="c" font="ui_font_pf_fa_button" r="231" g="226" b="211"/>
+		</help_label>
+		<money_icon x="406" y="405" width="36" height="36" stretch="1">
+			<texture>ui_coop_pm_money</texture>
+		</money_icon>
+		<money_label x="342" y="442" width="164" height="28">
+			<text align="c" vert_align="c" font="ui_font_pf_fa_button" r="231" g="226" b="211"/>
+		</money_label>
+		<gear_icon x="582" y="405" width="36" height="36" stretch="1">
+			<texture>ui_coop_pm_swap</texture>
+		</gear_icon>
+		<gear_label x="518" y="442" width="164" height="28">
+			<text align="c" vert_align="c" font="ui_font_pf_fa_button" r="231" g="226" b="211"/>
+		</gear_label>
+		<status x="272" y="591" width="480" height="27">
+			<text align="c" vert_align="c" font="ui_font_pf_fa_small" r="220" g="187" b="126"/>
+		</status>
+	</radial>
+
+	<money_dialog x="0" y="0" width="1024" height="768">
+		<shade x="0" y="0" width="1024" height="768"/>
+		<form x="272" y="299" width="480" height="170" stretch="1">
+			<texture>ui\ui_pf_universal_dialog_4_3</texture>
+			<caption x="24" y="8" width="432" height="22">
+				<text align="c" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="146" b="44"/>
+			</caption>
+			<prompt x="24" y="31" width="432" height="42">
+				<text align="c" vert_align="c" font="ui_font_pf_dialog_body" complex_mode="1" r="205" g="197" b="178"/>
+			</prompt>
+			<edit x="34" y="79" width="412" height="28" max_symb_count="9">
+				<text font="ui_font_pf_dialog_body" r="205" g="197" b="178"/>
+				<texture>ui_inGame2_edit_box_2</texture>
+			</edit>
+			<send_button x="24" y="126" width="212" height="30" stretch="1">
+				<text align="c" vert_align="c" font="ui_font_pf_dialog_button" r="205" g="146" b="44">coop_pm_money_send</text>
+				<texture_e>ui_pf_sleep_button_4_3_e</texture_e>
+				<texture_t>ui_pf_sleep_button_4_3_t</texture_t>
+				<texture_d>ui_pf_sleep_button_4_3_d</texture_d>
+				<texture_h>ui_pf_sleep_button_4_3_h</texture_h>
+			</send_button>
+			<cancel_button x="244" y="126" width="212" height="30" stretch="1">
+				<text align="c" vert_align="c" font="ui_font_pf_dialog_button" r="205" g="146" b="44">coop_pm_money_cancel</text>
+				<texture_e>ui_pf_sleep_button_4_3_e</texture_e>
+				<texture_t>ui_pf_sleep_button_4_3_t</texture_t>
+				<texture_d>ui_pf_sleep_button_4_3_d</texture_d>
+				<texture_h>ui_pf_sleep_button_4_3_h</texture_h>
+			</cancel_button>
+		</form>
+	</money_dialog>
+
+	<!-- COOP: med1 -- "Help": the window with the bandages and medkits (geometry of the rows is also in coop_pmenu.script: ROW_X, ROW_Y0, ROW_STEP, ROW_W, ROW_H) -->
+	<med_dialog x="0" y="0" width="1024" height="768">
+		<shade x="0" y="0" width="1024" height="768"/>
+		<form x="252" y="186" width="520" height="396" stretch="1">
+			<texture>ui\ui_pf_universal_dialog_4_3</texture>
+			<caption x="24" y="8" width="472" height="22">
+				<text align="c" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="146" b="44"/>
+			</caption>
+			<prompt x="24" y="34" width="472" height="26">
+				<text align="c" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="197" b="178"/>
+			</prompt>
+			<row_1 x="24" y="66" width="472" height="50">
+				<bg x="0" y="0" width="472" height="50" stretch="1">
+					<texture>ui_pf_sleep_button_4_3_e</texture>
+				</bg>
+				<sel x="0" y="0" width="472" height="50" stretch="1">
+					<texture>ui_pf_sleep_button_4_3_h</texture>
+				</sel>
+				<icon x="4" y="3" width="50" height="44" stretch="1"/>
+				<name x="64" y="0" width="330" height="50">
+					<text align="l" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="197" b="178"/>
+				</name>
+				<count x="398" y="0" width="64" height="50">
+					<text align="r" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="146" b="44"/>
+				</count>
+			</row_1>
+			<row_2 x="24" y="120" width="472" height="50">
+				<bg x="0" y="0" width="472" height="50" stretch="1">
+					<texture>ui_pf_sleep_button_4_3_e</texture>
+				</bg>
+				<sel x="0" y="0" width="472" height="50" stretch="1">
+					<texture>ui_pf_sleep_button_4_3_h</texture>
+				</sel>
+				<icon x="4" y="3" width="50" height="44" stretch="1"/>
+				<name x="64" y="0" width="330" height="50">
+					<text align="l" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="197" b="178"/>
+				</name>
+				<count x="398" y="0" width="64" height="50">
+					<text align="r" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="146" b="44"/>
+				</count>
+			</row_2>
+			<row_3 x="24" y="174" width="472" height="50">
+				<bg x="0" y="0" width="472" height="50" stretch="1">
+					<texture>ui_pf_sleep_button_4_3_e</texture>
+				</bg>
+				<sel x="0" y="0" width="472" height="50" stretch="1">
+					<texture>ui_pf_sleep_button_4_3_h</texture>
+				</sel>
+				<icon x="4" y="3" width="50" height="44" stretch="1"/>
+				<name x="64" y="0" width="330" height="50">
+					<text align="l" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="197" b="178"/>
+				</name>
+				<count x="398" y="0" width="64" height="50">
+					<text align="r" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="146" b="44"/>
+				</count>
+			</row_3>
+			<row_4 x="24" y="228" width="472" height="50">
+				<bg x="0" y="0" width="472" height="50" stretch="1">
+					<texture>ui_pf_sleep_button_4_3_e</texture>
+				</bg>
+				<sel x="0" y="0" width="472" height="50" stretch="1">
+					<texture>ui_pf_sleep_button_4_3_h</texture>
+				</sel>
+				<icon x="4" y="3" width="50" height="44" stretch="1"/>
+				<name x="64" y="0" width="330" height="50">
+					<text align="l" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="197" b="178"/>
+				</name>
+				<count x="398" y="0" width="64" height="50">
+					<text align="r" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="146" b="44"/>
+				</count>
+			</row_4>
+			<row_5 x="24" y="282" width="472" height="50">
+				<bg x="0" y="0" width="472" height="50" stretch="1">
+					<texture>ui_pf_sleep_button_4_3_e</texture>
+				</bg>
+				<sel x="0" y="0" width="472" height="50" stretch="1">
+					<texture>ui_pf_sleep_button_4_3_h</texture>
+				</sel>
+				<icon x="4" y="3" width="50" height="44" stretch="1"/>
+				<name x="64" y="0" width="330" height="50">
+					<text align="l" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="197" b="178"/>
+				</name>
+				<count x="398" y="0" width="64" height="50">
+					<text align="r" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="146" b="44"/>
+				</count>
+			</row_5>
+			<empty x="24" y="110" width="472" height="60">
+				<text align="c" vert_align="c" font="ui_font_pf_dialog_body" complex_mode="1" r="205" g="197" b="178"/>
+			</empty>
+			<apply_button x="24" y="346" width="232" height="30" stretch="1">
+				<text align="c" vert_align="c" font="ui_font_pf_dialog_button" r="205" g="146" b="44">coop_pm_med_apply</text>
+				<texture_e>ui_pf_sleep_button_4_3_e</texture_e>
+				<texture_t>ui_pf_sleep_button_4_3_t</texture_t>
+				<texture_d>ui_pf_sleep_button_4_3_d</texture_d>
+				<texture_h>ui_pf_sleep_button_4_3_h</texture_h>
+			</apply_button>
+			<cancel_button x="264" y="346" width="232" height="30" stretch="1">
+				<text align="c" vert_align="c" font="ui_font_pf_dialog_button" r="205" g="146" b="44">coop_pm_med_cancel</text>
+				<texture_e>ui_pf_sleep_button_4_3_e</texture_e>
+				<texture_t>ui_pf_sleep_button_4_3_t</texture_t>
+				<texture_d>ui_pf_sleep_button_4_3_d</texture_d>
+				<texture_h>ui_pf_sleep_button_4_3_h</texture_h>
+			</cancel_button>
+		</form>
+	</med_dialog>
+	<!-- COOP: swap1 -- "Give gear": the exchange window. Layout like the trade window of the game: the partner on the left, me on the right, my equipment in the middle.
+	     The cells (item boxes) are created in coop_swap.script from the templates c_bg / c_icon / c_cnt, the yellow frame under the cursor is "hover". -->
+	<swap_dialog x="0" y="0" width="1024" height="768">
+		<shade x="0" y="0" width="1024" height="768"/>
+		<frame_l x="10" y="62" width="354" height="664" stretch="1">
+			<texture>ui\ui_pf_universal_dialog_4_3</texture>
+		</frame_l>
+		<frame_m x="366" y="62" width="292" height="664" stretch="1">
+			<texture>ui\ui_pf_universal_dialog_4_3</texture>
+		</frame_m>
+		<frame_r x="660" y="62" width="354" height="664" stretch="1">
+			<texture>ui\ui_pf_universal_dialog_4_3</texture>
+		</frame_r>
+		<title x="262" y="20" width="500" height="30">
+			<text align="c" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="146" b="44"/>
+		</title>
+		<money_l x="22" y="70" width="330" height="24">
+			<text align="l" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="146" b="44"/>
+		</money_l>
+		<money_r x="672" y="70" width="330" height="24">
+			<text align="r" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="146" b="44"/>
+		</money_r>
+		<cap_off_l x="22" y="96" width="330" height="16">
+			<text align="l" vert_align="c" font="letterica16" r="205" g="197" b="178"/>
+		</cap_off_l>
+		<cap_off_r x="672" y="96" width="330" height="16">
+			<text align="l" vert_align="c" font="letterica16" r="205" g="197" b="178"/>
+		</cap_off_r>
+		<cap_bag_l x="22" y="322" width="330" height="16">
+			<text align="l" vert_align="c" font="letterica16" r="205" g="197" b="178"/>
+		</cap_bag_l>
+		<cap_bag_r x="672" y="322" width="330" height="16">
+			<text align="l" vert_align="c" font="letterica16" r="205" g="197" b="178"/>
+		</cap_bag_r>
+		<weight_l x="22" y="292" width="330" height="26">
+			<text align="l" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="197" b="178"/>
+		</weight_l>
+		<weight_r x="816" y="292" width="186" height="26">
+			<text align="l" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="197" b="178"/>
+		</weight_r>
+		<!-- COOP: swap2 -- "ready" marks of both sides -->
+		<ready_l x="122" y="292" width="230" height="26">
+			<text align="l" vert_align="c" font="letterica16" r="130" g="205" b="130"/>
+		</ready_l>
+		<ready_r x="886" y="292" width="116" height="26">
+			<text align="l" vert_align="c" font="letterica16" r="130" g="205" b="130"/>
+		</ready_r>
+		<hint1 x="372" y="500" width="280" height="22">
+			<text align="c" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="146" b="44"/>
+		</hint1>
+		<hint2 x="372" y="524" width="280" height="90">
+			<text align="c" vert_align="t" font="letterica16" complex_mode="1" r="205" g="197" b="178"/>
+		</hint2>
+		<scrollhint x="372" y="660" width="280" height="22">
+			<text align="c" vert_align="c" font="letterica16" r="150" g="150" b="150"/>
+		</scrollhint>
+		<c_bg x="0" y="0" width="33" height="41" stretch="1">
+			<texture>ui_pf_sleep_button_4_3_e</texture>
+		</c_bg>
+		<c_icon x="0" y="0" width="33" height="41" stretch="1"/>
+		<c_cnt x="0" y="0" width="33" height="41">
+			<text align="r" vert_align="b" font="letterica16" r="205" g="146" b="44"/>
+		</c_cnt>
+		<hover x="0" y="0" width="33" height="41" stretch="1">
+			<texture a="110">ui_pf_sleep_button_4_3_h</texture>
+		</hover>
+		<swap_button x="672" y="292" width="134" height="26" stretch="1">
+			<text align="c" vert_align="c" font="ui_font_pf_dialog_button" r="205" g="146" b="44">coop_sw_swap</text>
+			<texture_e>ui_pf_sleep_button_4_3_e</texture_e>
+			<texture_t>ui_pf_sleep_button_4_3_t</texture_t>
+			<texture_d>ui_pf_sleep_button_4_3_d</texture_d>
+			<texture_h>ui_pf_sleep_button_4_3_h</texture_h>
+		</swap_button>
+		<cancel_button x="412" y="690" width="200" height="30" stretch="1">
+			<text align="c" vert_align="c" font="ui_font_pf_dialog_button" r="205" g="146" b="44">coop_sw_cancel</text>
+			<texture_e>ui_pf_sleep_button_4_3_e</texture_e>
+			<texture_t>ui_pf_sleep_button_4_3_t</texture_t>
+			<texture_d>ui_pf_sleep_button_4_3_d</texture_d>
+			<texture_h>ui_pf_sleep_button_4_3_h</texture_h>
+		</cancel_button>
+	</swap_dialog>
+
+	<!-- COOP: swap1 -- the invitation: "<nick> offers you an exchange" -->
+	<swap_ask x="0" y="0" width="1024" height="768">
+		<shade x="0" y="0" width="1024" height="768"/>
+		<form x="252" y="250" width="520" height="190" stretch="1">
+			<texture>ui\ui_pf_universal_dialog_4_3</texture>
+			<caption x="24" y="10" width="472" height="22">
+				<text align="c" vert_align="c" font="ui_font_pf_dialog_body" r="205" g="146" b="44"/>
+			</caption>
+			<prompt x="24" y="44" width="472" height="76">
+				<text align="c" vert_align="c" font="ui_font_pf_dialog_body" complex_mode="1" r="205" g="197" b="178"/>
+			</prompt>
+			<yes_button x="24" y="140" width="232" height="30" stretch="1">
+				<text align="c" vert_align="c" font="ui_font_pf_dialog_button" r="205" g="146" b="44">coop_sw_yes</text>
+				<texture_e>ui_pf_sleep_button_4_3_e</texture_e>
+				<texture_t>ui_pf_sleep_button_4_3_t</texture_t>
+				<texture_d>ui_pf_sleep_button_4_3_d</texture_d>
+				<texture_h>ui_pf_sleep_button_4_3_h</texture_h>
+			</yes_button>
+			<no_button x="264" y="140" width="232" height="30" stretch="1">
+				<text align="c" vert_align="c" font="ui_font_pf_dialog_button" r="205" g="146" b="44">coop_sw_no</text>
+				<texture_e>ui_pf_sleep_button_4_3_e</texture_e>
+				<texture_t>ui_pf_sleep_button_4_3_t</texture_t>
+				<texture_d>ui_pf_sleep_button_4_3_d</texture_d>
+				<texture_h>ui_pf_sleep_button_4_3_h</texture_h>
+			</no_button>
+		</form>
+	</swap_ask>
+</w>

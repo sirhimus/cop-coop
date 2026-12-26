@@ -1,0 +1,542 @@
+-- COOP: generic host -> clients text channel (engine: level.coop_broadcast on the host, coop_net.on_message on every client).
+-- Message format: "<tag>|<payload>". Handlers are registered with register(tag, fn) when this script loads.
+local handlers = {}
+
+local function nlog(msg)
+    pcall(function()
+        local f = io.open(getFS():update_path("$logs$", "coop_lua.log"), "a")
+        if f then f:write(tostring(msg) .. "\n") f:close() end
+    end)
+end
+
+function register(tag, fn)
+    handlers[tag] = fn
+end
+
+-- called by the engine on every client when the host sends a message
+function on_message(msg)
+    local ok, err = pcall(function()
+        local tag, payload = string.match(msg, "^([^|]*)|?(.*)$")
+        local fn = handlers[tag]
+        if fn then fn(payload) end
+    end)
+    if not ok then nlog("[coop-net] handler error: " .. tostring(err)) end
+end
+
+-- client only: send a message to the host (arrives in on_client_message there)
+function send_host(tag, payload)
+    if level.coop_send_host then level.coop_send_host(tag .. "|" .. (payload or "")) end
+end
+
+local client_handlers = {}
+function register_client(tag, fn)
+    client_handlers[tag] = fn
+end
+
+-- called by the engine on the host when a client sends a message (actor_id = the client's player object id)
+function on_client_message(actor_id, msg)
+    local ok, err = pcall(function()
+        local tag, payload = string.match(msg, "^([^|]*)|?(.*)$")
+        local fn = client_handlers[tag]
+        if fn then fn(actor_id, payload) end
+    end)
+    if not ok then nlog("[coop-net] client handler error: " .. tostring(err)) end
+end
+
+-- host only: send a message to all clients
+function send(tag, payload)
+    if level.coop_broadcast then level.coop_broadcast(tag .. "|" .. (payload or "")) end
+end
+
+-- ---- stash map marks (clients): the host sends the full list of discovered stashes, we mirror it on our own map ----
+local STASH_TIER_MARKER = {
+    g = "pf_stash_green", c = "pf_stash_cyan", p = "pf_stash_purple", o = "pf_stash_orange", r = "pf_stash_red"
+}
+local STASH_SPOT_HINT = "pf_dynamic_stash_name"
+local stash_shown = {} -- box id -> marker type we set
+
+local function stash_remove(id, marker)
+    local n = 0
+    while n < 16 and level.map_has_object_spot(id, marker) ~= 0 do
+        level.map_remove_object_spot(id, marker)
+        n = n + 1
+    end
+end
+
+local function on_stash(payload)
+    if alife() ~= nil then return end -- the host has its own marks
+    local seen = {}
+    for id_s, t, eye in string.gmatch(payload, "(%d+),(%a),(%d);") do
+        local id = tonumber(id_s)
+        local base = STASH_TIER_MARKER[t]
+        if base then
+            local want = base .. (eye == "1" and "_eye" or "")
+            local other = base .. (eye == "1" and "" or "_eye")
+            seen[id] = want
+            if stash_shown[id] ~= want or level.map_has_object_spot(id, want) == 0 then
+                if level.map_has_object_spot(id, want) == 0 then
+                    level.map_add_object_spot_ser(id, want, STASH_SPOT_HINT)
+                end
+                stash_remove(id, other)
+                stash_shown[id] = want
+            end
+        end
+    end
+    for id, marker in pairs(stash_shown) do
+        if not seen[id] then
+            stash_remove(id, marker)
+            stash_shown[id] = nil
+        end
+    end
+end
+
+register("stash", on_stash)
+
+-- ---- stash boxes: what a client does with a box is replayed on the host (the stash manager lives there) ----
+register_client("boxtake", function(actor_id, payload)
+    local box_s, item_s = string.match(payload, "^(%d+),(%d+)$")
+    if not box_s then return end
+    local box = level.object_by_id(tonumber(box_s))
+    local item = level.object_by_id(tonumber(item_s))
+    if box and item then
+        -- COOP: stats2: the stash found by this client counts for this client (coop_stats compares the world counters before and after)
+        pcall(function() coop_stats.ctx_begin(actor_id) end)
+        local sok, serr = pcall(pf_dynamic_stashes.on_take_item_from_box, box, item)
+        pcall(function() coop_stats.ctx_end() end)
+        if not sok then error(serr, 0) end
+    end
+end)
+
+register_client("boxopen", function(actor_id, payload)
+    local box = level.object_by_id(tonumber(payload) or -1)
+    if box then
+        -- COOP: stats2: see boxtake
+        pcall(function() coop_stats.ctx_begin(actor_id) end)
+        local sok, serr = pcall(pf_dynamic_stashes.on_inventory_box_open, box)
+        pcall(function() coop_stats.ctx_end() end)
+        if not sok then error(serr, 0) end
+    end
+end)
+
+-- COOP: det1 -- the metal detector (hand_radio) for a client. The client asks (detreq), the host finds the nearest stash within 3 m of THAT player, makes the search ready and
+-- answers everybody with "<player id>|<box id>" (detbox, box id 0 = nothing near); the client with that id opens the box the normal way (the open sends "boxopen" to the host).
+-- The functions are in pf_dynamic_stashes.script (a file of Cord, apply_coop_patch.ps1 edit 52).
+register_client("detreq", function(actor_id, payload)
+    pcall(function() coop_stats.ctx_begin(actor_id) end)
+    local sok, serr = pcall(pf_dynamic_stashes.coop_on_detector_request, actor_id)
+    pcall(function() coop_stats.ctx_end() end)
+    if not sok then error(serr, 0) end
+end)
+register("detbox", function(payload) pf_dynamic_stashes.coop_on_detector_box(payload) end)
+
+-- ---- personal orders (lz_orders): the board of a client comes from the host, "accept" runs on the host ----
+-- host -> clients: a snapshot of the board (two parts) and a text for one player; the player key is inside the payload, every client reads only its own
+register("ordsnapa", function(payload) lz_orders.coop_on_snapshot("a", payload) end)
+register("ordsnapb", function(payload) lz_orders.coop_on_snapshot("b", payload) end)
+register("ordmsg", function(payload) lz_orders.coop_on_message(payload) end)
+-- host -> clients: the native tasks of one player (the client makes them itself); the player key is inside the payload
+register("ordtasks", function(payload) lz_orders.coop_on_tasks(payload) end)
+-- client -> host: the orders tab was opened / a slot was taken (the host finds the player by the actor id)
+register_client("ordreq", function(actor_id, payload) lz_orders.coop_on_request(actor_id) end)
+register_client("ordacc", function(actor_id, payload) lz_orders.coop_on_accept(actor_id, payload) end)
+-- client -> host: the use key at a dropbox (payload = the object id of the box the client looks at); the host delivers the order of that player
+register_client("ordput", function(actor_id, payload) lz_orders.coop_on_deliver(actor_id, payload) end)
+-- ---- shared radio beacons (lz_nm_beacons): the list comes from the host; a client asks for the list and asks the host to rename or destroy a beacon ----
+register("bcnlist", function(payload) lz_nm_beacons.coop_on_list(payload) end)
+register("bcnmsg", function(payload) lz_nm_beacons.coop_on_message(payload) end)
+register_client("bcnreq", function(actor_id, payload) lz_nm_beacons.coop_on_list_request(actor_id) end)
+register_client("bcnren", function(actor_id, payload) lz_nm_beacons.coop_on_rename(actor_id, payload) end)
+register_client("bcndel", function(actor_id, payload) lz_nm_beacons.coop_on_destroy(actor_id, payload) end)
+-- shared radio beacons, step 2: a client places a beacon (the host creates it and asks the client for the name), a text for ONE player
+register("bcnname", function(payload) lz_nm_beacons.coop_on_name_request(payload) end)
+register("bcnto", function(payload) lz_nm_beacons.coop_on_message_to(payload) end)
+register_client("bcnput", function(actor_id, payload) lz_nm_beacons.coop_on_place(actor_id, payload) end)
+register_client("bcnok", function(actor_id, payload) lz_nm_beacons.coop_on_confirm(actor_id, payload) end)
+register_client("bcncancel", function(actor_id, payload) lz_nm_beacons.coop_on_cancel(actor_id, payload) end)
+-- shared radio beacons, step 3: the group journey (the host asks every player "can you go?", then sends the landings; every player moves itself)
+register("bcnmsgn", function(payload) lz_nm_beacons.coop_on_message_n(payload) end)
+register("bcntp", function(payload) lz_nm_beacons.coop_on_trip_prepare(payload) end)
+register("bcntg", function(payload) lz_nm_beacons.coop_on_trip_go(payload) end)
+register_client("bcntrip", function(actor_id, payload) lz_nm_beacons.coop_on_travel_request(actor_id, payload) end)
+register_client("bcnrdy", function(actor_id, payload) lz_nm_beacons.coop_on_trip_ready(actor_id, payload) end)
+-- shared radio beacons, step 3b: the host tells the clients how long the cooldown of the journey is
+register("bcncd", function(payload) lz_nm_beacons.coop_on_cooldown(payload) end)
+-- shared radio beacons, step 3c: a client tells the host the new condition of its equipment after a journey
+register_client("bcnwear", function(actor_id, payload) lz_nm_beacons.coop_on_wear(actor_id, payload) end)
+-- COOP: the journey window on every machine (step W1b): the host sends the route, the progress and the event, a client sends the choice of the starter of the journey
+register("bcnwo", function(payload) pf_travel.coop_on_window_open(payload) end)
+register("bcnwr", function(payload) pf_travel.coop_on_window_route(payload) end)
+register("bcnwp", function(payload) pf_travel.coop_on_window_progress(payload) end)
+register("bcnwe", function(payload) pf_travel.coop_on_window_event(payload) end)
+register("bcnwc", function(payload) pf_travel.coop_on_window_close(payload) end)
+register_client("bcnwa", function(actor_id, payload) pf_travel.coop_on_window_action(actor_id, payload) end)
+-- COOP: a journey by car driven by a CLIENT (edit 39 of the patcher): the host asks the machine of the driver to search the route (cagq), the driver answers (cagr) and sends the points (cagp)
+register("cagq", function(payload) pf_travel.coop_on_agent_request(payload) end)
+register_client("cagr", function(actor_id, payload) pf_travel.coop_on_agent_reply(actor_id, payload) end)
+register_client("cagp", function(actor_id, payload) pf_travel.coop_on_agent_points(actor_id, payload) end)
+
+-- ---- news tips (e.g. "stash discovered") shown on every client ----
+register("tip", function(payload)
+    if alife() ~= nil or not db.actor then return end
+    -- COOP: bunkB2-tip -- "<text id>|<sender>" ("-" = no sender icon); a plain text id is a stash tip as before
+    local id, snd = string.match(payload or "", "^([^|]+)|(.*)$")
+    if id == nil then id, snd = payload, "pf_stash" end
+    if snd == "-" or snd == "" then snd = nil end
+    news_manager.send_tip(db.actor, id, nil, snd, nil, nil)
+end)
+
+-- ---- COOP: npcspot1 -- the map icons of NPC (trader, mechanic, medic, quest NPC, guide) are added by scripts on the HOST only; the host lists them, the clients put them on their own map ----
+-- host -> clients: "npcspot|<id>,<mask>;..." (mask = digits of NPC_SPOTS). A client adds an icon only for an NPC that is online for it, and drops what the host no longer has.
+local NPC_SPOTS = {
+    "ui_pda2_trader_location", "ui_pda2_mechanic_location", "ui_pda2_medic_location", "ui_pda2_quest_npc_location", "ui_pda2_scout_location"
+}
+local NPC_SPOT_HINTS = {
+    "st_ui_pda_legend_trader", "st_ui_pda_legend_mechanic", "st_ui_pda_legend_medic", "st_ui_pda_legend_vip", "st_ui_pda_legend_scout"
+}
+local npcspot_next = 0
+local npcspot_last = nil
+local npcspot_last_t = 0
+
+function npcspot_host_tick()
+    if alife() == nil then return end
+    local now = time_global()
+    if now < npcspot_next then return end
+    npcspot_next = now + 1500
+    local parts = {}
+    for id, _ in pairs(db.storage) do
+        if type(id) == "number" then
+            local mask = ""
+            for i = 1, #NPC_SPOTS do
+                if level.map_has_object_spot(id, NPC_SPOTS[i]) ~= 0 then mask = mask .. tostring(i) end
+            end
+            if mask ~= "" then parts[#parts + 1] = tostring(id) .. "," .. mask .. ";" end
+        end
+    end
+    table.sort(parts)
+    local s = table.concat(parts)
+    if s ~= npcspot_last or now - npcspot_last_t > 5000 then
+        npcspot_last = s
+        npcspot_last_t = now
+        send("npcspot", s)
+    end
+end
+
+local npcspot_want = {} -- client: id -> mask
+local npcspot_shown = {} -- client: id -> { [spot index] = true } (what this client added)
+local npcspot_client_next = 0
+
+register("npcspot", function(payload)
+    if alife() ~= nil then return end
+    local want = {}
+    for id_s, mask in string.gmatch(payload, "(%d+),(%d+);") do want[tonumber(id_s)] = mask end
+    npcspot_want = want
+    npcspot_client_next = 0
+end)
+
+local function npcspot_remove(id, i)
+    local n = 0
+    while n < 16 and level.map_has_object_spot(id, NPC_SPOTS[i]) ~= 0 do
+        level.map_remove_object_spot(id, NPC_SPOTS[i])
+        n = n + 1
+    end
+end
+
+function npcspot_client_tick()
+    if alife() ~= nil then return end
+    local now = time_global()
+    if now < npcspot_client_next then return end
+    npcspot_client_next = now + 1500
+    for id, mask in pairs(npcspot_want) do
+        if level.object_by_id(id) ~= nil then
+            local shown = npcspot_shown[id] or {}
+            for i = 1, #NPC_SPOTS do
+                if string.find(mask, tostring(i), 1, true) ~= nil and level.map_has_object_spot(id, NPC_SPOTS[i]) == 0 then
+                    level.map_add_object_spot(id, NPC_SPOTS[i], NPC_SPOT_HINTS[i])
+                    shown[i] = true
+                end
+            end
+            npcspot_shown[id] = shown
+        end
+    end
+    for id, shown in pairs(npcspot_shown) do
+        local mask = npcspot_want[id] or ""
+        for i, _ in pairs(shown) do
+            if string.find(mask, tostring(i), 1, true) == nil then
+                npcspot_remove(id, i)
+                shown[i] = nil
+            end
+        end
+        if next(shown) == nil then npcspot_shown[id] = nil end
+    end
+end
+
+-- COOP: talk17 (Nimble car tip). Nimble sells the position of a car; the red mark on the car is put by pf_yanov_nimble_dialog.script on the HOST map only.
+-- The host tells this script (nimble_mark / nimble_unmark, three one-line hooks in the Nimble script, apply_coop_patch.ps1 edit 56); every 5 s (and at each change)
+-- the host sends the whole list over the channel "nimblemk": "<level>@<id>,<spot type>,<hint>,<x>,<y>,<z>;...". A client puts the marks by the COORDINATES of the car
+-- (a mark of an object works only while the object is online on that machine, the car is usually far away). A mark that the host does not refresh for 15 s is dropped
+-- (a loaded save, a car that is gone). The tip is for everybody, as the orders of the Zverobay.
+local nm_marks = {}   -- host: "<id>|<type>" -> { id, t, h, x, y, z, seen }
+local nm_sent = nil
+local nm_sent_t = 0
+
+local function nm_position(id)
+    local pos = nil
+    pcall(function()
+        local o = level.object_by_id(id)
+        if o ~= nil then pos = o:position() end
+    end)
+    if pos == nil then
+        pcall(function()
+            local sim = alife()
+            local so = sim ~= nil and sim:object(id) or nil
+            if so ~= nil then pos = so.position end
+        end)
+    end
+    return pos
+end
+
+-- host: the mark of the car <object_id> exists on the host map (called by the Nimble script every tick while the mark is wanted)
+function nimble_mark(object_id, marker_type, hint)
+    if alife() == nil then return end
+    local key = tostring(object_id) .. "|" .. tostring(marker_type)
+    local pos = nm_position(object_id)
+    if pos == nil then return end
+    local now = time_global()
+    local rec = nm_marks[key]
+    if rec == nil then
+        nm_marks[key] = { id = object_id, t = tostring(marker_type), h = tostring(hint or ""), x = pos.x, y = pos.y, z = pos.z, seen = now }
+        nlog("[coop-nimble] mark of the car " .. tostring(object_id) .. " (" .. tostring(marker_type) .. ") is shared")
+        return
+    end
+    rec.seen = now
+    local dx, dy, dz = pos.x - rec.x, pos.y - rec.y, pos.z - rec.z
+    if dx * dx + dy * dy + dz * dz > 9 then rec.x, rec.y, rec.z = pos.x, pos.y, pos.z end
+end
+
+-- host: the mark of the car is gone from the host map
+function nimble_unmark(object_id, marker_type)
+    if alife() == nil then return end
+    local key = tostring(object_id) .. "|" .. tostring(marker_type)
+    if nm_marks[key] ~= nil then
+        nm_marks[key] = nil
+        nlog("[coop-nimble] mark of the car " .. tostring(object_id) .. " (" .. tostring(marker_type) .. ") is removed for everybody")
+    end
+end
+
+-- host: true when ANY living player (the host included) is within radius_sqr (3D) of the point; the Nimble script clears the mark by it
+function nimble_player_near(pos, radius_sqr)
+    if alife() == nil or pos == nil then return false end
+    local near = false
+    pcall(function()
+        for _, o in pairs(coop_actor.players()) do
+            if o:alive() then
+                local d = pos:distance_to(o:position())
+                if d * d <= radius_sqr then near = true end
+            end
+        end
+    end)
+    return near
+end
+
+-- host: called from update_vehicle_sales (every 0.5 s)
+function nimble_tick()
+    if alife() == nil then return end
+    local now = time_global()
+    local parts = {}
+    for key, r in pairs(nm_marks) do
+        if now - r.seen > 15000 then
+            nm_marks[key] = nil
+        else
+            parts[#parts + 1] = string.format("%d,%s,%s,%.1f,%.1f,%.1f;", r.id, r.t, r.h, r.x, r.y, r.z)
+        end
+    end
+    table.sort(parts)
+    local s = tostring(level.name()) .. "@" .. table.concat(parts)
+    if s ~= nm_sent or (#parts > 0 and now - nm_sent_t > 5000) then
+        nm_sent = s
+        nm_sent_t = now
+        send("nimblemk", s)
+    end
+end
+
+local nm_client = {}  -- client: "<id>|<type>" -> { spot, t, x, y, z }
+
+local function nm_client_drop(rec)
+    pcall(function() level.map_remove_user_spot(rec.t, rec.spot) end)
+end
+
+local function on_nimblemk(payload)
+    if alife() ~= nil then return end -- the host has its own marks
+    if not (level.map_add_user_spot and level.map_remove_user_spot and level.map_has_user_spot) then return end
+    local lvl, list = string.match(payload or "", "^([^@]*)@(.*)$")
+    if not lvl then return end
+    local want = {}
+    for id_s, t, h, x, y, z in string.gmatch(list, "(%d+),([%w_]+),([%w_]*),([%-%d%.]+),([%-%d%.]+),([%-%d%.]+);") do
+        want[id_s .. "|" .. t] = { t = t, h = h, x = tonumber(x), y = tonumber(y), z = tonumber(z) }
+    end
+    for key, rec in pairs(nm_client) do
+        local w = want[key]
+        local keep = false
+        if w ~= nil then
+            pcall(function()
+                local v = level.map_has_user_spot(rec.t, rec.spot)
+                local alive = (v == true) or (type(v) == "number" and v ~= 0)
+                local dx, dy, dz = w.x - rec.x, w.y - rec.y, w.z - rec.z
+                keep = alive and (dx * dx + dy * dy + dz * dz <= 9)
+            end)
+        end
+        if not keep then
+            nm_client_drop(rec)
+            nm_client[key] = nil
+            nlog("[coop-nimble] client: mark " .. key .. " removed")
+        end
+    end
+    for key, w in pairs(want) do
+        if nm_client[key] == nil then
+            local ok, spot = pcall(function() return level.map_add_user_spot(w.t, lvl, w.x, w.y, w.z, w.h) end)
+            if ok and spot and spot ~= 65535 then
+                nm_client[key] = { spot = spot, t = w.t, x = w.x, y = w.y, z = w.z }
+                nlog("[coop-nimble] client: mark " .. key .. " put by the coordinates")
+            else
+                nlog("[coop-nimble] client: mark " .. key .. " FAILED (" .. tostring(ok) .. ", " .. tostring(spot) .. ")")
+            end
+        end
+    end
+end
+
+register("nimblemk", on_nimblemk)
+
+-- COOP: bunkB1 (shared marks) -- persistent map marks by COORDINATES for all players. A script of Cord puts its mark with level.map_add_object_spot_ser on the map of the machine where it runs
+-- (the host); a client has no A-Life and a mark bound to an object is actual there only while the object is online. The host publishes the list with smark_put / smark_del; at each change
+-- and every 5 s the whole list goes over the channel "smarks": "<level>@<key>,<spot type>,<hint id>,<color r:g:b:a or ->,<x>,<y>,<z>;..." and a client keeps the same marks by the coordinates
+-- (a mark that is not in the list any more is removed). The first user: the anomaly groups sold by Novikov (coop_talk.scan_group_marks).
+local sm_marks = {}   -- host: key -> { t, hk, col, x, y, z }
+local sm_sent = nil
+local sm_sent_t = 0
+
+function smark_has(key)
+    return sm_marks[key] ~= nil
+end
+
+function smark_put(key, spot_type, hint_id, color, pos)
+    if alife() == nil or pos == nil then return end
+    if not (string.match(tostring(key), "^[%w_]+$") and string.match(tostring(spot_type), "^[%w_]+$")
+        and string.match(tostring(hint_id), "^[%w_]*$") and string.match(tostring(color), "^[%d:%-]+$")) then
+        nlog("[coop-smark] bad mark ignored: " .. tostring(key) .. " / " .. tostring(spot_type) .. " / " .. tostring(hint_id) .. " / " .. tostring(color))
+        return
+    end
+    sm_marks[key] = { t = spot_type, hk = hint_id, col = color, x = pos.x, y = pos.y, z = pos.z }
+    nlog("[coop-smark] mark " .. tostring(key) .. " (" .. tostring(spot_type) .. ") is shared with the clients")
+end
+
+function smark_del(key)
+    if sm_marks[key] ~= nil then
+        sm_marks[key] = nil
+        nlog("[coop-smark] mark " .. tostring(key) .. " is removed for everybody")
+    end
+end
+
+-- host: every frame from coop_talk.host_tick (cheap: the string is built only when 1 s has passed)
+local sm_next = 0
+function smark_host_tick()
+    if alife() == nil then return end
+    local now = time_global()
+    if now < sm_next then return end
+    sm_next = now + 1000
+    local parts = {}
+    for key, r in pairs(sm_marks) do
+        parts[#parts + 1] = string.format("%s,%s,%s,%s,%.1f,%.1f,%.1f;", key, r.t, r.hk, r.col, r.x, r.y, r.z)
+    end
+    table.sort(parts)
+    local s = tostring(level.name()) .. "@" .. table.concat(parts)
+    if s ~= sm_sent or (#parts > 0 and now - sm_sent_t > 5000) then
+        sm_sent = s
+        sm_sent_t = now
+        send("smarks", s)
+    end
+end
+
+local sm_client = {}  -- client: key -> { spot, t, x, y, z }
+
+local function sm_hint(hint_id, color)
+    local text = hint_id
+    pcall(function() text = game.translate_string(hint_id) end)
+    if color ~= nil and color ~= "-" then
+        local c = string.gsub(color, ":", ",")
+        text = "%c[" .. c .. "]" .. text .. "%c[default]"
+    end
+    return text
+end
+
+local function on_smarks(payload)
+    if alife() ~= nil then return end -- the host has its own marks
+    if not (level.map_add_user_spot and level.map_remove_user_spot and level.map_has_user_spot) then return end
+    local lvl, list = string.match(payload or "", "^([^@]*)@(.*)$")
+    if not lvl then return end
+    local want = {}
+    for key, t, hk, col, x, y, z in string.gmatch(list, "([%w_]+),([%w_]+),([%w_]*),([%d:%-]+),([%-%d%.]+),([%-%d%.]+),([%-%d%.]+);") do
+        want[key] = { t = t, hk = hk, col = col, x = tonumber(x), y = tonumber(y), z = tonumber(z) }
+    end
+    for key, rec in pairs(sm_client) do
+        local w = want[key]
+        local keep = false
+        if w ~= nil and w.t == rec.t then
+            pcall(function()
+                local v = level.map_has_user_spot(rec.t, rec.spot)
+                local alive = (v == true) or (type(v) == "number" and v ~= 0)
+                local dx, dy, dz = w.x - rec.x, w.y - rec.y, w.z - rec.z
+                keep = alive and (dx * dx + dy * dy + dz * dz <= 1)
+            end)
+        end
+        if not keep then
+            pcall(function() level.map_remove_user_spot(rec.t, rec.spot) end)
+            sm_client[key] = nil
+            nlog("[coop-smark] client: mark " .. key .. " removed")
+        end
+    end
+    for key, w in pairs(want) do
+        if sm_client[key] == nil then
+            local ok, spot = pcall(function() return level.map_add_user_spot(w.t, lvl, w.x, w.y, w.z, sm_hint(w.hk, w.col)) end)
+            if ok and spot and spot ~= 65535 then
+                sm_client[key] = { spot = spot, t = w.t, x = w.x, y = w.y, z = w.z }
+                nlog("[coop-smark] client: mark " .. key .. " put by the coordinates")
+            else
+                nlog("[coop-smark] client: mark " .. key .. " FAILED (" .. tostring(ok) .. ", " .. tostring(spot) .. ")")
+            end
+        end
+    end
+end
+
+register("smarks", on_smarks)
+
+-- ---- COOP: tph1 -- development command "tph" (console): a client moves to the host. The engine calls tph() on the machine where the command is typed; a client asks the host,
+-- the host answers with its position (the player key is inside the payload, only that client acts), the client moves ITSELF (set_actor_position on its local hero).
+-- On the host (or in a solo game) the command only prints a line.
+function tph()
+    local me = db.actor
+    if me == nil then return end
+    if OnServer() then
+        printf("%s", "[coop-tph] you are the host (or a solo game): nothing to do")
+        return
+    end
+    nlog("[coop-tph] client: asks the host for its position")
+    send_host("tphreq", "")
+end
+
+register_client("tphreq", function(actor_id, payload)
+    local h = db.actor
+    if h == nil then return end
+    local ok, p, d = pcall(function() return h:position(), h:direction() end)
+    if not ok or p == nil or d == nil then return end
+    local x, y, z = p.x - d.x * 1.5, p.y + 0.3, p.z - d.z * 1.5 -- 1.5 m behind the host, 0.3 m up
+    nlog(string.format("[coop-tph] host: the player %s is sent to %.1f %.1f %.1f", tostring(actor_id), x, y, z))
+    send("tphpos", string.format("%s|%.3f|%.3f|%.3f", tostring(actor_id), x, y, z))
+end)
+
+register("tphpos", function(payload)
+    local id, x, y, z = string.match(payload, "^(%d+)|([^|]+)|([^|]+)|([^|]+)$")
+    local me = db.actor
+    if id == nil or me == nil or tonumber(id) ~= me:id() then return end
+    me:set_actor_position(vector():set(tonumber(x), tonumber(y), tonumber(z)))
+    nlog("[coop-tph] client: moved to the host")
+end)

@@ -1,0 +1,353 @@
+-- COOP: bench2. The workbench of Kord for clients: repair, craft, upgrades, disassembly.
+--  * client: the window runs here. "alife" is shadowed inside the workbench modules (positions, owners and the storage boxes are read from
+--    the local objects). Every action is checked here and becomes a request "wbact <op>;<bench>;<...>".
+--  * host: runs Kord's own function in the name of that player (db.actor is a stand-in, as for cooking); the materials are checked and spent
+--    by the host only. The new condition goes to every machine (level.coop_item_condition), the upgrades by coop_talk.upgrade_sync.
+--  * picking the bench up, placing and moving it: coop_furn.
+
+local TAG_REQ, TAG_RES, TAG_KEY = "wbact", "wbres", "wbkey"
+local BENCH = "pf_hf_workbench_dev"
+local MAX_DIST = 5
+local REQ_MIN_MS = 250
+
+local function L(text)
+    pcall(function() log(text) end)
+    pcall(function()
+        local f = io.open(getFS():update_path("$logs$", "coop_lua.log"), "a")
+        if f then f:write(text .. "\n") f:close() end
+    end)
+end
+
+-- ---------------------------------------------------------------- host
+local last_req = {}
+
+-- used: the ids of the things the action of Kord has consumed (his window waits until they are gone)
+local function answer(actor_id, ok, message, used)
+    local ids = type(used) == "table" and table.concat(used, ".") or ""
+    coop_net.send(TAG_RES, tostring(actor_id) .. "," .. (ok and "1" or "0") .. "," .. tostring(message) .. "," .. ids)
+end
+
+local function owned(actor_id, item_id)
+    local item = item_id and level.object_by_id(item_id)
+    if item and item:parent() and item:parent():id() == actor_id then return item end
+    return nil
+end
+
+-- the wear of the things of a client is known to his machine
+local function take_condition(item_id, cond)
+    level.coop_item_condition(item_id, math.min(1000000, cond) / 1000000)
+end
+
+local function as_player(real, fn)
+    local proxy = coop_cook.stand_in(real, db.actor:level_vertex_id(), db.actor:game_vertex_id())
+    local saved = db.actor
+    db.actor = proxy
+    local ok, a, b, c = xpcall(fn, debug.traceback)
+    db.actor = saved
+    return ok, a, b, c
+end
+
+local ops = {}
+
+-- rep;bench;item;condition
+function ops.rep(actor_id, real, bench_id, rest)
+    local item_s, cond_s = string.match(rest, "^(%d+);(%d+)$")
+    local item_id, cond = tonumber(item_s), tonumber(cond_s)
+    if not cond or not owned(actor_id, item_id) then return false, "pf_hf_no_selection" end
+    take_condition(item_id, cond)
+    local ok, done, message, used = as_player(real, function() return pf_hf_workbench_repair.repair(item_id, bench_id) end)
+    if not ok then return nil, done end
+    if done then level.coop_item_condition(item_id, level.object_by_id(item_id):condition()) end
+    return done, message, used
+end
+
+-- craft;bench;output;absolute
+function ops.craft(actor_id, real, bench_id, rest)
+    local output, absolute = string.match(rest, "^([%w_]+);([%w_]*)$")
+    if not output then return false, "pf_hf_craft_failed" end
+    if absolute == "" then absolute = nil end
+    local ok, done, message, used = as_player(real, function() return pf_hf_workbench_craft.craft(output, bench_id, absolute) end)
+    if not ok then return nil, done end
+    return done, message, used
+end
+
+-- up;bench;item;upgrade;condition
+function ops.up(actor_id, real, bench_id, rest)
+    local item_s, node, cond_s = string.match(rest, "^(%d+);([%w_]+);(%d+)$")
+    local item_id, cond = tonumber(item_s), tonumber(cond_s)
+    local item = node and owned(actor_id, item_id)
+    if not item then return false, "pf_hf_no_selection" end
+    take_condition(item_id, cond)
+    local ok, done, message, used = as_player(real, function() return pf_hf_workbench_upgrade.install(item, node, bench_id) end)
+    if not ok then return nil, done end
+    if done then coop_talk.upgrade_sync(item_id) end
+    return done, message, used
+end
+
+-- dis;bench;item;condition;rewards the player was shown
+function ops.dis(actor_id, real, bench_id, rest)
+    local item_s, cond_s, shown = string.match(rest, "^(%d+);(%d+);(.*)$")
+    local item_id, cond = tonumber(item_s), tonumber(cond_s)
+    if not cond or not owned(actor_id, item_id) then return false, "pf_hf_disassemble_unavailable" end
+    take_condition(item_id, cond)
+    -- the recovered upgrades are remembered in the pstor of the player: that is on his machine
+    local keys = {}
+    local module = pf_hf_workbench_disassemble
+    module.xr_logic = { pstor_store = function(_, key, value) keys[#keys + 1] = key .. ";" .. tostring(value) end }
+    local ok, done, message, used = as_player(real, function()
+        local plan = module.preview(item_id)
+        if not plan then return false, "pf_hf_disassemble_unavailable" end
+        if string.match(plan.signature, "|(.*)$") ~= (string.match(shown, "|(.*)$")) then return false, "pf_hf_disassemble_changed" end
+        return module.disassemble(item_id, plan.signature)
+    end)
+    rawset(module, "xr_logic", nil)
+    if not ok then return nil, done end
+    if done then
+        for _, pair in ipairs(keys) do coop_net.send(TAG_KEY, actor_id .. ";" .. pair) end
+    end
+    return done, message, used
+end
+
+local function host_on_act(actor_id, payload)
+    actor_id = tonumber(actor_id)
+    local op, bench_s, rest = string.match(payload or "", "^(%a+);(%d+);(.*)$")
+    local bench_id = tonumber(bench_s)
+    if not actor_id or not bench_id or not ops[op] or not db.actor then return end
+    local t = time_global()
+    if last_req[actor_id] and t - last_req[actor_id] < REQ_MIN_MS - 100 then return end
+    last_req[actor_id] = t
+    local real = level.object_by_id(actor_id)
+    local bench = level.object_by_id(bench_id)
+    if not real or not real:alive() or not bench or bench:section() ~= BENCH or
+        real:position():distance_to(bench:position()) > MAX_DIST then
+        answer(actor_id, false, "pf_hf_no_selection")
+        return
+    end
+    local done, message, used = ops[op](actor_id, real, bench_id, rest)
+    if done == nil then
+        L("! [coop-bench] host: " .. op .. " failed: " .. tostring(message))
+        answer(actor_id, false, "pf_hf_no_selection")
+        return
+    end
+    L("[coop-bench] host: player " .. actor_id .. " " .. op .. " " .. rest .. " -> " .. tostring(done) .. " " .. tostring(message))
+    answer(actor_id, done, message, used)
+end
+
+-- ---------------------------------------------------------------- client
+local window -- the window of the workbench
+local waiting_since, last_ok, last_message
+local sent_at = -100000
+
+local function server_like(object)
+    local parent = object:parent()
+    local angle = vector():set(0, 0, 0)
+    pcall(function() angle = object:get_editor_rotation() end)
+    return {
+        id = object:id(),
+        parent_id = parent and parent:id() or 65535,
+        position = object:position(),
+        angle = angle,
+        section_name = function() return object:section() end,
+        name = function() return object:name() end,
+    }
+end
+
+-- the code of Kord walks the whole A-Life to find the storage boxes (and the bench): the walk over all local ids is done once in 3 s
+local listed, listed_at = {}, -100000
+
+local function wanted(section)
+    if section == "lz_nm_backpack_box" or section == BENCH then return true end
+    local ok, entry = pcall(pf_hf_furniture.definition, section)
+    return ok and entry ~= nil and entry.kind == "stash" and entry.object == section
+end
+
+local function listed_ids()
+    if time_global() - listed_at < 3000 then return listed end
+    listed_at, listed = time_global(), {}
+    for id = 1, 65534 do
+        local object = level.object_by_id(id)
+        if object and wanted(object:section()) then listed[#listed + 1] = id end
+    end
+    return listed
+end
+
+-- what the code of Kord asks the A-Life about, answered from the local objects
+local client_sim = {
+    object = function(_, id)
+        local object = level.object_by_id(id)
+        return object and server_like(object) or nil
+    end,
+    objects = function()
+        local ids, i = listed_ids(), 0
+        return function()
+            while i < #ids do
+                i = i + 1
+                local id = ids[i]
+                local object = level.object_by_id(id)
+                if object then return id, server_like(object) end
+            end
+        end
+    end,
+    release = function() end,
+    create = function() return nil end,
+}
+
+local function request(op, bench_id, rest)
+    local t = time_global()
+    if t - sent_at >= REQ_MIN_MS then
+        sent_at = t
+        coop_net.send_host(TAG_REQ, op .. ";" .. bench_id .. ";" .. rest)
+        return false, "..." -- the answer of the host writes the status
+    end
+    return false, " " -- pressed again too soon: nothing was sent
+end
+
+local function wear(item)
+    return math.floor(math.max(0, math.min(1, item:condition())) * 1000000 + 0.5)
+end
+
+local function client_repair(id, bench_id)
+    local repair = pf_hf_workbench_repair
+    local target = repair.find_owned_target(id)
+    if not target then return false, "pf_hf_no_selection" end
+    if target:condition() >= 0.9999 then return false, "pf_hf_full" end
+    local _, needed = repair.recipe(target)
+    if not needed then return false, "pf_hf_no_selection" end
+    local counts = repair.owned_materials(bench_id)
+    for section, amount in pairs(needed) do
+        if (counts[section] or 0) < amount then return false, "pf_hf_need_materials" end
+    end
+    return request("rep", bench_id, id .. ";" .. wear(target))
+end
+
+local function client_craft(output, bench_id, absolute)
+    local craft = pf_hf_workbench_craft
+    if not craft.recipe(output) then return false, "pf_hf_craft_failed" end
+    if not craft.is_unlocked(output) then return false, "pf_hf_craft_recipe_locked" end
+    if not craft.can_craft(output, bench_id, nil, absolute) then return false, "pf_hf_need_materials" end
+    return request("craft", bench_id, output .. ";" .. (absolute or ""))
+end
+
+local function client_install(item, node_id, bench_id)
+    if not item then return false, "pf_hf_no_selection" end
+    local upgrade = pf_hf_workbench_upgrade
+    local graph = upgrade.tree(item)
+    local node = graph and graph.nodes[node_id]
+    if not node then return false, "pf_hf_upgrade_unavailable" end
+    pf_hf_workbench_materials.refresh(bench_id)
+    local current = upgrade.state(item, node, graph, nil, bench_id)
+    if current ~= "available" then return false, "pf_hf_upgrade_state_" .. current end
+    return request("up", bench_id, item:id() .. ";" .. node_id .. ";" .. wear(item))
+end
+
+local function client_disassemble(id, signature)
+    local module = pf_hf_workbench_disassemble
+    local plan = module.preview(id)
+    if not plan then return false, "pf_hf_disassemble_unavailable" end
+    if plan.signature ~= signature then return false, "pf_hf_disassemble_changed" end
+    local bench_id = window and window.bench_id
+    if not bench_id then return false, "pf_hf_disassemble_unavailable" end
+    return request("dis", bench_id, id .. ";" .. wear(level.object_by_id(id)) .. ";" .. signature)
+end
+
+local function client_on_key(payload)
+    if not db.actor then return end
+    local who, key, value = string.match(payload or "", "^(%d+);([%w_]+);([%w_]+)$")
+    if tonumber(who) ~= db.actor:id() then return end
+    xr_logic.pstor_store(db.actor, key, value)
+end
+
+local function client_refresh()
+    local ok, err = pcall(function()
+        if not window or not window.bench_id or not window:IsShown() then return end
+        window:Refresh()
+        window:SetTransactionStatus(last_ok, last_message)
+    end)
+    if not ok then L("[coop-bench] client: window refresh error: " .. tostring(err)) end
+end
+
+local function client_on_result(payload)
+    if not db.actor then return end
+    local who, ok, message, list = string.match(payload or "", "^(%d+),([01]),([%w_]+),([%d%.]*)$")
+    if tonumber(who) ~= db.actor:id() then return end
+    L("[coop-bench] client: the host answered " .. ok .. " " .. message .. " used " .. list)
+    last_ok, last_message = ok == "1", message
+    local used = {}
+    for id in string.gmatch(list, "%d+") do used[#used + 1] = tonumber(id) end
+    local queued = false
+    local good, err = pcall(function()
+        if not window or not window.bench_id or not window:IsShown() then return end
+        -- as in solo: the window of Kord waits until the consumed things are gone and redraws once
+        if last_ok and #used > 0 then
+            window:QueueInventoryRefresh(true, last_message, used)
+            queued, waiting_since = true, time_global()
+        end
+        window:SetTransactionStatus(last_ok, last_message)
+    end)
+    if not good then L("[coop-bench] client: window error: " .. tostring(err)) end
+    if not queued then
+        client_refresh()
+        if last_ok then pcall(function() pf_workshop_action_sound.play() end) end
+    end
+end
+
+-- ---------------------------------------------------------------- entry point (called every frame)
+local role, failed
+
+local function install()
+    if alife() ~= nil then
+        coop_net.register_client(TAG_REQ, host_on_act)
+        -- the workbench module of Kord remembers its own things in the pstor of db.actor: a stand-in has none
+        local real = xr_logic
+        pf_hf_workbench.xr_logic = {
+            pstor_store = function(...) pcall(real.pstor_store, ...) end,
+            pstor_retrieve = function(actor, key, default)
+                local ok, value = pcall(real.pstor_retrieve, actor, key, default)
+                if ok then return value end
+                return default
+            end,
+        }
+        role = "host"
+    else
+        local sim = function() return client_sim end
+        lz_nm_core.alife = sim
+        ui_pf_hf_workbench.alife = sim
+        pf_hf_workbench_materials.alife = sim
+        pf_hf_workbench.alife = sim
+        pf_hf_workbench.pickup = function(id) return pf_hf_furniture.pickup(id) end -- coop_furn asks the host
+        pf_hf_workbench_repair.repair = client_repair
+        pf_hf_workbench_craft.craft = client_craft
+        pf_hf_workbench_upgrade.install = client_install
+        pf_hf_workbench_disassemble.disassemble = client_disassemble
+        local dialog = ui_pf_hf_workbench.pf_hf_workbench_dialog
+        for _, name in ipairs({ "QueueInventoryRefresh", "Refresh" }) do
+            local orig = dialog[name]
+            dialog[name] = function(self, ...)
+                window = self
+                -- the code of Kord redraws right after the press: nothing has changed yet, and it blinks
+                if name == "Refresh" and sent_at == time_global() then return end
+                return orig(self, ...)
+            end
+        end
+        coop_net.register(TAG_KEY, client_on_key)
+        coop_net.register(TAG_RES, client_on_result)
+        role = "client"
+    end
+    L("[coop-bench] ready (" .. role .. ")")
+end
+
+function tick()
+    if waiting_since and time_global() - waiting_since > 1500 then -- a consumed thing never went away: do not leave the buttons locked
+        waiting_since = nil
+        if window and window.inventory_refresh then
+            window.inventory_refresh = nil
+            client_refresh()
+        end
+    end
+    if role or failed or not db.actor then return end
+    local ok, err = pcall(install)
+    if not ok then
+        failed = true
+        L("! [coop-bench] switched off: " .. tostring(err))
+    end
+end

@@ -1,0 +1,111 @@
+-- coop_carradio.script (carradio1) -- COOP: one car radio for everybody.
+-- Kord's player (pf_vehicle_radio) needs alife(), which a client does not have: hint, window and sound were off there.
+-- Client: the module gets a stand-in alife() and never picks the next track by itself. Host: owns the state and sends it to the clients.
+-- A client sends a change to the host only while a window is open (a change made by the player).
+
+local seen, sent_at, hold = {}, {}, {}
+local ready, failed = false, false
+local next_host = 0
+
+local function radio_data()
+    local t = {}
+    pf_vehicle_radio.save_state(t)
+    return t.pf_vehicle_radio or {}
+end
+
+local function pack(id, own)
+    return table.concat({ tostring(id), tostring(own.collection or "yanov"), tostring(own.track or 1), tostring(own.track_revision or 0),
+        own.is_on and "1" or "0", tostring(own.volume or 0.5), own.repeat_track and "1" or "0", tostring(own.play_order or "ordered") }, ";")
+end
+
+local function parse(payload)
+    local t = {}
+    for part in string.gmatch(payload or "", "[^;]+") do t[#t + 1] = part end
+    if #t ~= 8 then return nil end
+    local id, track, rev, vol = tonumber(t[1]), tonumber(t[3]), tonumber(t[4]), tonumber(t[6])
+    if not (id and track and rev and vol) then return nil end
+    return id, { collection = t[2], track = track, track_revision = rev, is_on = t[5] == "1", volume = math.max(0, math.min(3, vol)),
+        repeat_track = t[7] == "1", play_order = t[8] == "shuffle" and "shuffle" or "ordered" }
+end
+
+local function apply(own, s)
+    for k, v in pairs(s) do own[k] = v end
+end
+
+-- host: a client has changed the radio of a car
+local function on_set(actor_id, payload)
+    local id, s = parse(payload)
+    local own = id and pf_vehicle_radio.state(id) -- nil if it is not a car
+    if own then apply(own, s) end
+end
+
+-- client: the state of the host
+local function on_state(payload)
+    local id, s = parse(payload)
+    if not id or (hold[id] and time_global() < hold[id]) then return end
+    local own = pf_vehicle_radio.state(id) -- nil while the car is not online here
+    if not own then return end
+    apply(own, s)
+    seen[id] = pack(id, own)
+end
+
+local function install_client()
+    local radio, media = pf_vehicle_radio, pf_hf_media
+    radio.alife = function()
+        return { object = function(_, id)
+            local own = radio_data()[id]
+            if own then return { section_name = function() return own.section end } end
+        end }
+    end
+    radio.pf_hf_media = setmetatable({ update_radio = function(object, binder, own, position, relative, listener_position)
+        local copy = {}
+        for k, v in pairs(own) do copy[k] = v end
+        copy.repeat_track = true -- only the host chooses the next track
+        return media.update_radio(object, binder, copy, position, relative, listener_position)
+    end }, { __index = media })
+end
+
+local function step()
+    if not ready then
+        if type(pf_vehicle_radio) ~= "table" or type(pf_vehicle_radio.save_state) ~= "function" then return end -- no furniture addon
+        if alife() ~= nil then
+            coop_net.register_client("carradioset", on_set)
+        else
+            install_client()
+            coop_net.register("carradio", on_state)
+        end
+        ready = true
+        log("[coop-carradio] ready (" .. (alife() ~= nil and "host" or "client") .. ")")
+    end
+    local now = time_global()
+    if alife() ~= nil then
+        if now < next_host then return end
+        next_host = now + 250
+        for id, own in pairs(radio_data()) do
+            local s = pack(id, own)
+            if s ~= seen[id] or now - (sent_at[id] or 0) >= 3000 then
+                seen[id], sent_at[id] = s, now
+                coop_net.send("carradio", s)
+            end
+        end
+    else
+        local by_player = level.main_input_receiver() ~= nil
+        for id, own in pairs(radio_data()) do
+            local s = pack(id, own)
+            if by_player and seen[id] and s ~= seen[id] then
+                hold[id] = now + 1500
+                coop_net.send_host("carradioset", s)
+            end
+            seen[id] = s
+        end
+    end
+end
+
+function tick()
+    if failed then return end
+    local ok, err = pcall(step)
+    if not ok then
+        failed = true
+        log("! [coop-carradio] switched off: " .. tostring(err))
+    end
+end
