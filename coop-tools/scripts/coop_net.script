@@ -565,3 +565,430 @@ register_client("mark", function(actor_id, payload)
     apply_mark(fixed)
     send("mark", fixed) -- to every player; the author skips it
 end)
+
+-- COOP: skad3 -- Skadovsk Phase 2a: broadcast teleports, fades and warehouse cutscene FX to clients.
+function skad_tp_all(pos, look, dir)
+    if alife() == nil or not pos then return end
+    if look then
+        send("skadtp", string.format("L;%.3f;%.3f;%.3f;%.3f;%.3f;%.3f", pos.x, pos.y, pos.z, look.x, look.y, look.z))
+    elseif dir then
+        send("skadtp", string.format("D;%.3f;%.3f;%.3f;%.4f", pos.x, pos.y, pos.z, dir))
+    else
+        send("skadtp", string.format("P;%.3f;%.3f;%.3f", pos.x, pos.y, pos.z))
+    end
+end
+
+register("skadtp", function(payload)
+    if alife() ~= nil or not db.actor then return end
+    local me = db.actor
+    local kind, x, y, z, a, b, c = string.match(payload or "", "^([LDP]);([%-%d%.]+);([%-%d%.]+);([%-%d%.]+);?([%-%d%.]*);?([%-%d%.]*);?([%-%d%.]*)$")
+    if not kind then return end
+    local nx, ny, nz = tonumber(x), tonumber(y), tonumber(z)
+    if not (nx and ny and nz) then return end
+    me:set_actor_position(vector():set(nx, ny, nz))
+    if kind == "L" and a ~= "" and b ~= "" and c ~= "" then
+        local lx, ly, lz = tonumber(a), tonumber(b), tonumber(c)
+        if lx and ly and lz then pcall(function() me:actor_look_at_point(vector():set(lx, ly, lz)) end) end
+    elseif kind == "D" and a ~= "" then
+        local ndir = tonumber(a)
+        if ndir then pcall(function() me:set_actor_direction(ndir) end) end
+    end
+end)
+
+function skad_fade(id, on)
+    if alife() == nil then return end
+    send("skadfade", (on and "1;" or "0;") .. tostring(id))
+end
+
+register("skadfade", function(payload)
+    if alife() ~= nil or not db.actor then return end
+    local on, id_s = string.match(payload or "", "^([01]);(%d+)$")
+    local id = tonumber(id_s)
+    if not on or not id then return end
+    if on == "1" then
+        pcall(level.add_complex_effector, "fade_in_out", id)
+    else
+        pcall(level.remove_pp_effector, id)
+    end
+end)
+
+local skad_wh_sites = {
+    {-1348.3, 1.8, 1398.2, [[weapons\rpg7\rpg7_explode]]},
+    {-1376.0, 0.8, 1381.7, [[weapons\explo\grenade_f1_explosion]]},
+    {-1491.7, 1.2, 1459.5, [[weapons\rpg7\rpg7_explode]]},
+}
+local skad_wh_state = { locked = false, hud = nil, slot = 0, held = nil, skip_guard = nil, snd = nil, lines = nil, fx = {} }
+
+function skad_wh(cmd, arg)
+    if alife() == nil then return end
+    send("skadwh", tostring(cmd) .. ";" .. tostring(arg or ""))
+end
+
+local function skad_wh_end_skip()
+    if skad_wh_state.skip_guard and db.actor then
+        pcall(function() db.actor:invulnerable(false) end)
+        skad_wh_state.skip_guard = nil
+    end
+end
+
+register("skadwh", function(payload)
+    if alife() ~= nil or not db.actor then return end
+    local cmd, arg = string.match(payload or "", "^([^;]*);?(.*)$")
+    local me = db.actor
+    local wh = skad_wh_state
+    if cmd == "curtain" then
+        if wh.locked then return end
+        local item = me:active_item()
+        wh.locked = true
+        wh.slot = me:active_slot()
+        wh.held = item and item:id() or nil
+        wh.hud = get_console():get_bool("hud_draw")
+        me:hide_weapon()
+        level.disable_input()
+        level.show_weapon(false)
+        level.hide_indicators_safe()
+        if wh.hud then get_console():execute("hud_draw off") end
+        pcall(level.add_pp_effector, "black.ppe", 105294, true)
+    elseif cmd == "skip" then
+        if wh.skip_guard == nil then
+            local ok, god = pcall(is_god_mode)
+            wh.skip_guard = not (ok and god)
+            if wh.skip_guard then pcall(function() me:invulnerable(true) end) end
+        end
+        me.satiety = 1 - me.satiety
+        me.thirst = 1 - me.thirst
+    elseif cmd == "play" then
+        skad_wh_end_skip()
+        pcall(function()
+            wh.snd = sound_object([[pf_skad\warehouse]])
+            wh.snd:play(nil, 0, sound_object.s2d)
+        end)
+        pcall(level.add_cam_effector2, [[camera_effects\pf_skad_warehouse.anm]], 105293, false, "", 51)
+        pcall(function() me:actor_look_at_point(vector():set(-1529.821, -0.338, 1437.058)) end)
+    elseif cmd == "shade" then
+        local v = tonumber(arg)
+        if v then pcall(level.set_pp_effector_factor, 105294, v) end
+    elseif cmd == "lit" then
+        pcall(level.remove_pp_effector, 105294)
+    elseif cmd == "sub" then
+        local speaker, key = string.match(arg or "", "^([^;]*);(.*)$")
+        pcall(function()
+            if not wh.lines then
+                wh.lines = pf_skad_warehouse.pf_skad_lines()
+                level.add_dialog_to_render(wh.lines)
+            end
+            wh.lines:caption(speaker or "", key or "")
+            wh.lines:Show(true)
+        end)
+    elseif cmd == "subhide" then
+        if wh.lines then pcall(function() wh.lines:Show(false) end) end
+    elseif cmd == "blast" then
+        local stage = tonumber(arg)
+        local p = stage and skad_wh_sites[stage]
+        if p then
+            pcall(function()
+                local pos = vector():set(p[1], p[2], p[3])
+                local fx = { smoke = particles_object([[explosions\explosion_01]]), boom = sound_object(p[4]) }
+                wh.fx[stage] = fx
+                fx.smoke:play_at_pos(pos)
+                fx.boom:play_at_pos(me, pos, 0, sound_object.s3d)
+                fx.boom.max_distance = 420
+                fx.boom.min_distance = stage == 3 and 25 or 94
+            end)
+        end
+    elseif cmd == "echo" then
+        local n = tonumber(arg)
+        if n then
+            pcall(function()
+                local boom = sound_object(skad_wh_sites[1 + n % 2][4])
+                wh.fx[3 + n] = { boom = boom }
+                boom:play(nil, 0, sound_object.s2d)
+                if boom:playing() then
+                    boom.max_distance = 3000
+                    boom.min_distance = 2500
+                    boom.volume = 0.65
+                end
+            end)
+        end
+    elseif cmd == "unlock" then
+        skad_wh_end_skip()
+        if wh.lines then
+            pcall(function()
+                wh.lines:Show(false)
+                level.remove_dialog_to_render(wh.lines)
+            end)
+            wh.lines = nil
+        end
+        if wh.snd then
+            pcall(function() wh.snd:stop() end)
+            wh.snd = nil
+        end
+        if wh.hud then get_console():execute("hud_draw on") end
+        level.enable_input()
+        level.show_indicators()
+        level.show_weapon(true)
+        pcall(level.remove_pp_effector, 105294)
+        pcall(level.remove_cam_effector, 105293)
+        pcall(function() me:restore_weapon() end)
+        if wh.slot and wh.slot > 0 and wh.held then
+            pcall(function()
+                local it = me:item_in_slot(wh.slot)
+                if it and it:id() == wh.held and me:alive() then me:activate_slot(wh.slot) end
+            end)
+        end
+        skad_wh_state = { locked = false, hud = nil, slot = 0, held = nil, skip_guard = nil, snd = nil, lines = nil, fx = {} }
+    elseif cmd == "rcpt" then
+        pcall(news_manager.relocate_item, me, "in", "pf_skad_codes", 1)
+    end
+end)
+
+-- COOP: Skadovsk Phase 2b FX, room door, radio, and shareable reward sync.
+local skadfx_state = { voice = nil, score = nil, duck = false, impact = nil, pain = nil }
+skad_room_state = {}
+
+function skad_fx(cmd, arg)
+    if alife() == nil then return end
+    if arg ~= nil and tostring(arg) ~= "" then
+        send("skadfx", tostring(cmd) .. ";" .. tostring(arg))
+    else
+        send("skadfx", tostring(cmd))
+    end
+end
+
+function skad_room(id, open, unlocked)
+    if alife() == nil or not id then return end
+    send("skadroom", string.format("%d;%d;%d", id, open and 1 or 0, unlocked and 1 or 0))
+end
+
+function skad_radio(id, powered, gothic, track_id)
+    if alife() == nil or not id then return end
+    send("skadradio", string.format("%d;%d;%d;%d", id, powered and 1 or 0, gothic and 1 or 0, tonumber(track_id) or 0))
+end
+
+function skad_reward_money(amount)
+    if alife() == nil or not db.actor then return end
+    local sum = tonumber(amount)
+    if not sum or sum <= 0 then return end
+    local host_id = db.actor:id()
+    local pls = coop_actor and coop_actor.players and coop_actor.players()
+    if not pls then return end
+    for id, pl in pairs(pls) do
+        if id ~= host_id and pl then
+            pcall(function() if pl:alive() then pl:give_money(sum) end end)
+        end
+    end
+    skad_fx("rm", tostring(sum))
+end
+
+function skad_reward_item(section)
+    if alife() == nil or not db.actor or not section or section == "" then return end
+    local host_id = db.actor:id()
+    local pls = coop_actor and coop_actor.players and coop_actor.players()
+    if not pls then return end
+    for id, pl in pairs(pls) do
+        if id ~= host_id and pl then
+            pcall(function() if pl:alive() then level.coop_give_item(id, section) end end)
+        end
+    end
+    skad_fx("ri", section .. ";1")
+end
+
+function skad_reward_ammo(section, total)
+    if alife() == nil or not db.actor or not section or section == "" then return end
+    local sim = alife()
+    local count = tonumber(total)
+    if not count or count <= 0 then return end
+    local ini = system_ini()
+    local size = (ini and ini:line_exist(section, "box_size") and ini:r_u32(section, "box_size")) or 0
+    if size <= 0 then return end
+    local host_id = db.actor:id()
+    local pls = coop_actor and coop_actor.players and coop_actor.players()
+    if not pls then return end
+    for id, pl in pairs(pls) do
+        if id ~= host_id and pl then
+            pcall(function()
+                if not pl:alive() then return end
+                local paid = 0
+                while paid < count do
+                    local n = math.min(count - paid, size)
+                    if not sim:create_ammo(section, pl:position(), pl:level_vertex_id(), pl:game_vertex_id(), id, n) then break end
+                    paid = paid + n
+                end
+            end)
+        end
+    end
+    skad_fx("ri", section .. ";" .. tostring(count))
+end
+
+local function skad_stop_snd(snd)
+    if snd then pcall(function() if snd:playing() then snd:stop() end end) end
+end
+
+register("skadfx", function(payload)
+    if alife() ~= nil or not db.actor then return end
+    local cmd, arg = string.match(payload or "", "^([^;]*);?(.*)$")
+    local me = db.actor
+    if cmd == "v" then
+        local n = tonumber(arg)
+        if not n then return end
+        skad_stop_snd(skadfx_state.voice)
+        skadfx_state.voice = nil
+        pcall(function()
+            local snd = sound_object(string.format([[pf_skad\radio\v%02d]], n))
+            snd:play(nil, 0, sound_object.s2d)
+            if snd:playing() then
+                snd.max_distance = 3000
+                snd.min_distance = 2500
+                snd.volume = 0.97
+                skadfx_state.voice = snd
+            end
+        end)
+    elseif cmd == "vstop" then
+        skad_stop_snd(skadfx_state.voice)
+        skadfx_state.voice = nil
+    elseif cmd == "n" then
+        local sk, tk, icon, ms = string.match(arg or "", "^([^;]*);([^;]*);([^;]*);?(.*)$")
+        if not sk or not tk then return end
+        pcall(xr_sound.set_sound_play, me:id(), "pda_tips")
+        pcall(function()
+            me:give_game_news(game.translate_string(sk), game.translate_string(tk), icon or "", 0, tonumber(ms) or 5800, 0)
+        end)
+    elseif cmd == "sc" then
+        local ts, ss, gs = string.match(arg or "", "^([^;]*);([^;]*);?(.*)$")
+        local t, s, g = tonumber(ts), tonumber(ss), tonumber(gs)
+        if not t or t == 0 then
+            skad_stop_snd(skadfx_state.score)
+            skadfx_state.score = nil
+            if skadfx_state.duck then
+                pcall(function()
+                    if pf_copyright_music and pf_copyright_music.clear_level_duck then
+                        pf_copyright_music.clear_level_duck("pf_skad_score")
+                    end
+                end)
+                skadfx_state.duck = false
+            end
+            return
+        end
+        if not s then return end
+        local prefix = (t == 1) and "s" or "r"
+        skad_stop_snd(skadfx_state.score)
+        skadfx_state.score = nil
+        pcall(function()
+            local snd = sound_object(string.format([[pf_skad\score\%s%03d]], prefix, s))
+            snd:play(nil, 0, sound_object.s2d)
+            if snd:playing() then
+                snd.max_distance = 3000
+                snd.min_distance = 2500
+                snd.volume = g or 0.3
+                skadfx_state.score = snd
+            end
+        end)
+        if (g or 0) > 0 then
+            pcall(function()
+                if pf_copyright_music and pf_copyright_music.set_level_duck then
+                    pf_copyright_music.set_level_duck("pf_skad_score", 0, 1200)
+                    skadfx_state.duck = true
+                end
+            end)
+        end
+    elseif cmd == "scgain" then
+        local g = tonumber(arg)
+        if g and skadfx_state.score then
+            pcall(function()
+                if skadfx_state.score:playing() then skadfx_state.score.volume = g end
+            end)
+        end
+    elseif cmd == "blow" then
+        pcall(function()
+            local ini = system_ini()
+            local sounds = ini:r_string(ini:r_string(me:section(), "hit_sounds"), "strike")
+            skadfx_state.impact = sound_object([[pf_skad\head_blow]])
+            skadfx_state.pain = sound_object(sounds:match("[^,%s]+"))
+            skadfx_state.impact:play(nil, 0, sound_object.s2d)
+            skadfx_state.pain:play(nil, 0.085, sound_object.s2d)
+        end)
+        pcall(level.add_cam_effector, "camera_effects\\hit_back.anm", 105291, false, "")
+        pcall(level.add_pp_effector, "black.ppe", 105292, false)
+        pcall(level.remove_pp_effector, 105292)
+    elseif cmd == "ri" then
+        local sec, cnt = string.match(arg or "", "^([^;]*);?(.*)$")
+        if sec and sec ~= "" then
+            pcall(news_manager.relocate_item, me, "in", sec, tonumber(cnt) or 1)
+        end
+    elseif cmd == "rm" then
+        local sum = tonumber(arg)
+        if sum then
+            pcall(news_manager.relocate_money, me, "in", sum)
+        end
+    end
+end)
+
+register("skadroom", function(payload)
+    if alife() ~= nil or not db.actor then return end
+    local ids, o, u = string.match(payload or "", "^([^;]*);([^;]*);([^;]*)$")
+    local id = tonumber(ids)
+    if not id then return end
+    local is_open = (o == "1")
+    local is_unlocked = (u == "1")
+    skad_room_state[id] = { open = is_open, unlocked = is_unlocked }
+    local obj = level.object_by_id(id)
+    if obj then
+        pcall(function()
+            if not is_unlocked then
+                obj:set_tip_text("pf_skad_room_locked")
+            else
+                obj:set_tip_text(is_open and "pf_skad_room_close" or "pf_skad_room_open")
+            end
+            local ph = obj:get_physics_object()
+            if ph then
+                ph:stop_anim()
+                ph:anim_time_set(is_open and 3.3 or 0)
+            end
+        end)
+    end
+end)
+
+register_client("skadroom_use", function(actor_id, payload)
+    if alife() == nil then return end
+    local id = tonumber(payload)
+    if not id then return end
+    local obj = level.object_by_id(id)
+    if not obj or obj:section() ~= "pf_skad_room_door" then return end
+    local pl = actor_id and level.object_by_id(actor_id)
+    if not pl or not pl:alive() or pl:position():distance_to(obj:position()) > 8 then return end
+    if pf_skad_room and pf_skad_room.coop_toggle_door then
+        pf_skad_room.coop_toggle_door(obj)
+    end
+end)
+
+register("skadradio", function(payload)
+    if alife() ~= nil or not db.actor then return end
+    local ids, p, g, t = string.match(payload or "", "^([^;]*);([^;]*);([^;]*);([^;]*)$")
+    local id = tonumber(ids)
+    if not id then return end
+    if pf_skad_radio and pf_skad_radio.coop_apply then
+        pf_skad_radio.coop_apply(id, p == "1", g == "1", tonumber(t) or 0)
+    end
+end)
+
+register_client("skadradio_use", function(actor_id, payload)
+    if alife() == nil then return end
+    local id = tonumber(payload)
+    if not id then return end
+    local obj = level.object_by_id(id)
+    if not obj or obj:section() ~= "pf_skad_radio" then return end
+    local pl = actor_id and level.object_by_id(actor_id)
+    if not pl or not pl:alive() or pl:position():distance_to(obj:position()) > 8 then return end
+    if pf_skad_radio and pf_skad_radio.coop_toggle then
+        pf_skad_radio.coop_toggle(id)
+    end
+end)
+
+register_client("skadradio_req", function(actor_id, payload)
+    if alife() == nil then return end
+    local id = tonumber(payload)
+    if not id then return end
+    if pf_skad_radio and pf_skad_radio.coop_broadcast then
+        pf_skad_radio.coop_broadcast(id)
+    end
+end)
