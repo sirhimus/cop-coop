@@ -10,7 +10,19 @@
 -- NET (coop_net tags, host -> clients): talkbegin|<npc id>|<id,id,...>|<host id>, talkhb|<npc id> (every second), talkline|<i_am 0/1>|<speaker>|<text>, talkicon|<caption>\1<text>\1<texture>\1<template> (an iconed line, e.g. "item received"), talkend|<npc id>|<f = fade>, talkmsg|far|<nicks>
 -- Clients that do not see a heartbeat for 8 s leave the listener mode by themselves (engine). Rollback: no coop_talk.script = the host talks to everybody as in the first alpha.
 local RADIUS = 4.0                      -- metres, measured FROM THE NPC
-local STORY_PROFILES = { pf_guide = true, pf_bunker_guard_01 = true } -- specific character ids of the story NPCs (class A): the Guide at the checkpoint, the Colonel (Ensign Shmatko) at the bunker. More NPCs are added here.
+local STORY_PROFILES = {
+    pf_guide = true, pf_bunker_guard_01 = true, -- Guide at checkpoint, Colonel (Shmatko) at bunker
+    -- COOP: skad2 -- Skadovsk story cast (class A). Traders boroda/noah stay class B.
+    pf_skad_skull = true, pf_skad_starokon = true, pf_skad_kotov = true, pf_skad_kurenkov = true,
+    pf_skad_papazoglo = true, pf_skad_medvedev = true, pf_skad_ryleev = true, pf_skad_vakutagin = true,
+    pf_skad_gunko = true, pf_skad_sokolov = true, pf_skad_kabanov = true,
+    pf_skad_field_gunko = true, pf_skad_field_ryleev = true,
+    pf_skad_aboba = true, pf_skad_biba = true, pf_skad_boba = true,
+    pf_skad_zulus = true, pf_skad_zulus_field = true, pf_skad_zulus_home = true,
+    pf_skad_past_kurenkov = true, pf_skad_past_private = true,
+    pf_skad_walk_sergeant = true, pf_skad_walk_wolf = true, pf_skad_walk_petruha = true,
+    pf_skad_under_medvedev = true, pf_skad_under_papazoglo = true,
+}
 
 local session = nil                     -- the dialog in progress on the HOST: { npc_id, parts = {id = nick}, t0, last_hb, fade, radio_done }
 local patched = false
@@ -110,6 +122,22 @@ local function patch_actions()
     clog("[coop-talk] guide dialog actions wrapped")
 end
 
+-- COOP: skad5 -- an NPC that starts the talk himself (the guard at Skadovsk): nobody is refused, the living players within <radius> metres of the HOST take part
+local npc_start = nil
+function npc_starts(radius, who)
+    npc_start = { r = radius, t = time_global(), who = who and who:id() }
+end
+
+-- COOP: skad5 -- the living player that an NPC notices: the host first, then anybody (match(player_pos, post_pos) is the test of the NPC script)
+function approacher(match, post_pos)
+    if alife() == nil or not db.actor then return nil end
+    if match(db.actor:position(), post_pos) then return db.actor end
+    for _, o in pairs(coop_actor.players()) do
+        if is_alive(o) and match(o:position(), post_pos) then return o end
+    end
+    return nil
+end
+
 local function gate(npc_id)
     if alife() == nil then return 0 end -- a client never gets here (the engine sends clients to client_f)
     local npc = level.object_by_id(npc_id)
@@ -117,12 +145,21 @@ local function gate(npc_id)
     -- the host starts a new dialog, so a session that is still registered is stale (its end message was lost): close it, the clients leave the listener mode
     if session then end_session("restart") end
 
+    local forced = npc_start
+    npc_start = nil
+    if forced and time_global() - forced.t > 1000 then forced = nil end
     local npos = npc:position()
+    local center = forced and forced.who and level.object_by_id(forced.who) or db.actor
     local parts, far, idlist = {}, {}, {}
     for id, o in pairs(coop_actor.players()) do
         if is_alive(o) then
             local nick = tostring(o:name())
-            if o:position():distance_to(npos) > RADIUS then
+            if forced then
+                if id == db.actor:id() or o:position():distance_to(center:position()) <= forced.r then
+                    parts[id] = nick
+                    idlist[#idlist + 1] = tostring(id)
+                end
+            elseif o:position():distance_to(npos) > RADIUS then
                 far[#far + 1] = nick
             else
                 parts[id] = nick
@@ -441,6 +478,11 @@ local rt_last_req = {}                       -- HOST: anti flood per player
 local rt_client = nil                        -- CLIENT: { npc = id } while this player has the window of such a talk
 local rt_wait_t = -100000                    -- CLIENT: anti flood of the F key
 local rt_qn = 0                              -- CLIENT: the number of the choice in the list
+local rt_active_client = nil                 -- HOST: actor_id while as_player() executes for a remote client
+
+function is_remote_actor()
+    return rt_active_client ~= nil
+end
 
 local function my_id()
     local id = -1
@@ -453,7 +495,9 @@ local function as_player(actor_id, fn)
     local real = level.object_by_id(actor_id)
     if real == nil then return false, "gone" end
     local saved = db.actor
+    local saved_rt_client = rt_active_client
     db.actor = real
+    rt_active_client = actor_id
     -- COOP: talk7 -- the scripts of Kord keep the memory of the player in db.storage[db.actor:id()].pstor (xr_logic.pstor_retrieve / pstor_store). Only the LOCAL actor of the host has such an entry
     -- (coop_actor.become_local); a remote player has none -> "attempt to index a nil value" (xr_logic:1272). A temporary entry for the time of the call, with the SAME shared memory table as the host.
     local temp = false
@@ -465,6 +509,7 @@ local function as_player(actor_id, fn)
     end
     local ok, res = xpcall(fn, debug.traceback)
     if temp then db.storage[actor_id] = nil end
+    rt_active_client = saved_rt_client
     db.actor = saved
     return ok, res
 end

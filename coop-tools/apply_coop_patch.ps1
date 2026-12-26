@@ -7208,6 +7208,1507 @@ $n = @'
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMultiIfInstalled $skadMain 'pf_skadovsk.script: update_tower() alife guard (edit 58)' '-- COOP: skad1 update_tower' $o $n
 
+# Edit 58: Skadovsk (~pf-skad) Phase 1 co-op patch (alife() == nil guards, crew neutrality to all living players, nearest-player proximity).
+$skad = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts'
+$skadOrders  = @((Join-Path $skad 'pf_skad_orders.script'))
+$skadPatrol  = @((Join-Path $skad 'pf_skad_patrol.script'))
+$skadRomka   = @((Join-Path $skad 'pf_skad_romka.script'))
+$skadTower   = @((Join-Path $skad 'pf_skad_tower.script'))
+$skadWalk    = @((Join-Path $skad 'pf_skad_walk.script'))
+$skadFront   = @((Join-Path $skad 'pf_skad_front.script'))
+$skadBandits = @((Join-Path $skad 'pf_skad_bandits.script'))
+$skadMain    = @((Join-Path $skad 'pf_skadovsk.script'))
+
+# 2a.1: pf_skad_orders.script (resident)
+$o = @'
+local function resident(ids,sec)
+    local obj=ids[sec] and alife():object(ids[sec],true)
+    if obj and obj:section_name()==sec then return obj.id end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local function resident(ids,sec)
+    local sim=alife(); if not sim then return end -- COOP: skad2 orders_resident
+    local obj=ids[sec] and sim:object(ids[sec],true)
+    if obj and obj:section_name()==sec then return obj.id end
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadOrders 'pf_skad_orders.script: alife()==nil guard in resident (edit 58)' '-- COOP: skad2 orders_resident' $o $n
+
+# 2a.2: pf_skad_patrol.script (objective)
+$o = @'
+local function objective(order,skull)
+    local sim=alife()
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local function objective(order,skull)
+    local sim=alife(); if not sim then return end -- COOP: skad2 patrol_obj
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadPatrol 'pf_skad_patrol.script: alife()==nil guard in objective (edit 58)' '-- COOP: skad2 patrol_obj' $o $n
+
+# 2a.3: pf_skad_patrol.script (sync)
+$o = @'
+    if not order.clear then
+        local obj=alife():object(target,true)
+        if not obj then return end
+        obj:visible_for_map(true)
+    end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    if not order.clear then
+        local sim=alife(); if not sim then return end -- COOP: skad2 patrol_sync
+        local obj=sim:object(target,true)
+        if not obj then return end
+        obj:visible_for_map(true)
+    end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadPatrol 'pf_skad_patrol.script: alife()==nil guard in sync (edit 58)' '-- COOP: skad2 patrol_sync' $o $n
+
+# 2a.4: pf_skad_romka.script (sync)
+$o = @'
+        if phase>=report then
+            local server=alife():object(target,true)
+            if not server or server:section_name()~=veteran then return end
+            server:visible_for_map(true)
+        end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        if phase>=report then
+            local sim=alife(); if not sim then return end -- COOP: skad2 romka_sync
+            local server=sim:object(target,true)
+            if not server or server:section_name()~=veteran then return end
+            server:visible_for_map(true)
+        end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadRomka 'pf_skad_romka.script: alife()==nil guard in sync (edit 58)' '-- COOP: skad2 romka_sync' $o $n
+
+# 2a.5a: pf_skad_tower.script (pickup)
+$o = @'
+local function pickup(s)
+    local a,sim=db.actor,alife()
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local function pickup(s)
+    local a,sim=db.actor,alife()
+    if not sim then return end -- COOP: skad2 tower_pick
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadTower 'pf_skad_tower.script: alife()==nil guard in pickup (edit 58)' '-- COOP: skad2 tower_pick' $o $n
+
+# 2a.5b: pf_skad_tower.script (ambush)
+$o = @'
+local function ambush(s,now)
+    local sim=alife()
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local function ambush(s,now)
+    local sim=alife(); if not sim then return end -- COOP: skad2 tower_ambush
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadTower 'pf_skad_tower.script: alife()==nil guard in ambush (edit 58)' '-- COOP: skad2 tower_ambush' $o $n
+
+# 2a.5c: pf_skad_tower.script (reward)
+$o = @'
+local function reward(s)
+    local a=db.actor
+    local size=system_ini():r_u32(s.ammo,"box_size")
+    if size<1 then return end
+    while s.paid<300 do
+        local n=math.min(300-s.paid,size)
+        if not alife():create_ammo(s.ammo,a:position(),a:level_vertex_id(),a:game_vertex_id(),a:id(),n) then return end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local function reward(s)
+    local a=db.actor
+    local sim=alife(); if not sim then return end -- COOP: skad2 tower_reward
+    local size=system_ini():r_u32(s.ammo,"box_size")
+    if size<1 then return end
+    while s.paid<300 do
+        local n=math.min(300-s.paid,size)
+        if not sim:create_ammo(s.ammo,a:position(),a:level_vertex_id(),a:game_vertex_id(),a:id(),n) then return end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadTower 'pf_skad_tower.script: alife()==nil guard in reward (edit 58)' '-- COOP: skad2 tower_reward' $o $n
+
+# 2a.6: pf_skad_walk.script (pay)
+$o = @'
+local function pay(s)
+    local a=db.actor
+    local capacity=system_ini():r_u32(s.ammo,"box_size")
+    if capacity<1 then return end
+    while s.paid<s.total do
+        local n=math.min(capacity,s.total-s.paid)
+        local box=alife():create_ammo(s.ammo,a:position(),a:level_vertex_id(),a:game_vertex_id(),a:id(),n)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local function pay(s)
+    local a=db.actor
+    local sim=alife(); if not sim then return end -- COOP: skad2 walk_pay
+    local capacity=system_ini():r_u32(s.ammo,"box_size")
+    if capacity<1 then return end
+    while s.paid<s.total do
+        local n=math.min(capacity,s.total-s.paid)
+        local box=sim:create_ammo(s.ammo,a:position(),a:level_vertex_id(),a:game_vertex_id(),a:id(),n)
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadWalk 'pf_skad_walk.script: alife()==nil guard in pay (edit 58)' '-- COOP: skad2 walk_pay' $o $n
+
+# 2a.7: pf_skad_front.script (stand_down)
+$o = @'
+    local sim=alife()
+    if not f.home then
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    local sim=alife(); if not sim then return end -- COOP: skad2 front_stand
+    if not f.home then
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadFront 'pf_skad_front.script: alife()==nil guard in stand_down (edit 58)' '-- COOP: skad2 front_stand' $o $n
+
+# 2a.8: pf_skadovsk.script (remove_indoor_torch)
+$o = @'
+    local sim = alife()
+    local item = sim:object(torch:id(),true)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    local sim = alife(); if not sim then return end -- COOP: skad2 indoor_torch
+    local item = sim:object(torch:id(),true)
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadMain 'pf_skadovsk.script: alife()==nil guard in remove_indoor_torch (edit 58)' '-- COOP: skad2 indoor_torch' $o $n
+
+# 2b.1: pf_skadovsk.script (prepare neutrality for all living players)
+$o = @'
+    o:set_relation(game_object.neutral,db.actor)
+    o:force_set_goodwill(0,db.actor)
+    db.actor:set_relation(game_object.neutral,o)
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    o:set_relation(game_object.neutral,db.actor)
+    o:force_set_goodwill(0,db.actor)
+    db.actor:set_relation(game_object.neutral,o)
+    -- COOP: skad2 prepare_all: keep Skadovsk crew neutral to every living player
+    pcall(function()
+        for _, pl in pairs(coop_actor.players()) do
+            if pl ~= db.actor and pl:alive() then
+                o:set_relation(game_object.neutral,pl)
+                o:force_set_goodwill(0,pl)
+                pl:set_relation(game_object.neutral,o)
+            end
+        end
+    end)
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadMain 'pf_skadovsk.script: keep crew neutral to all living players (edit 58)' '-- COOP: skad2 prepare_all' $o $n
+
+# 2b.2: pf_skadovsk.script (near_all)
+$o = @'
+    if not loading and not db.actor:is_talking() and (a.x+960)^2+(a.z+1358)^2<30^2 then
+        pf_skad_sweep.bind_romka()
+    end
+    local near = (a.x-620)^2+(a.z-1381)^2 <= 150^2
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    -- COOP: skad2 near_all: any living player near Romka or Skadovsk counts
+    local okr, near_romka = pcall(function() return coop_actor.any_player_near_xz(-960,-1358,30^2) end)
+    if not loading and not db.actor:is_talking() and ((a.x+960)^2+(a.z+1358)^2<30^2 or (okr and near_romka)) then
+        pf_skad_sweep.bind_romka()
+    end
+    local okn, near_skad = pcall(function() return coop_actor.any_player_near_xz(620,1381,150^2) end)
+    local near = (a.x-620)^2+(a.z-1381)^2 <= 150^2 or (okn and near_skad)
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadMain 'pf_skadovsk.script: any living player near Romka or Skadovsk counts (edit 58)' '-- COOP: skad2 near_all' $o $n
+
+# 2b.3: pf_skadovsk.script (keep_near_all)
+$o = @'
+            if runtime.returned then pf_skad_front.keep_near(sim,s,r,(a.x-622)^2+(a.z-1382)^2<=55^2) end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+            if runtime.returned then
+                local okk, nk = pcall(function() return coop_actor.any_player_near_xz(622,1382,55^2) end) -- COOP: skad2 keep_near_all
+                pf_skad_front.keep_near(sim,s,r,(a.x-622)^2+(a.z-1382)^2<=55^2 or (okk and nk))
+            end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadMain 'pf_skadovsk.script: keep_near counts any living player (edit 58)' '-- COOP: skad2 keep_near_all' $o $n
+
+# 2b.4: pf_skad_bandits.script (bandits_needed)
+$o = @'
+function needed(a)
+    return near(a) or pf_skad_sweep.bandits_requested()
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function needed(a)
+    local ok, np = pcall(function() return coop_actor.any_player_near_xz(-833,-1479,130^2) end) -- COOP: skad2 bandits_needed
+    return near(a) or (ok and np) or pf_skad_sweep.bandits_requested()
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadBandits 'pf_skad_bandits.script: needed counts any living player (edit 58)' '-- COOP: skad2 bandits_needed' $o $n
+
+# 2b.5: pf_skad_front.script (check_leave_all)
+$o = @'
+    local away=(p.x-622)^2+(p.z-1382)^2>55^2
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    local okw, nw = pcall(function() return coop_actor.any_player_near_xz(622,1382,55^2) end) -- COOP: skad2 check_leave_all
+    local away=(p.x-622)^2+(p.z-1382)^2>55^2 and not (okw and nw)
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadFront 'pf_skad_front.script: check_leave counts any living player (edit 58)' '-- COOP: skad2 check_leave_all' $o $n
+
+# 2b.6: lz_nm_core.script (alife()==nil guard in server_object)
+$lzCore = @((Join-Path $GameDir 'ixr_addons\zz_main\scripts\lz_nm_core.script'))
+$o = @'
+function server_object(item)
+	return item and alife():object(item:id(), true) or nil
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function server_object(item)
+	local sim = alife(); if not sim then return nil end -- COOP: skad2 lz_nm_server_object
+	return item and sim:object(item:id(), true) or nil
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $lzCore 'lz_nm_core.script: alife()==nil guard in server_object (edit 58)' '-- COOP: skad2 lz_nm_server_object' $o $n
+
+# 2b.7: pf_skad_orders.script (host-only guard on ask_novikov)
+$o = @'
+function ask_novikov()
+    local s=state()
+    return s~=nil and s.tri=="novikov" and db.actor:has_info("pf_novikov_upgrade_intro_done")
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function ask_novikov()
+    local s=state()
+    if coop_talk and coop_talk.is_remote_actor and coop_talk.is_remote_actor() then return false end -- COOP: skad2 orders_novikov_host
+    return s~=nil and s.tri=="novikov" and db.actor:has_info("pf_novikov_upgrade_intro_done")
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadOrders 'pf_skad_orders.script: host-only guard in ask_novikov (edit 58)' '-- COOP: skad2 orders_novikov_host' $o $n
+
+# --- Edit 61: the guard Kabanov notices ANY player; everybody within 10 m of that player listens ---
+$skadGate = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_gate.script'
+$o = @'
+    local p = actor:position()
+    if p:distance_to_sqr(post.pos)>12^2 then return now+500 end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    local who = actor -- COOP: skad5 gate_who
+    if coop_talk and coop_talk.approacher then who = coop_talk.approacher(on_approach,post.pos) or actor end
+    local p = who:position()
+    if p:distance_to_sqr(post.pos)>12^2 then return now+500 end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadGate 'pf_skad_gate.script: any player is noticed (edit 61)' '-- COOP: skad5 gate_who' $o $n
+$o = @'
+    slot.manager:set_state("threat",nil,nil,{look_object=db.actor},{fast_set=true})
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    local seen = scene and scene.who and level.object_by_id(scene.who) or db.actor -- COOP: skad5 gate_look
+    slot.manager:set_state("threat",nil,nil,{look_object=seen},{fast_set=true})
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadGate 'pf_skad_gate.script: the guard looks at that player (edit 61)' '-- COOP: skad5 gate_look' $o $n
+$o = @'
+slot.manager.look_object~=actor:id()) then
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+slot.manager.look_object~=(scene.who or actor:id())) then -- COOP: skad5 gate_keep
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadGate 'pf_skad_gate.script: keep looking (edit 61)' '-- COOP: skad5 gate_keep' $o $n
+$o = @'
+    scene = {id=id,slot=slot,post=post,face_post=face_post}
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    scene = {id=id,slot=slot,post=post,face_post=face_post,who=who:id()} -- COOP: skad5 gate_scene
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadGate 'pf_skad_gate.script: remember the player (edit 61)' '-- COOP: skad5 gate_scene' $o $n
+$o = @'
+    actor:run_talk_dialog(npc,true)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    if coop_talk and coop_talk.npc_starts then coop_talk.npc_starts(10,who) end -- COOP: skad5 gate_group
+    actor:run_talk_dialog(npc,true)
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadGate 'pf_skad_gate.script: group listens within 10 m (edit 61)' '-- COOP: skad5 gate_group' $o $n
+
+# --- Edit 62: the controller slow motion closes the windows and hides the HUD ---
+$skadLoft = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_loft.script'
+$o = @'
+    level.set_global_time_factor(rt.slow)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    level.set_global_time_factor(rt.slow)
+    level.hide_indicators() -- COOP: skad5 loft_hud_off
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadLoft 'pf_skad_loft.script: hide HUD in slow motion (edit 62)' '-- COOP: skad5 loft_hud_off' $o $n
+$o = @'
+        rt.normal,rt.slow=nil,nil
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        rt.normal,rt.slow=nil,nil
+        level.show_indicators() -- COOP: skad5 loft_hud_on
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadLoft 'pf_skad_loft.script: restore HUD (edit 62)' '-- COOP: skad5 loft_hud_on' $o $n
+
+# --- Edit 59: Skadovsk Phase 2a (warehouse cutscene FX + 15h skip guard + 8 solo teleport scripts) ---
+$skadWh     = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_warehouse.script'
+$skadForm   = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_formation.script'
+$skadUnder  = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_undercover.script'
+$skadFront  = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_front.script'
+$skadMarch  = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_march.script'
+$skadRescue = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_rescue.script'
+$skadFriend = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_friend.script'
+$skadPast   = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_past.script'
+$skadWalk   = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_walk.script'
+
+# 59.1: pf_skad_warehouse.script
+$o = @'
+    if not rt or not rt.locked then return end
+    rt.locked=nil
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    if not rt or not rt.locked then return end
+    if alife() and coop_net and coop_net.skad_wh then coop_net.skad_wh("unlock") end -- COOP: skad3 wh_unlock
+    rt.locked=nil
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadWh 'pf_skad_warehouse.script: unlock broadcast (edit 59)' '-- COOP: skad3 wh_unlock' $o $n
+
+$o = @'
+    level.add_pp_effector("black.ppe",dark,true)
+    for i,side in ipairs(sides) do
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    level.add_pp_effector("black.ppe",dark,true)
+    if alife() and coop_net and coop_net.skad_wh then coop_net.skad_wh("curtain") end -- COOP: skad3 wh_curtain
+    for i,side in ipairs(sides) do
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadWh 'pf_skad_warehouse.script: curtain broadcast (edit 59)' '-- COOP: skad3 wh_curtain' $o $n
+
+$o = @'
+            if rt.skip_guard then db.actor:invulnerable(true) end
+            level.change_game_time(0,15,0)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+            if rt.skip_guard then db.actor:invulnerable(true) end
+            if alife() and coop_net and coop_net.skad_wh then coop_net.skad_wh("skip") end -- COOP: skad3 wh_skip
+            level.change_game_time(0,15,0)
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadWh 'pf_skad_warehouse.script: skip guard broadcast (edit 59)' '-- COOP: skad3 wh_skip' $o $n
+
+$o = @'
+        if not rt.moved then
+            db.actor:set_actor_position(vector():set(origin))
+            db.actor:actor_look_at_point(axis)
+            rt.moved=true
+        end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        if not rt.moved then
+            db.actor:set_actor_position(vector():set(origin))
+            db.actor:actor_look_at_point(axis)
+            if alife() and coop_net and coop_net.skad_tp_all then coop_net.skad_tp_all(vector():set(origin), axis) end -- COOP: skad3 wh_tp
+            rt.moved=true
+        end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadWh 'pf_skad_warehouse.script: warehouse teleport broadcast (edit 59)' '-- COOP: skad3 wh_tp' $o $n
+
+$o = @'
+    level.add_cam_effector2([[camera_effects\pf_skad_warehouse.anm]],lens,false,"",51)
+    -- The camera is absolute, so the actor's current crouch doesn't shift the shot.
+    db.actor:actor_look_at_point(axis)
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    level.add_cam_effector2([[camera_effects\pf_skad_warehouse.anm]],lens,false,"",51)
+    -- The camera is absolute, so the actor's current crouch doesn't shift the shot.
+    db.actor:actor_look_at_point(axis)
+    if alife() and coop_net and coop_net.skad_wh then coop_net.skad_wh("play") end -- COOP: skad3 wh_play
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadWh 'pf_skad_warehouse.script: play broadcast (edit 59)' '-- COOP: skad3 wh_play' $o $n
+
+$o = @'
+        level.set_pp_effector_factor(dark,shade)
+    elseif not rt.lit then
+        level.remove_pp_effector(dark)
+        rt.lit=true
+    end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        level.set_pp_effector_factor(dark,shade)
+        if alife() and coop_net and coop_net.skad_wh and math.abs(shade-(rt.last_shade or -1))>0.03 then -- COOP: skad3 wh_shade
+            rt.last_shade=shade
+            coop_net.skad_wh("shade", string.format("%.3f", shade))
+        end
+    elseif not rt.lit then
+        level.remove_pp_effector(dark)
+        if alife() and coop_net and coop_net.skad_wh then coop_net.skad_wh("lit") end
+        rt.lit=true
+    end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadWh 'pf_skad_warehouse.script: shade/lit broadcast (edit 59)' '-- COOP: skad3 wh_shade' $o $n
+
+$o = @'
+        rt.lines:Show(true)
+        if n>=7 and not rt.primed then
+            pf_skad_base.prepare_blasts(runtime)
+            rt.primed=true
+        end
+        if n==8 and not w.blast then
+            -- No audio handle is needed for the quest to progress.
+            w.fuse=math.max(0,(rt.music or (rt.play+blast_at-accent))+accent-now)
+            effects.last=now
+        end
+    elseif elapsed%5000>4550 or (n==6 and t>=29400) then
+        rt.lines:Show(false)
+    end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        rt.lines:Show(true)
+        rt.sub_hidden=false
+        if alife() and coop_net and coop_net.skad_wh then coop_net.skad_wh("sub", name .. ";" .. ("pf_skad_scene_"..n)) end -- COOP: skad3 wh_sub
+        if n>=7 and not rt.primed then
+            pf_skad_base.prepare_blasts(runtime)
+            rt.primed=true
+        end
+        if n==8 and not w.blast then
+            -- No audio handle is needed for the quest to progress.
+            w.fuse=math.max(0,(rt.music or (rt.play+blast_at-accent))+accent-now)
+            effects.last=now
+        end
+    elseif elapsed%5000>4550 or (n==6 and t>=29400) then
+        rt.lines:Show(false)
+        if not rt.sub_hidden then
+            rt.sub_hidden=true
+            if alife() and coop_net and coop_net.skad_wh then coop_net.skad_wh("subhide") end
+        end
+    end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadWh 'pf_skad_warehouse.script: subtitles broadcast (edit 59)' '-- COOP: skad3 wh_sub' $o $n
+
+$o = @'
+        w.echoes=w.echoes+1
+        local boom=sound_object(sites[1+w.echoes%2][4])
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        w.echoes=w.echoes+1
+        if alife() and coop_net and coop_net.skad_wh then coop_net.skad_wh("echo", tostring(w.echoes)) end -- COOP: skad3 wh_echo
+        local boom=sound_object(sites[1+w.echoes%2][4])
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadWh 'pf_skad_warehouse.script: echo broadcast (edit 59)' '-- COOP: skad3 wh_echo' $o $n
+
+$o = @'
+    w.blast=stage
+    local pos=vector():set(p[1],p[2],p[3])
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    w.blast=stage
+    if alife() and coop_net and coop_net.skad_wh then coop_net.skad_wh("blast", tostring(stage)) end -- COOP: skad3 wh_blast
+    local pos=vector():set(p[1],p[2],p[3])
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadWh 'pf_skad_warehouse.script: blast broadcast (edit 59)' '-- COOP: skad3 wh_blast' $o $n
+
+$o = @'
+            news_manager.relocate_item(db.actor,"in","pf_skad_codes",1)
+        end
+    end
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+            news_manager.relocate_item(db.actor,"in","pf_skad_codes",1)
+            if alife() and coop_net and coop_net.skad_wh then coop_net.skad_wh("rcpt") end -- COOP: skad3 wh_rcpt
+        end
+    end
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadWh 'pf_skad_warehouse.script: receipt notice broadcast (edit 59)' '-- COOP: skad3 wh_rcpt' $o $n
+
+# 59.2: pf_skad_formation.script
+$o = @'
+    if not rt.dark then
+        level.add_complex_effector("fade_in_out",105289)
+        rt.dark=now+1100
+        return
+    end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    if not rt.dark then
+        level.add_complex_effector("fade_in_out",105289)
+        if alife() and coop_net and coop_net.skad_fade then coop_net.skad_fade(105289, true) end -- COOP: skad3 form_fade
+        rt.dark=now+1100
+        return
+    end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadForm 'pf_skad_formation.script: fade in broadcast (edit 59)' '-- COOP: skad3 form_fade' $o $n
+
+$o = @'
+        db.actor:set_actor_position(vector():set(629.10,-8.53,1378.05))
+        db.actor:actor_look_at_point(vector():set(626.53,-7.36,1382.14))
+        rt.forming=now
+    else
+        pf_skad_undercover.arrive(k.scene)
+        level.remove_pp_effector(105289)
+    end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        db.actor:set_actor_position(vector():set(629.10,-8.53,1378.05))
+        db.actor:actor_look_at_point(vector():set(626.53,-7.36,1382.14))
+        if alife() and coop_net and coop_net.skad_tp_all then coop_net.skad_tp_all(vector():set(629.10,-8.53,1378.05), vector():set(626.53,-7.36,1382.14)) end -- COOP: skad3 form_tp
+        rt.forming=now
+    else
+        pf_skad_undercover.arrive(k.scene)
+        level.remove_pp_effector(105289)
+        if alife() and coop_net and coop_net.skad_fade then coop_net.skad_fade(105289, false) end
+    end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadForm 'pf_skad_formation.script: teleport and fade out broadcast (edit 59)' '-- COOP: skad3 form_tp' $o $n
+
+$o = @'
+        if elapsed>=1700 and not rt.extended then
+            level.add_complex_effector("fade_in_out",105290)
+            rt.extended=true
+        end
+        return
+    end
+    level.remove_pp_effector(105289)
+    if rt.extended then level.remove_pp_effector(105290) end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        if elapsed>=1700 and not rt.extended then
+            level.add_complex_effector("fade_in_out",105290)
+            if alife() and coop_net and coop_net.skad_fade then coop_net.skad_fade(105290, true) end
+            rt.extended=true
+        end
+        return
+    end
+    level.remove_pp_effector(105289)
+    if alife() and coop_net and coop_net.skad_fade then coop_net.skad_fade(105289, false) end
+    if rt.extended then
+        level.remove_pp_effector(105290)
+        if alife() and coop_net and coop_net.skad_fade then coop_net.skad_fade(105290, false) end
+    end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadForm 'pf_skad_formation.script: reveal fade broadcast (edit 59)' 'coop_net.skad_fade(105290, true)' $o $n
+
+# 59.3: pf_skad_undercover.script
+$o = @'
+    db.actor:set_actor_position(pos)
+    s.phase,s.deployed="walk",true
+    db.actor:actor_look_at_point(vector():set(start[1].x,1.4,start[1].z))
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    db.actor:set_actor_position(pos)
+    s.phase,s.deployed="walk",true
+    db.actor:actor_look_at_point(vector():set(start[1].x,1.4,start[1].z))
+    if alife() and coop_net and coop_net.skad_tp_all then coop_net.skad_tp_all(pos, vector():set(start[1].x,1.4,start[1].z)) end -- COOP: skad3 under_tp
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadUnder 'pf_skad_undercover.script: arrive teleport broadcast (edit 59)' '-- COOP: skad3 under_tp' $o $n
+
+# 59.4: pf_skad_front.script
+$o = @'
+    if not rt.dark then
+        level.add_complex_effector("fade_in_out",105295)
+        rt.dark=now+1100
+        return
+    end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    if not rt.dark then
+        level.add_complex_effector("fade_in_out",105295)
+        if alife() and coop_net and coop_net.skad_fade then coop_net.skad_fade(105295, true) end -- COOP: skad3 front_fade
+        rt.dark=now+1100
+        return
+    end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadFront 'pf_skad_front.script: fade in broadcast (edit 59)' '-- COOP: skad3 front_fade' $o $n
+
+$o = @'
+    db.actor:set_actor_position(vector():set(616.65,-5.135,1385.85))
+    db.actor:set_actor_direction(2.60) -- Same arrival as Old Friend.
+    level.remove_pp_effector(105295)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    db.actor:set_actor_position(vector():set(616.65,-5.135,1385.85))
+    db.actor:set_actor_direction(2.60) -- Same arrival as Old Friend.
+    if alife() and coop_net and coop_net.skad_tp_all then coop_net.skad_tp_all(vector():set(616.65,-5.135,1385.85), nil, 2.60) end -- COOP: skad3 front_tp
+    level.remove_pp_effector(105295)
+    if alife() and coop_net and coop_net.skad_fade then coop_net.skad_fade(105295, false) end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadFront 'pf_skad_front.script: teleport and fade out broadcast (edit 59)' '-- COOP: skad3 front_tp' $o $n
+
+# 59.5: pf_skad_march.script
+$o = @'
+        if not rt.dark then
+            level.add_complex_effector("fade_in_out",105284)
+            rt.dark=now+1100
+        elseif now>=rt.dark then
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        if not rt.dark then
+            level.add_complex_effector("fade_in_out",105284)
+            if alife() and coop_net and coop_net.skad_fade then coop_net.skad_fade(105284, true) end -- COOP: skad3 march_fade
+            rt.dark=now+1100
+        elseif now>=rt.dark then
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadMarch 'pf_skad_march.script: fade in broadcast (edit 59)' '-- COOP: skad3 march_fade' $o $n
+
+$o = @'
+            a:set_actor_position(behind)
+            a:set_actor_direction(seat.yaw)
+            -- Power is an increment, consumed on the next physics update.
+            -- God mode suspends those updates; do not queue a delayed drain.
+            if not is_god_mode() then a.power=-a.power end
+            level.remove_pp_effector(105284)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+            a:set_actor_position(behind)
+            a:set_actor_direction(seat.yaw)
+            if alife() and coop_net and coop_net.skad_tp_all then coop_net.skad_tp_all(behind, nil, seat.yaw) end -- COOP: skad3 march_tp
+            -- Power is an increment, consumed on the next physics update.
+            -- God mode suspends those updates; do not queue a delayed drain.
+            if not is_god_mode() then a.power=-a.power end
+            level.remove_pp_effector(105284)
+            if alife() and coop_net and coop_net.skad_fade then coop_net.skad_fade(105284, false) end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadMarch 'pf_skad_march.script: teleport and fade out broadcast (edit 59)' '-- COOP: skad3 march_tp' $o $n
+
+# 59.6: pf_skad_rescue.script
+$o = @'
+    if not rt.dark then
+        level.add_complex_effector("fade_in_out",105285)
+        rt.dark=now+1100
+        return
+    end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    if not rt.dark then
+        level.add_complex_effector("fade_in_out",105285)
+        if alife() and coop_net and coop_net.skad_fade then coop_net.skad_fade(105285, true) end -- COOP: skad3 rescue_fade
+        rt.dark=now+1100
+        return
+    end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadRescue 'pf_skad_rescue.script: fade in broadcast (edit 59)' '-- COOP: skad3 rescue_fade' $o $n
+
+$o = @'
+        a:set_actor_position(vector():set(384.87,0.05,936.55))
+        a:set_actor_direction(2.948)
+        s.rescue="report"
+    else
+        -- A clear patch on the cabin floor beside the reserved cot.
+        a:set_actor_position(vector():set(616.65,-5.135,1385.85))
+        a:set_actor_direction(2.60)
+        pf_skad_sweep.finish_rescue()
+        s.rescue="complete"
+    end
+    rt.dark=nil
+    level.remove_pp_effector(105285)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        a:set_actor_position(vector():set(384.87,0.05,936.55))
+        a:set_actor_direction(2.948)
+        if alife() and coop_net and coop_net.skad_tp_all then coop_net.skad_tp_all(vector():set(384.87,0.05,936.55), nil, 2.948) end -- COOP: skad3 rescue_tp
+        s.rescue="report"
+    else
+        -- A clear patch on the cabin floor beside the reserved cot.
+        a:set_actor_position(vector():set(616.65,-5.135,1385.85))
+        a:set_actor_direction(2.60)
+        if alife() and coop_net and coop_net.skad_tp_all then coop_net.skad_tp_all(vector():set(616.65,-5.135,1385.85), nil, 2.60) end
+        pf_skad_sweep.finish_rescue()
+        s.rescue="complete"
+    end
+    rt.dark=nil
+    level.remove_pp_effector(105285)
+    if alife() and coop_net and coop_net.skad_fade then coop_net.skad_fade(105285, false) end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadRescue 'pf_skad_rescue.script: teleport and fade out broadcast (edit 59)' '-- COOP: skad3 rescue_tp' $o $n
+
+# 59.7: pf_skad_friend.script
+$o = @'
+    if not rt.dark then
+        level.add_complex_effector("fade_in_out",105286)
+        rt.dark=now+1100
+        runtime.next_at=now
+        return
+    end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    if not rt.dark then
+        level.add_complex_effector("fade_in_out",105286)
+        if alife() and coop_net and coop_net.skad_fade then coop_net.skad_fade(105286, true) end -- COOP: skad3 friend_fade
+        rt.dark=now+1100
+        runtime.next_at=now
+        return
+    end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadFriend 'pf_skad_friend.script: fade in broadcast (edit 59)' '-- COOP: skad3 friend_fade' $o $n
+
+$o = @'
+        a:set_actor_position(vector():set(-1251.60,-0.29,-79.10))
+        a:set_actor_direction(0.13)
+        s.phase="walk"
+    else
+        a:set_actor_position(vector():set(616.65,-5.135,1385.85))
+        a:set_actor_direction(2.60)
+        s.phase="report"
+        runtime.friend_post=nil
+    end
+    level.remove_pp_effector(105286)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        a:set_actor_position(vector():set(-1251.60,-0.29,-79.10))
+        a:set_actor_direction(0.13)
+        if alife() and coop_net and coop_net.skad_tp_all then coop_net.skad_tp_all(vector():set(-1251.60,-0.29,-79.10), nil, 0.13) end -- COOP: skad3 friend_tp
+        s.phase="walk"
+    else
+        a:set_actor_position(vector():set(616.65,-5.135,1385.85))
+        a:set_actor_direction(2.60)
+        if alife() and coop_net and coop_net.skad_tp_all then coop_net.skad_tp_all(vector():set(616.65,-5.135,1385.85), nil, 2.60) end
+        s.phase="report"
+        runtime.friend_post=nil
+    end
+    level.remove_pp_effector(105286)
+    if alife() and coop_net and coop_net.skad_fade then coop_net.skad_fade(105286, false) end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadFriend 'pf_skad_friend.script: teleport and fade out broadcast (edit 59)' '-- COOP: skad3 friend_tp' $o $n
+
+# 59.8: pf_skad_past.script
+$o = @'
+    if not rt.fade then
+        level.add_complex_effector("fade_in_out",105287)
+        rt.fade=now+1100
+        return
+    end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    if not rt.fade then
+        level.add_complex_effector("fade_in_out",105287)
+        if alife() and coop_net and coop_net.skad_fade then coop_net.skad_fade(105287, true) end -- COOP: skad3 past_fade
+        rt.fade=now+1100
+        return
+    end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadPast 'pf_skad_past.script: fade in broadcast (edit 59)' '-- COOP: skad3 past_fade' $o $n
+
+$o = @'
+        a:set_actor_position(vector():set(899.50,-7.60,1442.00))
+        a:actor_look_at_point(vector():set(gate.x,gate.y+1.5,gate.z))
+        s.phase="arrival"
+    else
+        a:set_actor_position(vector():set(625.49,-8.51,1386.60))
+        a:actor_look_at_point(vector():set(624.65,-7.31,1388.31))
+        s.phase="home"
+    end
+    level.remove_pp_effector(105287)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        a:set_actor_position(vector():set(899.50,-7.60,1442.00))
+        a:actor_look_at_point(vector():set(gate.x,gate.y+1.5,gate.z))
+        if alife() and coop_net and coop_net.skad_tp_all then coop_net.skad_tp_all(vector():set(899.50,-7.60,1442.00), vector():set(gate.x,gate.y+1.5,gate.z)) end -- COOP: skad3 past_tp
+        s.phase="arrival"
+    else
+        a:set_actor_position(vector():set(625.49,-8.51,1386.60))
+        a:actor_look_at_point(vector():set(624.65,-7.31,1388.31))
+        if alife() and coop_net and coop_net.skad_tp_all then coop_net.skad_tp_all(vector():set(625.49,-8.51,1386.60), vector():set(624.65,-7.31,1388.31)) end
+        s.phase="home"
+    end
+    level.remove_pp_effector(105287)
+    if alife() and coop_net and coop_net.skad_fade then coop_net.skad_fade(105287, false) end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadPast 'pf_skad_past.script: teleport and fade out broadcast (edit 59)' '-- COOP: skad3 past_tp' $o $n
+
+# 59.9: pf_skad_walk.script
+$o = @'
+    if not rt.dark then
+        level.add_complex_effector("fade_in_out",105288)
+        rt.dark=now+1100
+        return
+    end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    if not rt.dark then
+        level.add_complex_effector("fade_in_out",105288)
+        if alife() and coop_net and coop_net.skad_fade then coop_net.skad_fade(105288, true) end -- COOP: skad3 walk_fade
+        rt.dark=now+1100
+        return
+    end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadWalk 'pf_skad_walk.script: fade in broadcast (edit 59)' '-- COOP: skad3 walk_fade' $o $n
+
+$o = @'
+        a:set_actor_position(pos)
+        a:actor_look_at_point(vector():set(route[1].x,route[1].y+1.5,route[1].z))
+        s.phase,s.line,s.left="trail",1,2000
+    else
+        if s.back then
+            a:set_actor_position(vector():set(609.07,-5.13,1376.65))
+            a:actor_look_at_point(vector():set(609.02,-3.76,1374.89))
+        end
+        s.phase="pay"
+        runtime.walk_posts=nil
+        rt.slots={}
+    end
+    level.remove_pp_effector(105288)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        a:set_actor_position(pos)
+        a:actor_look_at_point(vector():set(route[1].x,route[1].y+1.5,route[1].z))
+        if alife() and coop_net and coop_net.skad_tp_all then coop_net.skad_tp_all(pos, vector():set(route[1].x,route[1].y+1.5,route[1].z)) end -- COOP: skad3 walk_tp
+        s.phase,s.line,s.left="trail",1,2000
+    else
+        if s.back then
+            a:set_actor_position(vector():set(609.07,-5.13,1376.65))
+            a:actor_look_at_point(vector():set(609.02,-3.76,1374.89))
+            if alife() and coop_net and coop_net.skad_tp_all then coop_net.skad_tp_all(vector():set(609.07,-5.13,1376.65), vector():set(609.02,-3.76,1374.89)) end
+        end
+        s.phase="pay"
+        runtime.walk_posts=nil
+        rt.slots={}
+    end
+    level.remove_pp_effector(105288)
+    if alife() and coop_net and coop_net.skad_fade then coop_net.skad_fade(105288, false) end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadWalk 'pf_skad_walk.script: teleport and fade out broadcast (edit 59)' '-- COOP: skad3 walk_tp' $o $n
+
+# --- Edit 60: Skadovsk Phase 2b FX, room door, radio & shareable reward sync ---
+$skadComms = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_comms.script'
+$skadScore = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_score.script'
+$skadRoom  = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_room.script'
+$skadRadio = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_radio.script'
+$skadKit   = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_kit.script'
+$skadSweep = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_sweep.script'
+$skadRomka = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_romka.script'
+$skadTower = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_tower.script'
+$skadOrd   = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_orders.script'
+$skadFind  = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_finders.script'
+$skadPatr  = Join-Path $GameDir 'ixr_addons\~pf-skad\scripts\pf_skad_patrol.script'
+
+# 60.1: pf_skad_comms.script
+$o = @'
+function reset()
+    if rt and rt.sound and rt.sound:playing() then rt.sound:stop() end
+    rt=nil
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function reset()
+    if rt and rt.sound and rt.sound:playing() then rt.sound:stop() end
+    if alife() and coop_net and coop_net.skad_fx then coop_net.skad_fx("vstop") end -- COOP: skad4 comms_vstop
+    rt=nil
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadComms 'pf_skad_comms.script: voice stop broadcast (edit 60)' '-- COOP: skad4 comms_vstop' $o $n
+
+$o = @'
+        snd.volume=.97
+        rt.sound=snd
+    end
+    rt.until_at=now+voices[n][2]
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        snd.volume=.97
+        rt.sound=snd
+    end
+    if alife() and coop_net and coop_net.skad_fx then coop_net.skad_fx("v", tostring(n)) end -- COOP: skad4 comms_voice
+    rt.until_at=now+voices[n][2]
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadComms 'pf_skad_comms.script: voice play broadcast (edit 60)' '-- COOP: skad4 comms_voice' $o $n
+
+$o = @'
+    db.actor:give_game_news(tr("pf_skad_intercept_"..row[2]),tr("pf_skad_intercept_"..(air.sent+1)),
+        row[3],0,5800,0)
+    air.sent=air.sent+1
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    db.actor:give_game_news(tr("pf_skad_intercept_"..row[2]),tr("pf_skad_intercept_"..(air.sent+1)),
+        row[3],0,5800,0)
+    if alife() and coop_net and coop_net.skad_fx then coop_net.skad_fx("n", string.format("%s;%s;%s;5800", "pf_skad_intercept_"..row[2], "pf_skad_intercept_"..(air.sent+1), row[3])) end -- COOP: skad4 comms_n
+    air.sent=air.sent+1
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadComms 'pf_skad_comms.script: intercept news broadcast (edit 60)' '-- COOP: skad4 comms_n' $o $n
+
+# 60.2: pf_skad_score.script
+$o = @'
+local function clear()
+    if not rt then return end
+    stop(rt.sound)
+    stop(rt.tail)
+    if rt.duck then pf_copyright_music.clear_level_duck(key) end
+    rt=nil
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local function clear()
+    if not rt then return end
+    stop(rt.sound)
+    stop(rt.tail)
+    if rt.duck then pf_copyright_music.clear_level_duck(key) end
+    if alife() and coop_net and coop_net.skad_fx then coop_net.skad_fx("sc", "0;0;0") end -- COOP: skad4 score_clear
+    rt=nil
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadScore 'pf_skad_score.script: clear broadcast (edit 60)' '-- COOP: skad4 score_clear' $o $n
+
+$o = @'
+    if lengths[track]-rt.boundary<100 then rt.boundary=lengths[track] end
+    return true
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    if lengths[track]-rt.boundary<100 then rt.boundary=lengths[track] end
+    if alife() and coop_net and coop_net.skad_fx then coop_net.skad_fx("sc", string.format("%d;%d;%.4f", track, second, rt.gain or 0.3)) end -- COOP: skad4 score_enter
+    return true
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadScore 'pf_skad_score.script: enter broadcast (edit 60)' '-- COOP: skad4 score_enter' $o $n
+
+$o = @'
+    rt.mix_at=now+200
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    if alife() and coop_net and coop_net.skad_fx and math.abs(rt.gain-(rt.net_gain or -1))>0.02 then rt.net_gain=rt.gain; coop_net.skad_fx("scgain", string.format("%.4f", rt.gain)) end -- COOP: skad4 score_gain
+    rt.mix_at=now+200
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadScore 'pf_skad_score.script: throttled gain broadcast (edit 60)' '-- COOP: skad4 score_gain' $o $n
+
+# 60.3: pf_skad_room.script
+$o = @'
+    level.add_pp_effector("black.ppe",105292,false)
+    level.remove_pp_effector(105292)
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    level.add_pp_effector("black.ppe",105292,false)
+    level.remove_pp_effector(105292)
+    if alife() and coop_net and coop_net.skad_fx then coop_net.skad_fx("blow") end -- COOP: skad4 room_blow
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadRoom 'pf_skad_room.script: head blow broadcast (edit 60)' '-- COOP: skad4 room_blow' $o $n
+
+$o = @'
+local function door_tip(o,s)
+    if not (s.sentry_dead or s.codes_taken) then o:set_tip_text("pf_skad_room_locked") return end
+    o:set_tip_text(s.door_open and "pf_skad_room_close" or "pf_skad_room_open")
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local function door_tip(o,s)
+    if alife() and coop_net and coop_net.skad_room then coop_net.skad_room(o:id(), s.door_open, s.sentry_dead or s.codes_taken) end -- COOP: skad4 room_door_tip
+    if not (s.sentry_dead or s.codes_taken) then o:set_tip_text("pf_skad_room_locked") return end
+    o:set_tip_text(s.door_open and "pf_skad_room_close" or "pf_skad_room_open")
+end
+
+function coop_toggle_door(o)
+    local s=current()
+    if not s or not o or not (s.sentry_dead or s.codes_taken) then return end
+    local binder=o:binded_object()
+    if binder and prepare(binder,s) then
+        s.door_open=not s.door_open
+        binder.last=time_global()
+        moving=binder
+        door_tip(o,s)
+    end
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadRoom 'pf_skad_room.script: door tip sync and toggle helper (edit 60)' '-- COOP: skad4 room_door_tip' $o $n
+
+$o = @'
+function pf_skad_fixture:update(delta)
+    object_binder.update(self,delta)
+    if self.sec==door then
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function pf_skad_fixture:update(delta)
+    object_binder.update(self,delta)
+    if alife() == nil then -- COOP: skad4 room_client_update
+        if self.sec==door then
+            local st=coop_net and coop_net.skad_room_state and coop_net.skad_room_state[self.object:id()]
+            if st then
+                if not st.unlocked then
+                    self.object:set_tip_text("pf_skad_room_locked")
+                else
+                    self.object:set_tip_text(st.open and "pf_skad_room_close" or "pf_skad_room_open")
+                end
+                local ph=self.object:get_physics_object()
+                if ph then ph:stop_anim(); ph:anim_time_set(st.open and opened or 0) end
+            end
+        end
+        return
+    end
+    if self.sec==door then
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadRoom 'pf_skad_room.script: client door update (edit 60)' '-- COOP: skad4 room_client_update' $o $n
+
+$o = @'
+function pf_skad_fixture:use_callback(o,who)
+    if not db.actor or not who or who:id()~=db.actor:id() or not who:alive() then return end
+    local s=current()
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function pf_skad_fixture:use_callback(o,who)
+    if not db.actor or not who or who:id()~=db.actor:id() or not who:alive() then return end
+    if not alife() then if self.sec==door and coop_net and coop_net.send_host then coop_net.send_host("skadroom_use", tostring(self.object:id())) end return end -- COOP: skad4 room_client_use
+    local s=current()
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadRoom 'pf_skad_room.script: client door use request (edit 60)' '-- COOP: skad4 room_client_use' $o $n
+
+# 60.4: pf_skad_radio.script
+$o = @'
+local impl = {}
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local active_binders = {} -- COOP: skad4 radio_local_binders
+local impl = {}
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadRadio 'pf_skad_radio.script: local active_binders (edit 60)' '-- COOP: skad4 radio_local_binders' $o $n
+
+$o = @'
+function impl.play_next_track(self)
+	local track_id = impl.playlist_index(self)
+	self.current_track = track_id
+	self.phase = "track"
+	self.silence_deadline_ms = 0
+	impl.play_sound(self, self.tracks[track_id].sound)
+	impl.update_tip(self)
+end
+
+function impl.begin_silence(self, now)
+	impl.stop_sound(self)
+	self.current_track = 0
+	self.phase = "silence"
+	self.silence_deadline_ms = now + settings.silence_ms
+	impl.update_tip(self)
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function impl.play_next_track(self)
+	local track_id = impl.playlist_index(self)
+	self.current_track = track_id
+	self.phase = "track"
+	self.silence_deadline_ms = 0
+	impl.play_sound(self, self.tracks[track_id].sound)
+	impl.update_tip(self)
+	if alife() and coop_net and coop_net.skad_radio then coop_net.skad_radio(self.object:id(), self.powered, self.tracks == gothic, self.current_track or 0) end -- COOP: skad4 radio_bcast_track
+end
+
+function impl.begin_silence(self, now)
+	impl.stop_sound(self)
+	self.current_track = 0
+	self.phase = "silence"
+	self.silence_deadline_ms = now + settings.silence_ms
+	impl.update_tip(self)
+	if alife() and coop_net and coop_net.skad_radio then coop_net.skad_radio(self.object:id(), self.powered, self.tracks == gothic, self.current_track or 0) end -- COOP: skad4 radio_bcast_silence
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadRadio 'pf_skad_radio.script: broadcast on track/silence (edit 60)' '-- COOP: skad4 radio_bcast_track' $o $n
+
+$o = @'
+function impl.enter_off_state(self)
+	impl.stop_sound(self)
+	self.current_track = 0
+	self.phase = "off"
+	self.silence_deadline_ms = 0
+	impl.update_tip(self)
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function impl.enter_off_state(self)
+	impl.stop_sound(self)
+	self.current_track = 0
+	self.phase = "off"
+	self.silence_deadline_ms = 0
+	impl.update_tip(self)
+	if alife() and coop_net and coop_net.skad_radio then coop_net.skad_radio(self.object:id(), self.powered, self.tracks == gothic, self.current_track or 0) end -- COOP: skad4 radio_bcast_off
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadRadio 'pf_skad_radio.script: broadcast on off (edit 60)' '-- COOP: skad4 radio_bcast_off' $o $n
+
+$o = @'
+	impl.ensure_fixed(self)
+	impl.update_tip(self)
+	return true
+end
+
+function pf_skad_radio_binder:net_destroy()
+	impl.clear_music_duck(self)
+	impl.stop_sound(self)
+	self.object:set_callback(callback.use_object, nil)
+	object_binder.net_destroy(self)
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+	impl.ensure_fixed(self)
+	impl.update_tip(self)
+	active_binders[self.object:id()] = self
+	if not alife() and coop_net and coop_net.send_host then coop_net.send_host("skadradio_req", tostring(self.object:id())) end -- COOP: skad4 radio_req
+	return true
+end
+
+function coop_broadcast(id)
+	local b = active_binders and active_binders[id]
+	if b and alife() and coop_net and coop_net.skad_radio then
+		coop_net.skad_radio(id, b.powered, b.tracks == gothic, b.current_track or 0)
+	end
+end
+
+function coop_toggle(id)
+	local b = active_binders and active_binders[id]
+	if b and alife() then b:use_callback(b.object, db.actor) end
+end
+
+function coop_apply(id, powered, is_gothic, track_id)
+	local b = active_binders and active_binders[id]
+	if not b or alife() ~= nil then return end
+	b.powered = powered
+	b.tracks = is_gothic and gothic or tracks
+	b.current_track = track_id or 0
+	if not powered then
+		b.phase = "off"
+	elseif b.current_track > 0 then
+		b.phase = "track"
+	else
+		b.phase = "silence"
+	end
+	if not powered or b.current_track == 0 then
+		impl.stop_sound(b)
+	elseif b.tracks[b.current_track] then
+		impl.play_sound(b, b.tracks[b.current_track].sound)
+	end
+	impl.update_tip(b)
+end
+
+function pf_skad_radio_binder:net_destroy()
+	if active_binders then active_binders[self.object:id()] = nil end
+	impl.clear_music_duck(self)
+	impl.stop_sound(self)
+	self.object:set_callback(callback.use_object, nil)
+	object_binder.net_destroy(self)
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadRadio 'pf_skad_radio.script: active_binders and client req (edit 60)' '-- COOP: skad4 radio_req' $o $n
+
+$o = @'
+function pf_skad_radio_binder:update(delta)
+	object_binder.update(self, delta)
+	if not self.physics_fixed then impl.ensure_fixed(self) end
+
+	local now = time_global()
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function pf_skad_radio_binder:update(delta)
+	object_binder.update(self, delta)
+	if not self.physics_fixed then impl.ensure_fixed(self) end
+	if alife() == nil then return end -- COOP: skad4 radio_client_idle
+
+	local now = time_global()
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadRadio 'pf_skad_radio.script: client update idle (edit 60)' '-- COOP: skad4 radio_client_idle' $o $n
+
+$o = @'
+function pf_skad_radio_binder:use_callback(object, who)
+	self.powered = not self.powered
+	local now = time_global()
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+function pf_skad_radio_binder:use_callback(object, who)
+	if not alife() then if not who or not db.actor or who:id() ~= db.actor:id() or not who:alive() then return end; if coop_net and coop_net.send_host then coop_net.send_host("skadradio_use", tostring(self.object:id())) end return end -- COOP: skad4 radio_client_use
+	self.powered = not self.powered
+	local now = time_global()
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadRadio 'pf_skad_radio.script: client use request (edit 60)' '-- COOP: skad4 radio_client_use' $o $n
+
+# 60.5: Shareable rewards
+$o = @'
+    news_manager.relocate_item(db.actor,"in",f.art_section,1)
+    return f.art_reward
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    news_manager.relocate_item(db.actor,"in",f.art_section,1)
+    if alife() and coop_net and coop_net.skad_reward_item then coop_net.skad_reward_item(f.art_section) end -- COOP: skad4 kit_camp_reward
+    return f.art_reward
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadKit 'pf_skad_kit.script: camp artifact reward sync (edit 60)' '-- COOP: skad4 kit_camp_reward' $o $n
+
+$o = @'
+    a:give_money(20000)
+    f.paid,f.paying=true,nil
+    news_manager.relocate_money(a,"in",20000)
+    return true
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    a:give_money(20000)
+    f.paid,f.paying=true,nil
+    news_manager.relocate_money(a,"in",20000)
+    if alife() and coop_net then if coop_net.skad_reward_item then coop_net.skad_reward_item("wpn_skad_w1300") end; if coop_net.skad_reward_ammo then coop_net.skad_reward_ammo("ammo_12x70_buck", 80) end; if coop_net.skad_reward_money then coop_net.skad_reward_money(20000) end end -- COOP: skad4 kit_pay_reward
+    return true
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadKit 'pf_skad_kit.script: finish_payment reward sync (edit 60)' '-- COOP: skad4 kit_pay_reward' $o $n
+
+$o = @'
+    news_manager.relocate_item(actor,"in",scope,1)
+    news_manager.relocate_money(actor,"in",5000)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    news_manager.relocate_item(actor,"in",scope,1)
+    news_manager.relocate_money(actor,"in",5000)
+    if alife() and coop_net then if coop_net.skad_reward_item then coop_net.skad_reward_item(scope) end; if coop_net.skad_reward_money then coop_net.skad_reward_money(5000) end end -- COOP: skad4 sweep_finish_reward
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadSweep 'pf_skad_sweep.script: finish_report reward sync (edit 60)' '-- COOP: skad4 sweep_finish_reward' $o $n
+
+$o = @'
+        actor:give_money(sum)
+        news_manager.relocate_money(actor,"in",sum)
+    else
+        local section="wpn_skad_vss"
+        local sim=alife(); if not sim then return end -- COOP: skad1 claim_reward
+        local item=sim:create(section,actor:position(),actor:level_vertex_id(),actor:game_vertex_id(),actor:id())
+        if not item then return end
+        xr_logic.pstor_store(actor,weapon_choice,2)
+        news_manager.relocate_item(actor,"in",section,1)
+    end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        actor:give_money(sum)
+        news_manager.relocate_money(actor,"in",sum)
+        if alife() and coop_net and coop_net.skad_reward_money then coop_net.skad_reward_money(sum) end -- COOP: skad4 sweep_claim_cash
+    else
+        local section="wpn_skad_vss"
+        local sim=alife(); if not sim then return end -- COOP: skad1 claim_reward
+        local item=sim:create(section,actor:position(),actor:level_vertex_id(),actor:game_vertex_id(),actor:id())
+        if not item then return end
+        xr_logic.pstor_store(actor,weapon_choice,2)
+        news_manager.relocate_item(actor,"in",section,1)
+        if alife() and coop_net and coop_net.skad_reward_item then coop_net.skad_reward_item(section) end -- COOP: skad4 sweep_claim_item
+    end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadSweep 'pf_skad_sweep.script: claim_reward sync (edit 60)' '-- COOP: skad4 sweep_claim_cash' $o $n
+
+$o = @'
+    s.reward,s.phase=section,receipt
+    news_manager.relocate_item(a,"in",section,1)
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    s.reward,s.phase=section,receipt
+    news_manager.relocate_item(a,"in",section,1)
+    if alife() and coop_net and coop_net.skad_reward_item then coop_net.skad_reward_item(section) end -- COOP: skad4 romka_reward
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadRomka 'pf_skad_romka.script: reward sync (edit 60)' '-- COOP: skad4 romka_reward' $o $n
+
+$o = @'
+    s.phase="done"
+    news_manager.relocate_item(a,"in",s.ammo,300)
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    s.phase="done"
+    news_manager.relocate_item(a,"in",s.ammo,300)
+    if alife() and coop_net and coop_net.skad_reward_ammo then coop_net.skad_reward_ammo(s.ammo, 300) end -- COOP: skad4 tower_reward
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadTower 'pf_skad_tower.script: ammo reward sync (edit 60)' '-- COOP: skad4 tower_reward' $o $n
+
+$o = @'
+    s.phase="done"
+    news_manager.relocate_item(a,"in",s.ammo,s.total)
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    s.phase="done"
+    news_manager.relocate_item(a,"in",s.ammo,s.total)
+    if alife() and coop_net and coop_net.skad_reward_ammo then coop_net.skad_reward_ammo(s.ammo, s.total) end -- COOP: skad4 walk_reward
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadWalk 'pf_skad_walk.script: ammo reward sync (edit 60)' '-- COOP: skad4 walk_reward' $o $n
+
+$o = @'
+        root().pf_skad_orders={gift=true}
+        news_manager.relocate_item(db.actor,"in","af_medusa",1)
+    end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+        root().pf_skad_orders={gift=true}
+        news_manager.relocate_item(db.actor,"in","af_medusa",1)
+        if alife() and coop_net and coop_net.skad_reward_item then coop_net.skad_reward_item("af_medusa") end -- COOP: skad4 orders_medusa
+    end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadOrd 'pf_skad_orders.script: medusa reward sync (edit 60)' '-- COOP: skad4 orders_medusa' $o $n
+
+$o = @'
+                a:give_money(6000)
+                tell(game.translate_string("jup_b6_scientist_novikov"),"signal","ui_inGame2_Novikov")
+                news_manager.relocate_money(a,"in",6000)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+                a:give_money(6000)
+                tell(game.translate_string("jup_b6_scientist_novikov"),"signal","ui_inGame2_Novikov")
+                news_manager.relocate_money(a,"in",6000)
+                if alife() and coop_net and coop_net.skad_reward_money then coop_net.skad_reward_money(6000) end -- COOP: skad4 finders_reward
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadFind 'pf_skad_finders.script: money reward sync (edit 60)' '-- COOP: skad4 finders_reward' $o $n
+
+$o = @'
+    a:give_money(order.pay)
+    news_manager.relocate_money(a,"in",order.pay)
+end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+    a:give_money(order.pay)
+    news_manager.relocate_money(a,"in",order.pay)
+    if alife() and coop_net and coop_net.skad_reward_money then coop_net.skad_reward_money(order.pay) end -- COOP: skad4 patrol_reward
+end
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $skadPatr 'pf_skad_patrol.script: money reward sync (edit 60)' '-- COOP: skad4 patrol_reward' $o $n
+
 $alifeSrc  = Join-Path $GameDir 'gamedata\spawns\all.spawn'
 $alifeDst  = Join-Path $GameDir 'gamedata\levels\pripyat_full\alife.spawn'
 $alifeTodo = $false
