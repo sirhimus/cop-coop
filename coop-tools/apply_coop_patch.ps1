@@ -10356,6 +10356,217 @@ $n = @'
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMultiIfInstalled $tableGuestFile 'pf_table_guest.script: hide_put for spawned guest props (edit 98)' 'COOP: dev160 hide_table_guest' $o $n
 
+# Edit 99: the quests of the A-Life NPC (addon pf-pa-quests) for every player. An item given by a script in the coop has no server name (I.same failed: the NPC did not
+# see his own gas mask, the map mark pointed into nowhere); only the inventory of db.actor was read (every player in turn: the task flipped and spammed "updated");
+# a load gives the carried items new ids; the broken item was not broken on the client.
+$paqFile = @((Join-Path $GameDir 'ixr_addons\~pf-pa-quests\scripts\pf_paq_runtime.script'))
+$o = @'
+npc:name()==ref.name and npc:section()==ref.section and I.object(ref)~=nil
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+(npc:name()==ref.name or ref.name=='' and npc:name()==npc:section()) and npc:section()==ref.section and I.object(ref)~=nil -- COOP: paq_same
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $paqFile 'pf_paq_runtime.script: quest item without a server name (edit 99)' 'COOP: paq_same' $o $n
+$o = @'
+function I.active(q,starting)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+-- COOP: paq_helpers BEGIN -- the quests of the A-Life NPC for EVERY player of a co-op game (a solo game goes the way of Kord)
+function I.coop_players() -- the living players, nil = not a co-op game
+    if IsGameTypeSingle() or not coop_talk or not coop_talk.players_near then return nil end
+    local ok,list=pcall(coop_talk.players_near)
+    if ok and list and #list>0 then return list end
+end
+function I.coop_remote() -- this pass runs for a client, not for the host
+    return coop_talk and coop_talk.is_remote_actor and coop_talk.is_remote_actor() or false
+end
+function I.coop_holder(id) -- the player body with this entity id (players are not in the A-Life registry)
+    for _,p in ipairs(I.coop_players() or {}) do if p:id()==id then return p end end
+end
+function I.coop_plan(q,returning) -- does ONE of the living players carry all requested things
+    local list=I.coop_players()
+    if not list then return I.plan(q,returning) end
+    local saved,found=db.actor,nil
+    for _,p in ipairs(list) do
+        db.actor=p; S.inventory=nil
+        local ok,plan=pcall(I.plan,q,returning)
+        if ok and plan then found=plan; break end
+        if not ok then I.log('coop plan: '..tostring(plan)) end
+    end
+    db.actor=saved; S.inventory=nil
+    return found
+end
+function I.coop_damage(item,condition) -- the broken quest item: the client must see the same condition
+    item:set_condition(condition)
+    if not IsGameTypeSingle() and level.coop_item_condition then level.coop_item_condition(item:id(),condition) end
+end
+function I.coop_rebind(q) -- a load or a reconnect gives the inventory NEW ids: find the quest item again
+    local list=I.coop_players()
+    if not list or not q.item or q.submitted or q.returned then return end
+    local current=I.object(q.item)
+    if current then
+        local p=I.coop_holder(current.parent_id)
+        if p then q.coop_holder=p:name() end
+        return
+    end
+    local want,reserved=q.item,{}
+    for _,other in pairs(S.data.quests) do if other~=q and other.item and I.live(other) then reserved[other.item.id]=true end end
+    local best,best_diff,best_name
+    for _,p in ipairs(list) do
+        if want.name~='' or not q.coop_holder or p:name()==q.coop_holder then
+            p:iterate_inventory(function(_,item)
+                if item:section()==want.section and not reserved[item:id()] then
+                    local server=alife():object(item:id())
+                    if server and server:name()==want.name then
+                        local diff=math.abs(item:condition()-(q.repair_condition or 1))
+                        if not best or diff<best_diff then best,best_diff,best_name=server,diff,p:name() end
+                    end
+                end
+                return false
+            end,p)
+        end
+    end
+    if best then
+        q.item=I.ref(best); q.coop_holder=best_name; S.inventory=nil
+        q.needs_damage=nil -- the save keeps the condition; never damage a found item again
+        I.log(q.task_id..' item found again, id '..tostring(best.id))
+    end
+end
+-- COOP: paq_helpers END
+function I.active(q,starting)
+    I.coop_rebind(q)
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $paqFile 'pf_paq_runtime.script: co-op helpers (edit 99)' 'COOP: paq_helpers' $o $n
+$o = @'
+if q.item and not item then I.close(q,'failed','stash_item_lost'); return end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+if q.item and not item then q.stage='active'; if not I.coop_players() then I.close(q,'failed','stash_item_lost') end; return end -- COOP: paq_lost
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $paqFile 'pf_paq_runtime.script: lost stash item does not fail the quest in co-op (edit 99)' 'COOP: paq_lost' $o $n
+$o = @'
+q.stage=item and item.parent_id==db.actor:id() and 'ready' or 'active'
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+q.stage=item and (item.parent_id==db.actor:id() or I.coop_holder(item.parent_id)) and 'ready' or 'active' -- COOP: paq_stash_ready
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $paqFile 'pf_paq_runtime.script: stash item of any player (edit 99)' 'COOP: paq_stash_ready' $o $n
+$o = @'
+I.plan(q,false) and 'ready' or 'active'
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+I.coop_plan(q,false) and 'ready' or 'active'
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $paqFile 'pf_paq_runtime.script: things of any player make the quest ready (edit 99)' 'I.coop_plan(q,false)' $o $n
+$o = @'
+not I.plan(q,true)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+not I.coop_plan(q,true)
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $paqFile 'pf_paq_runtime.script: map mark looks at every player (edit 99)' 'I.coop_plan(q,true)' $o $n
+$o = @'
+return parent and parent.id or o.id, not parent or parent.id~=db.actor:id()
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+if I.coop_holder(o.parent_id) then return o.parent_id,false end -- COOP: paq_mark
+            return parent and parent.id or o.id, not parent or parent.id~=db.actor:id()
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $paqFile 'pf_paq_runtime.script: map mark on the player who carries the item (edit 99)' 'COOP: paq_mark' $o $n
+$o = @'
+                I.task(q,advanced)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+                if not I.coop_remote() then I.task(q,advanced) end -- COOP: paq_task
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $paqFile 'pf_paq_runtime.script: one task update for all players (edit 99)' 'COOP: paq_task' $o $n
+$o = @'
+q.joined=true
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+q.joined=true; q.coop_leader=db.actor:name() -- COOP: paq_leader
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $paqFile 'pf_paq_runtime.script: who leads the escorted NPC (edit 99)' 'COOP: paq_leader' $o $n
+$o = @'
+follow=q.joined==true,anchor=q.anchor,
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+follow=q.joined==true,anchor=q.anchor,leader=q.coop_leader,
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $paqFile 'pf_paq_runtime.script: leader in the NPC orders (edit 99)' 'leader=q.coop_leader' $o $n
+$o = @'
+item:set_condition(q.repair_condition or .25)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+I.coop_damage(item,q.repair_condition or .25)
+'@
+$n = $n.Replace("`r`n", "`n")
+if (Test-Path -LiteralPath $paqFile[0]) { Plan-Literal $paqFile[0] 'pf_paq_runtime.script: broken item on every machine (edit 99)' 'I.coop_damage(item,q.repair_condition' $o $n 2 }
+$o = @'
+item.parent_id~=db.actor:id() then return false end
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+item.parent_id~=db.actor:id() then I.message(I.tr('pf_paq_missing_items')); return false end -- COOP: paq_submit
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $paqFile 'pf_paq_runtime.script: reply when the speaker has no stash item (edit 99)' 'COOP: paq_submit' $o $n
+
+# Edit 100: the escorted / rescued NPC follows the player who came for him, not always the host.
+$paqWorldFile = @((Join-Path $GameDir 'ixr_addons\~pf-pseudo-alife\scripts\pf_pa_world.script'))
+$o = @'
+local point = order.follow and (actor_position or db.actor:position()) or order.anchor
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local lead -- COOP: paq_follow
+    if order.follow and order.leader and not IsGameTypeSingle() and coop_talk and coop_talk.players_near then
+        for _,p in ipairs(coop_talk.players_near()) do if p:name()==order.leader then lead=p end end
+    end
+    local point = order.follow and (lead and lead:position() or actor_position or db.actor:position()) or order.anchor
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $paqWorldFile 'pf_pa_world.script: escort follows its player (edit 100)' 'COOP: paq_follow' $o $n
+$o = @'
+local lv = order.follow and db.actor:level_vertex_id() or point.lv
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local lv = order.follow and (lead or db.actor):level_vertex_id() or point.lv
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $paqWorldFile 'pf_pa_world.script: escort level vertex (edit 100)' '(lead or db.actor):level_vertex_id()' $o $n
+$o = @'
+local gv = order.follow and db.actor:game_vertex_id() or point.gv
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+local gv = order.follow and (lead or db.actor):game_vertex_id() or point.gv
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMultiIfInstalled $paqWorldFile 'pf_pa_world.script: escort game vertex (edit 100)' '(lead or db.actor):game_vertex_id()' $o $n
+
 $alifeSrc  = Join-Path $GameDir 'gamedata\spawns\all.spawn'
 $alifeDst  = Join-Path $GameDir 'gamedata\levels\pripyat_full\alife.spawn'
 $alifeTodo = $false
