@@ -203,9 +203,11 @@ bool CSE_ALifeDynamicObject::redundant				() const
 
 /// ---------------------------- CSE_ALifeInventoryBox ---------------------------------------------
 
-void CSE_ALifeInventoryBox::add_online	(const bool &update_registries)
+void CSE_ALifeInventoryBox::add_online    (const bool &update_registries)
 {
-	CSE_ALifeDynamicObjectVisual		*object = (this);
+	CSE_ALifeDynamicObjectVisual        *object = (this);
+	if (!IsGameTypeSingle() && !object->children.empty()) // COOP: boxdiag1o (diagnostics)
+		Msg("* [coop-box] online box [%u][%s] children=%u", u32(ID), name_replace(), u32(object->children.size()));
 
 	NET_Packet					tNetPacket;
 	ClientID					clientID;
@@ -277,11 +279,13 @@ void CSE_ALifeInventoryBox::add_offline	(const xr_vector<ALife::_OBJECT_ID> &sav
 		);
 #endif
 		
-		ALife::_OBJECT_ID				item_id = inventory_item->base()->ID;
-		inventory_item->base()->ID		= object->alife().server().PerformIDgen(item_id);
+		ALife::_OBJECT_ID                item_id = inventory_item->base()->ID;
+		inventory_item->base()->ID        = object->alife().server().PerformIDgen(item_id);
+		if (!IsGameTypeSingle() && inventory_item->base()->ID != item_id) // COOP: boxdiag1i (diagnostics)
+			Msg("! [coop-box] offline: item id changed %u -> %u, box [%u][%s]", u32(item_id), u32(inventory_item->base()->ID), u32(ID), name_replace());
 
 		if (!child->can_save()) {
-			object->alife().release		(child);
+			object->alife().release        (child);
 			--i;
 			--n;
 			continue;

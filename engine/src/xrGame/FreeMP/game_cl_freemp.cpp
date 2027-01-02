@@ -246,6 +246,8 @@ void game_cl_freemp::TranslateGameMessage(u32 msg, NET_Packet& P)
 					if (coop_action == 0) coop_env.SetWeatherFX(coop_name);
 					else coop_env.StartWeatherFXFromTime(coop_name, coop_time);
 				}
+				else if (coop_action == 1 && coop_env.IsWFXPlaying() && fabsf(coop_env.wfx_time - coop_time) > 3.f * coop_env.fTimeFactor) // COOP: surgewfx1 (diagnostics only)
+					Msg("* [coop-surge] wfx drift: client=%.0f host=%.0f", coop_env.wfx_time, coop_time);
 			}
 		}
 	}break;

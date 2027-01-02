@@ -332,6 +332,15 @@ local function cs_shelter_tick(el)
     local now = time_global()
     lz_nm_surge_cover.update(now)
     local safe = lz_nm_surge_cover.actor_in_dynamic_cover() and true or false
+    if safe ~= cs.diag_safe or now >= (cs.diag_next or 0) then -- COOP: surgediag1 (temporary)
+        cs.diag_safe = safe
+        cs.diag_next = now + 5000
+        pcall(function()
+            local c, p = lz_nm_surge_cover, db.actor:position()
+            coop_log(string.format("[coop-surge] diag client el=%.0f safe=%s ratio=%s supported=%s level=%s pos=%.1f,%.1f,%.1f",
+                el, tostring(safe), tostring(c.cover_ratio()), tostring(c.is_supported_level()), tostring(level.name()), p.x, p.y, p.z))
+        end)
+    end
     if cs.cover_sent ~= safe or now >= (cs.cover_next or 0) then
         cs.cover_sent = safe
         cs.cover_next = now + 1000
@@ -340,6 +349,7 @@ local function cs_shelter_tick(el)
 end
 local function coop_surge_cleanup(why)
     if not cs.on then return end
+    coop_log("[coop-surge] diag client cleanup: " .. tostring(why)) -- COOP: surgediag3 (temporary)
     local id = db.actor and db.actor:id()
     if id then
         if cs.rumble then pcall(xr_sound.stop_sound_looped, id, "blowout_rumble") end
@@ -371,19 +381,41 @@ local function coop_surge_reset()
         end
     end)
 end
+-- COOP: surgeclk1 -- the host leads the surge clock: its surge may be ahead of the weather effect that starts from zero here
+local clk = {}
+local function on_surgeclk(payload)
+    if payload == "end" then clk.el = nil; clk.over = true return end
+    local v = tonumber(payload)
+    if v then clk.el = v; clk.at = time_global(); clk.over = nil end
+end
 local function coop_client_surge_tick()
     if OnServer() or not db.actor then return end
     local ok, err = pcall(function()
-        local active = level.is_wfx_playing() and level.get_weather() == SURGE_FX
-        if not active then coop_surge_cleanup("weather fx ended") return end
+        if not clk.reg then coop_net.register("surgeclk", on_surgeclk); clk.reg = true end
+        local now = time_global()
+        local wfx = level.is_wfx_playing() and level.get_weather() == SURGE_FX
+        if clk.over then -- the surge of the host has ended
+            if cs.on then cs_try("radio after", cs_radio_after); coop_surge_cleanup("host surge ended") end
+            if not wfx then clk.over = nil end
+            return
+        end
+        local host_el = nil
+        if clk.el and now - clk.at < 6000 then host_el = clk.el + (now - clk.at) / 1000 end
+        if not wfx and not host_el then coop_surge_cleanup("weather fx ended") return end
         local tf = level.get_time_factor()
         if not tf or tf <= 0 then return end
-        local el = (SURGE_LEN + 10 * tf - level.get_wfx_time()) / tf
-        if el < 0 then el = 0 end
+        local wfx_el = nil
+        if wfx then wfx_el = math.max(0, (SURGE_LEN + 10 * tf - level.get_wfx_time()) / tf) end
+        local el = host_el or wfx_el
+        if host_el and wfx_el and now >= (clk.log or 0) then
+            clk.log = now + 10000
+            coop_log(string.format("[coop-surge] diag clock: weather=%.1f host=%.1f", wfx_el, host_el))
+        end
         if el >= SURGE_END then cs_try("radio after", cs_radio_after); coop_surge_cleanup("surge time over") return end
         local id = db.actor:id()
         if not cs.on then
-            cs = { on = true, late = el > 8, sec = -1 }
+            cs = { on = true, late = el > 25, sec = -1 }
+            coop_log(string.format("[coop-surge] diag client start el=%.1f late=%s wfx=%s", el, tostring(cs.late), tostring(wfx))) -- COOP: surgediag2 (temporary)
             cs_ensure_themes()
             if cs.late then
                 -- joined in the middle: no one-shot sounds, only the continuous state (like the 'loaded' branch of surge_manager)
@@ -475,6 +507,7 @@ local function coop_surge_damage_tick(my_id)
         local m = surge_manager.get_surge_manager()
         if not m or not m.started then
             sd.sec = -1; sd.kill_done = false
+            if sd.clk_on then sd.clk_on = false; pcall(coop_net.send, "surgeclk", "end") end -- COOP: surgeclk3
             return
         end
         local tf = level.get_time_factor()
@@ -482,6 +515,8 @@ local function coop_surge_damage_tick(my_id)
         local dsec = math.ceil(game.get_game_time():diffSec(m.inited_time) / tf)
         if dsec == sd.sec then return end
         sd.sec = dsec
+        sd.clk_on = true
+        if dsec % 2 == 0 then pcall(coop_net.send, "surgeclk", tostring(dsec)) end -- COOP: surgeclk4
         if dsec < 140 then return end
         if dsec >= 185 then
             if sd.kill_done then return end
@@ -496,6 +531,14 @@ local function coop_surge_damage_tick(my_id)
                 if not rep_ok then rep = -1 end
                 local in_static = coop_remote_in_static_cover(m, o:position())
                 local safe = in_static or rep == 1
+                if dsec == 140 or dsec == 160 or dsec == 180 or dsec >= 185 then -- COOP: surgediag4 (temporary)
+                    pcall(function()
+                        local p, name = o:position(), "?"
+                        pcall(function() name = o:character_name() end)
+                        coop_log(string.format("[coop-surge] diag host dsec=%d id=%d name=%s safe=%s rep=%s static=%s health=%.2f pos=%.1f,%.1f,%.1f level=%s",
+                            dsec, id, tostring(name), tostring(safe), tostring(rep), tostring(in_static), o.health, p.x, p.y, p.z, tostring(level.name())))
+                    end)
+                end
                 if not safe then
                     if dsec >= 185 then
                         o:kill(o)

@@ -598,6 +598,13 @@ static void UpdateSSSGrass(CActor* actor) {
 void CGamePersistent::OnFrame()
 {
 	PROF_EVENT("CGamePersistent OnFrame");
+	{ // COOP: sndmute1g -- co-op: in the Esc menu or an inactive window the sounds are silent but keep playing (the radio stays in step)
+		static bool coop_muted = false;
+		const bool coop_mute = g_pGameLevel && !IsGameTypeSingle() && ((m_pMainMenu && m_pMainMenu->IsActive()) || !Device.b_is_Active);
+		if (::Sound && (coop_mute || coop_muted))
+			::Sound->set_master_volume(coop_mute ? 0.f : 1.f);
+		coop_muted = coop_mute;
+	}
     UpdateSSSGrass(g_pGameLevel && !m_pMainMenu->IsActive() ? Actor() : nullptr);
     UpdateSSSGrassEvents(g_pGameLevel && !m_pMainMenu->IsActive() ? Actor() : nullptr);
     // COP_ENGINE_PATCH: COP-ENG-128 - optional R4 runtime bridge; no engine/game ABI change.
@@ -834,7 +841,8 @@ float CGamePersistent::MtlTransparent(u32 mtl_idx)
 {
 	return GMLib.GetMaterialByIdx((u16)mtl_idx)->fVisTransparencyFactor;
 }
-static BOOL bRestorePause	= FALSE;
+static BOOL bRestorePause    = FALSE;
+static bool coop_app_kept_sound = false; // COOP: sndmute1d
 static BOOL bEntryFlag		= TRUE;
 
 void CGamePersistent::OnAppActivate		()
@@ -842,12 +850,14 @@ void CGamePersistent::OnAppActivate		()
 	bool bIsMP = (g_pGameLevel && Level().game && !IsGameTypeSingle());
 	bIsMP		&= !Device.Paused();
 
+	const BOOL coop_sound = coop_app_kept_sound ? FALSE : TRUE; // COOP: sndmute1e
+	coop_app_kept_sound = false;
 	if( !bIsMP )
 	{
-		Device.Pause			(FALSE, !bRestorePause, TRUE, "CGP::OnAppActivate");
+		Device.Pause            (FALSE, !bRestorePause, coop_sound, "CGP::OnAppActivate");
 	}else
 	{
-		Device.Pause			(FALSE, TRUE, TRUE, "CGP::OnAppActivate MP");
+		Device.Pause            (FALSE, TRUE, coop_sound, "CGP::OnAppActivate MP");
 	}
 
 	bEntryFlag = TRUE;
@@ -867,7 +877,8 @@ void CGamePersistent::OnAppDeactivate	()
 		Device.Pause			(TRUE, TRUE, TRUE, "CGP::OnAppDeactivate");
 	}else
 	{
-		Device.Pause			(TRUE, FALSE, TRUE, "CGP::OnAppDeactivate MP");
+		coop_app_kept_sound = !IsGameTypeSingle(); // COOP: sndmute1f
+		Device.Pause            (TRUE, FALSE, coop_app_kept_sound ? FALSE : TRUE, "CGP::OnAppDeactivate MP");
 	}
 	bEntryFlag = FALSE;
 }

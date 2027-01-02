@@ -78,7 +78,17 @@ void CALifeSwitchManager::remove_online(CSE_ALifeDynamicObject *object, bool upd
 	PROF_EVENT("ALife/remove_online");
 	object->m_bOnline			= false;
 	
-	m_saved_chidren				= object->children;
+	// COOP: boxdiag1s (diagnostics)
+	if (!IsGameTypeSingle() && smart_cast<CSE_ALifeInventoryBox*>(object) && !object->children.empty())
+	{
+		u32 coop_reg = 0;
+		for (ALife::_OBJECT_ID coop_id : object->children)
+			if (objects().object(coop_id, true))
+				++coop_reg;
+		Msg("* [coop-box] offline box [%u][%s] children=%u in_alife=%u", u32(object->ID), object->name_replace(), u32(object->children.size()), coop_reg);
+	}
+
+	m_saved_chidren                = object->children;
 	CSE_ALifeTraderAbstract		*inventory_owner = smart_cast<CSE_ALifeTraderAbstract*>(object);
 	if (inventory_owner) {
 		m_saved_chidren.erase	(

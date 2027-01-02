@@ -627,8 +627,22 @@ void	CActor::Hit(SHit* pHDS)
 	if (m_coop_down) return; // COOP: down1 -- nothing hurts a downed player
 	if (OnServer() && m_coop_help_left > 0.f && pHDS->power > 0.f) // COOP: down9 -- a hit stops the help
 	{
-		m_coop_help_left = 0.f;
-		CoopDownSend(5, 0.f);
+		// COOP: revivehit1 -- only an attack stops the help: radiation, anomaly fields and other environment damage do not
+		const bool coop_attack = pHDS->power >= 0.01f && pHDS->who != this && (pHDS->hit_type == ALife::eHitTypeWound ||
+			pHDS->hit_type == ALife::eHitTypeWound_2 || pHDS->hit_type == ALife::eHitTypeFireWound ||
+			pHDS->hit_type == ALife::eHitTypeExplosion || pHDS->hit_type == ALife::eHitTypeStrike);
+		static u32 coop_next_log = 0;
+		if (coop_attack || Device.dwTimeGlobal >= coop_next_log)
+		{
+			coop_next_log = Device.dwTimeGlobal + 1000;
+			Msg("* [coop-down] the helper [%u] got a hit: type=%d power=%.4f who=%s stops=%d", u32(ID()), int(pHDS->hit_type), pHDS->power,
+				pHDS->who ? pHDS->who->cNameSect().c_str() : "none", int(coop_attack));
+		}
+		if (coop_attack)
+		{
+			m_coop_help_left = 0.f;
+			CoopDownSend(5, 0.f);
+		}
 	}
 	bool b_initiated = pHDS->aim_bullet; // physics strike by poltergeist
 

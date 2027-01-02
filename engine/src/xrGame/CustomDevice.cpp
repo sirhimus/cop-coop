@@ -179,7 +179,7 @@ void CCustomDevice::ToggleDetector(bool bFastMode, bool switching)
 				{
 					if (itm->GetState() == CHUDState::eIdle)
 					{
-						itm->SwitchState(CHUDState::ePrepareDetector);
+						itm->CoopLocalSwitch(CHUDState::ePrepareDetector); // COOP: detknife1a
 					}
 				}
 				else
@@ -235,10 +235,15 @@ void CCustomDevice::SwitchState(u32 S)
 
 void CCustomDevice::ShowingCallback(CBlend* B)
 {
-	ToggleDetector(g_player_hud->attached_item(0) != nullptr, true);
+	// COOP: detpose1 -- on the host the "show" arrives a frame later, after the hands are given back; a client shows it at once, so hands first
+	const bool coop_client = !IsGameTypeSingle() && OnClient();
+	if (!coop_client)
+		ToggleDetector(g_player_hud->attached_item(0) != nullptr, true);
 	g_player_hud->ResetBlockedPartID();
 	g_player_hud->OnMovementChanged(mcAnyMove);
 	g_player_hud->RestoreHandBlends("right_hand");
+	if (coop_client)
+		ToggleDetector(g_player_hud->attached_item(0) != nullptr, true);
 }
 
 void CCustomDevice::switch_device()
@@ -272,6 +277,17 @@ bool CCustomDevice::need_renderable()
 
 void CCustomDevice::OnStateSwitch(u32 S)
 {
+	// COOP: detother1 -- the detector of ANOTHER player must not attach to our hands or animate them (rule of pda1); only remember its state
+	CActor* coop_owner = H_Parent() ? H_Parent()->cast_actor() : nullptr;
+	if (!IsGameTypeSingle() && coop_owner && H_Parent() != Level().CurrentControlEntity())
+	{
+		SetState(S);
+		if (CHudItem::object().Remote()) // COOP: detother1b
+			SetNextState(S);
+		SetPending(FALSE);
+		return;
+	}
+
 	inherited::OnStateSwitch(S);
 
 	switch (S)
@@ -412,7 +428,7 @@ void CCustomDevice::PlayWpnFinishDetector()
 	CHudItem* itm = (iitem) ? iitem->cast_hud_item() : nullptr;
 	if (itm != nullptr && itm->GetState() == CHUDState::eIdle && itm->m_eAnimationsFlags.test(af_finish_detector))
 	{
-		itm->SwitchState(CHUDState::eFinishDetector);
+		itm->CoopLocalSwitch(CHUDState::eFinishDetector); // COOP: detknife1b
 	}
 }
 

@@ -963,6 +963,7 @@ public:
 	void CoopDoorCmd(u16 bone, u8 cmd, bool forwarded = false); // cmd 0 = use (toggle), 1 = open, 2 = close
 	void CoopSetFollower(bool follower);
 	void CoopFollowerUpdate();
+	void CoopFollowerDoors(); // COOP: cardoor1h
 	bool m_coop_follower = false;
 	u32 m_coop_follower_since = 0;
 	// COOP: head angles of the driver (signed byte = 1/256 of a turn), received in the car packet, applied to a remote driver in UpdateCL

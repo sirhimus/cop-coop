@@ -153,7 +153,9 @@ void CLevel::g_sv_Spawn		(CSE_Abstract* E)
 			NET_Packet	GEN;
 			GEN.write_start();
 			GEN.read_start();
-			GEN.w_u16			(u16(O->ID()));
+			GEN.w_u16            (u16(O->ID()));
+			if (!Objects.net_Find(E->ID_Parent)) // COOP: boxdiag1n (diagnostics)
+				Msg("! [coop-box] spawn of item [%u][%s]: its owner [%u] is not on this machine", u32(E->ID), E->name_replace(), u32(E->ID_Parent));
 			cl_Process_Event(E->ID_Parent, GE_OWNERSHIP_TAKE, GEN);
 			//*/
 		}

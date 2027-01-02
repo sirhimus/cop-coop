@@ -11,6 +11,7 @@
 #include "ai_debug.h"
 #include "Level.h" // COOP: worldfix1
 #include "xrServer.h" // COOP: worldfix1
+#include "xrServer_Objects_ALife.h" // COOP: boxdiag1h
 
 // COOP: worldfix1 -- how many children of the last save were NOT in the A-Life registry (see CALifeObjectRegistry::save)
 static u32 s_coop_unreg_saved = 0;
@@ -54,7 +55,10 @@ bool CALifeObjectRegistry::save				(IWriter &memory_stream, CSE_ALifeDynamicObje
 	memory_stream.w_u16			(u16(tNetPacket.B.count));
 	memory_stream.w				(tNetPacket.B.data,tNetPacket.B.count);
 
-	ALife::OBJECT_VECTOR::const_iterator	I = object->children.begin();
+	if (!IsGameTypeSingle() && !object->children.empty() && smart_cast<CSE_ALifeInventoryBox*>(object)) // COOP: boxdiag1r (diagnostics)
+		Msg("* [coop-box] save box [%u][%s] children=%u", u32(object->ID), object->name_replace(), u32(object->children.size()));
+
+	ALife::OBJECT_VECTOR::const_iterator    I = object->children.begin();
 	ALife::OBJECT_VECTOR::const_iterator	E = object->children.end();
 	for ( ; I != E; ++I) {
 		CSE_ALifeDynamicObject	*child = this->object(*I,true);
@@ -70,11 +74,12 @@ bool CALifeObjectRegistry::save				(IWriter &memory_stream, CSE_ALifeDynamicObje
 				++s_coop_unreg_saved;
 			}
 		}
-		if (!child)
+		if (!child || !child->can_save()) // COOP: boxdiag1c (diagnostics)
+		{
+			if (!IsGameTypeSingle() && smart_cast<CSE_ALifeInventoryBox*>(object))
+				Msg("! [coop-box] save box [%u]: child [%u] NOT saved (%s)", u32(object->ID), u32(*I), child ? "cannot be saved" : "no entity");
 			continue;
-
-		if (!child->can_save())
-			continue;
+		}
 
 		if (!save(memory_stream,child,object_count)) return false;
 	}

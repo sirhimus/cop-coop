@@ -129,8 +129,9 @@ public:
 	bool						IsHiding			()	const		{	return GetState() == eHiding;}
 	bool						IsShowing			()	const		{	return GetState() == eShowing;}
 
-	virtual void				SwitchState			(u32 S);
-	virtual void				OnStateSwitch		(u32 S);
+	virtual void                SwitchState            (u32 S);
+	virtual void                OnStateSwitch        (u32 S);
+	void                        CoopLocalSwitch        (u32 S); // COOP: detknife1h
 
 	virtual void				OnAnimationEnd		(u32 state);
 	virtual void				OnMotionMark		(u32 state, const motion_marks&);

@@ -1,6 +1,8 @@
 #include "StdAfx.h"
 #include "xrServer.h"
 #include "xrserver_objects.h"
+#include "xrServer_Objects_ALife.h" // COOP: boxdiag1k
+#include "Level.h"
 
 #include "../../../xrScripts/script_engine.h"
 
@@ -56,6 +58,10 @@ bool xrServer::Process_event_reject	(NET_Packet& P, const ClientID sender, const
 			e_entity->ID_Parent, id_parent, e_parent->name_replace(), id_entity, Device.dwFrame);
 		//it can't be !!!
 	}
+
+	if (!IsGameTypeSingle() && smart_cast<CSE_ALifeInventoryBox*>(e_parent)) // COOP: boxdiag1j (diagnostics)
+		Msg("* [coop-box] out of box [%u][%s]: item [%u][%s] left=%u by=%u t=%u", u32(id_parent), e_parent->name_replace(), u32(id_entity),
+			e_entity->s_name.c_str(), u32(C.size() - 1), sender.value(), Device.dwTimeGlobal);
 
 	game->OnDetach(id_parent,id_entity);
 

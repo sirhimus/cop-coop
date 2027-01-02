@@ -234,6 +234,7 @@ void CCar::SCarSound::StopDcpLoops()
 
 void CCar::SCarSound::QueueDoorSound(u16 bone_id, bool opening)
 {
+	Msg("[coop-cardoor] sound car=%u bone=%u open=%d follower=%d t=%u", u32(pcar->ID()), u32(bone_id), int(opening), int(pcar->m_coop_follower), Device.dwTimeGlobal); // COOP: cardoor1s (temporary)
 	if (pcar->m_dcp_white_niva_profile)
 		pending_door_sounds.emplace_back(bone_id, opening);
 }

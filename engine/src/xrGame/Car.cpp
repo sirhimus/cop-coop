@@ -833,6 +833,8 @@ void CCar::CoopSetFollower(bool follower)
 	}
 }
 
+// COOP: cardoor1a -- the doors of a followed car are bones teleported from the network states. Reading a door after a physics step was wrong:
+// between two teleports the joint pulled a "closed" door back, so the state flapped (crackling door, "open" and "close" sounds at once).
 void CCar::CoopFollowerUpdate()
 {
 	m_doors_update.clear();
@@ -842,20 +844,49 @@ void CCar::CoopFollowerUpdate()
 		d.update = false;
 		if (!d.Joint || !d.Joint->bActive || d.state == CCarDoor::broken)
 			continue;
+		// COOP: temporary diagnostics -- physics moved the door away from what the network said
+		if (m_CarNetUpdates.size() >= 2 && _abs(d.GetAngle() - d.coop_net_angle) > 0.1f)
+		{
+			static u32 coop_next = 0;
+			if (Device.dwTimeGlobal >= coop_next)
+			{
+				coop_next = Device.dwTimeGlobal + 500;
+				Msg("[coop-cardoor] fight car=%u bone=%u net=%.3f phys=%.3f open=%d t=%u", u32(ID()), u32(d.bone_id), d.coop_net_angle,
+					d.GetAngle(), int(d.state == CCarDoor::opened), Device.dwTimeGlobal);
+			}
+		}
+	}
+	if (m_CarNetUpdates.size() < 2)
+		CoopFollowerDoors(); // COOP: a parked car that gets no network states yet
+	if (!m_steering_wheels.empty())
+		m_steer_angle = m_steering_wheels.begin()->GetSteerAngle() * 0.1f + m_steer_angle * 0.9f;
+}
+
+// COOP: the state of the doors of a followed car, read right after the network state was put on the bones
+void CCar::CoopFollowerDoors()
+{
+	for (auto& kv : m_doors)
+	{
+		CCarDoor& d = kv.second;
+		if (!d.Joint || !d.Joint->bActive || d.state == CCarDoor::broken)
+			continue;
 		// COOP: hysteresis (a swinging door must not toggle the state); a real change plays the sound that the owner played
 		const float coop_span = d.pos_open * (d.opened_angle - d.closed_angle);
 		const float coop_frac = coop_span > EPS ? d.pos_open * (d.GetAngle() - d.closed_angle) / coop_span : 0.f;
 		const bool coop_was_open = (d.state == CCarDoor::opened || d.state == CCarDoor::opening);
 		const bool coop_is_open = coop_was_open ? coop_frac > 0.03f : coop_frac > 0.06f; // COOP: sound when the door leaves / reaches the closed position
 		d.state = coop_is_open ? CCarDoor::opened : CCarDoor::closed;
-		d.Joint->SetForce(d.torque, 0); // COOP: flapfix1 - a light flap (BRDM view slits) of a followed car swung freely between the teleports of the network states and shook on every bump; hold it the way the owner holds an open door (the pose is teleported anyway)
+		d.Joint->SetForce(d.torque, 0); // COOP: flapfix1 - a light flap (BRDM view slits) of a followed car swung freely between the teleports; hold it the way the owner holds an open door
 		d.Joint->SetVelocity(0.f, 0);
-		d.Joint->SetLimits(coop_is_open ? d.saved_lo : 0.f, coop_is_open ? d.saved_hi : 0.f, 0); // COOP: fix2 (D1) - a closed door of a followed car is locked shut exactly like the owner's closed door (the teleported pose made it wobble); an open one stays free
-		if (coop_is_open != coop_was_open && !m_CarNetUpdates.empty() && Device.dwTimeGlobal - m_coop_follower_since > 4000 && m_car_sound)
-			m_car_sound->QueueDoorSound(d.bone_id, coop_is_open);
+		d.Joint->SetLimits(coop_is_open ? d.saved_lo : 0.f, coop_is_open ? d.saved_hi : 0.f, 0); // COOP: fix2 (D1) - a closed door of a followed car is locked shut like the owner's; an open one stays free
+		d.coop_net_angle = d.GetAngle();
+		if (coop_is_open != coop_was_open)
+		{
+			Msg("[coop-cardoor] net car=%u bone=%u open=%d frac=%.3f t=%u", u32(ID()), u32(d.bone_id), int(coop_is_open), coop_frac, Device.dwTimeGlobal);
+			if (!m_CarNetUpdates.empty() && Device.dwTimeGlobal - m_coop_follower_since > 4000 && m_car_sound)
+				m_car_sound->QueueDoorSound(d.bone_id, coop_is_open);
+		}
 	}
-	if (!m_steering_wheels.empty())
-		m_steer_angle = m_steering_wheels.begin()->GetSteerAngle() * 0.1f + m_steer_angle * 0.9f;
 }
 
 void CCar::cb_Steer(CBoneInstance* B)
@@ -1679,6 +1710,8 @@ void CCar::Interpolate()
 			newState.previous_quaternion = oldState.quaternion;
 			pSyncObj->set_State(newState);
 		}
+		if (m_coop_follower)
+			CoopFollowerDoors(); // COOP: cardoor1b
 	}
 
 	// COOP: set_State teleports without velocity, so the shell fell asleep and its bones (doors, hood, trunk) stopped updating
@@ -5348,7 +5381,7 @@ Fvector	CCar::ExitVelocity()
 
 bool CCar::DoorHit(float P, s16 element, ALife::EHitType hit_type)
 {
-	if (hit_type == ALife::eHitTypeStrike && P > 20.f)
+	if (hit_type == ALife::eHitTypeStrike && P > 20.f && !m_coop_follower) // COOP: cardoor1c
 	{
 		for (auto& [ID, DoorObj] : m_doors)
 		{

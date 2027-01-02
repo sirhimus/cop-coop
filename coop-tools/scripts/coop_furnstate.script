@@ -398,18 +398,23 @@ local function host_on_door(actor_id, payload)
     local last = host.door_at[id]
     if last and t - last < DOOR_HOST_MIN_MS then return end
     local object = level.object_by_id(id)
-    if not object then return end
+    if not object then L("[coop-furnstate] doordiag host: no object id=" .. id) return end -- COOP: doordiag1 (temporary)
     local def = pf_hf_furniture.definition(object:section())
+    L("[coop-furnstate] doordiag host request id=" .. id .. " by=" .. tostring(actor_id) .. " sec=" .. tostring(object:section()) ..
+        " furniture=" .. tostring(def ~= nil and def.kind == "door") .. " sliding=" .. tostring(def and def.sliding))
     local furn = (def ~= nil and def.kind == "door") -- COOP: phdoor1: a level door has no furniture definition
     if furn and def.sliding then return end
     local lvl = nil
     if not furn then
         if not PH_DOORS then return end
         lvl = phd_action(id)
-        if not lvl then return end
+        if not lvl then L("[coop-furnstate] doordiag host: no ph_door scheme id=" .. id) return end -- COOP: doordiag3
     end
     local who = level.object_by_id(actor_id)
-    if who and object:position():distance_to(who:position()) > DOOR_RANGE then return end
+    if who and object:position():distance_to(who:position()) > DOOR_RANGE then
+        L("[coop-furnstate] doordiag host: too far " .. tostring(object:position():distance_to(who:position()))) -- COOP: doordiag2
+        return
+    end
     host.door_at[id] = t
     if lvl then -- COOP: phdoor1
         pcall(phd_poll) -- the state before the use becomes the base of this door
@@ -419,7 +424,13 @@ local function host_on_door(actor_id, payload)
         L("[coop-furnstate] phdoor host use id=" .. tostring(id) .. " by=" .. tostring(actor_id) .. " closed " .. tostring(before) .. " -> " .. tostring(lvl.st.closed) .. (okl and "" or (" ERROR " .. tostring(errl))))
         return
     end
+    local st0 = nil -- COOP: doordiag4 (temporary)
+    pcall(function() local s = pf_hf_furniture.state(id); st0 = s and s.door_closed end)
     local ok, res = pcall(pf_hf_doors.use, object, db.actor)
+    pcall(function()
+        local s = pf_hf_furniture.state(id)
+        L("[coop-furnstate] doordiag host use id=" .. id .. " closed " .. tostring(st0) .. " -> " .. tostring(s and s.door_closed) .. " ok=" .. tostring(ok) .. " res=" .. tostring(res))
+    end)
 end
 
 local function host_tick()
@@ -602,6 +613,7 @@ local function client_door_request(id)
     local last = cl.door_req_at[id]
     if last and t - last < DOOR_REQ_MIN_MS then return true end
     cl.door_req_at[id] = t
+    L("[coop-furnstate] doordiag client request id=" .. tostring(id)) -- COOP: doordiag5 (temporary)
     coop_net.send_host(TAG_DOOR, tostring(id))
     return true
 end
@@ -685,8 +697,40 @@ local function client_phdoor_tick()
     end
 end
 
+-- COOP: doordiag7 (temporary) -- the doors next to this client, printed when something about them changes
+local dd = { next = 0, seen = {} }
+local function client_door_diag()
+    local t = now()
+    if t < dd.next or not db.actor then return end
+    dd.next = t + 3000
+    nearest.set(5, db.actor:position())
+    for index = 0, nearest.size() - 1 do
+        local o = nearest.get(index)
+        local def = o and pf_hf_furniture.definition(o:section())
+        if o and ((def and def.kind == "door") or string.find(o:section(), "door")) then
+            local id = o:id()
+            local st = db.storage[id]
+            local hinge = door_action(id)
+            local closed = nil
+            if hinge then closed = hinge.st.closed end
+            local text = "sec=" .. tostring(o:section()) .. " furniture=" .. tostring(def ~= nil) .. " scheme=" .. tostring(st and st.active_scheme) ..
+                " hinge=" .. tostring(hinge ~= nil) .. " closed=" .. tostring(closed) .. " host_closed=" .. tostring(cl.door_want[id]) ..
+                " sliding=" .. tostring(def and def.sliding) .. " use_hooked=" .. tostring(cl.ucb_done)
+            if dd.seen[id] ~= text then
+                dd.seen[id] = text
+                L("[coop-furnstate] doordiag client door id=" .. id .. " " .. text)
+            end
+        end
+    end
+end
+
 local function client_tick()
     client_flush()
+    local okd, errd = pcall(client_door_diag)
+    if not okd and not dd.err then
+        dd.err = true
+        L("[coop-furnstate] doordiag error: " .. tostring(errd))
+    end
     client_door_tick()
     pcall(client_phdoor_tick) -- COOP: phdoor1
     if not cl.got_snap then

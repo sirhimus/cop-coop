@@ -161,7 +161,8 @@ void CMainMenu::Activate	(bool bActivate)
 		(m_screenshotFrame == Device.dwFrame-1) ||
 		(m_screenshotFrame == Device.dwFrame+1))	return;
 
-	bool b_is_single				= IsGameTypeSingle();
+	bool b_is_single                = IsGameTypeSingle();
+	static bool coop_kept_sound = false; // COOP: sndmute1a -- co-op: the menu does not pause the sounds (the radio goes on), they are only silenced (GamePersistent)
 
 	if(g_dedicated_server && bActivate) return;
 
@@ -172,7 +173,8 @@ void CMainMenu::Activate	(bool bActivate)
             Actor()->GetPDA()->Close3D();
         }
 		b_shniaganeed_pp			= true;
-		Device.Pause				(TRUE, FALSE, TRUE, "mm_activate1");
+		coop_kept_sound = g_pGameLevel && !b_is_single; // COOP: sndmute1b
+		Device.Pause                (TRUE, FALSE, coop_kept_sound ? FALSE : TRUE, "mm_activate1");
 		m_Flags.set					(flActive|flNeedChangeCapture,TRUE);
 
 		m_Flags.set					(flRestoreCursor,GetUICursor().IsVisible());
@@ -250,7 +252,8 @@ void CMainMenu::Activate	(bool bActivate)
 		if(m_Flags.test(flRestoreCursor))
 			GetUICursor().Show			();
 
-		Device.Pause					(FALSE, TRUE, TRUE, "mm_deactivate2");
+		Device.Pause                    (FALSE, TRUE, coop_kept_sound ? FALSE : TRUE, "mm_deactivate2"); // COOP: sndmute1c
+		coop_kept_sound = false;
 
 		if(m_Flags.test(flNeedVidRestart))
 		{

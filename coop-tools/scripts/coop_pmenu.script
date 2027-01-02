@@ -345,7 +345,8 @@ function coop_money_wnd:OnKeyboard(dik, action)
 end
 
 -- ================================================================ money: the answers of the host (shown on the machine of the player the line is for)
-local ERR_TEXT = {far = "coop_pm_err_far", gone = "coop_pm_err_gone", dead = "coop_pm_err_dead", money = "coop_pm_err_money", bad = "coop_pm_err_bad", item = "coop_pm_err_item", busy = "coop_pm_err_busy"}
+local ERR_TEXT = {far = "coop_pm_err_far", gone = "coop_pm_err_gone", dead = "coop_pm_err_dead", money = "coop_pm_err_money", bad = "coop_pm_err_bad", item = "coop_pm_err_item", busy = "coop_pm_err_busy",
+    hit = "coop_pm_err_hit", stop = "coop_pm_err_stop"} -- COOP: revivehit2
 
 local function show_res(ok, a, nick)
     if ok then
@@ -755,14 +756,18 @@ local function revive_stop(tid, r, why, code)
     revives[tid] = nil
     pcall(function() level.coop_help(r.helper, tid, 0) end)
     clog("[coop-pmenu] revive stopped: " .. tostring(r.helper) .. " -> " .. tostring(tid) .. " reason=" .. why)
-    notify_med_res(r.helper, false, r.item, code or "busy", "")
+    notify_med_res(r.helper, false, r.item, code or "stop", "") -- COOP: revivehit3 -- was "busy": the text spoke of a medicine already working
+    if why == "hit" then -- the downed man is told too
+        pcall(coop_net.send, "pstop", tostring(tid))
+        if tid == my_id() then tip(tr("coop_pm_revive_hit")) end
+    end
 end
 
 local function revive_step(tid, r, now)
     local giver, target = level.object_by_id(r.helper), level.object_by_id(tid)
     if not giver or not target then return revive_stop(tid, r, "gone") end
     if not is_alive(giver) or not is_alive(target) or is_down(r.helper) or not is_down(tid) then return revive_stop(tid, r, "state") end
-    if not level.coop_is_helping(r.helper) then return revive_stop(tid, r, "hit") end
+    if not level.coop_is_helping(r.helper) then return revive_stop(tid, r, "hit", "hit") end -- COOP: revivehit4
     if now >= r.t_fix then
         if not r.pos then
             r.pos = vector():set(giver:position())
@@ -877,6 +882,7 @@ coop_net.register_client("pmedres", on_pmedres)
 coop_net.register("pmedfx", on_pmedfx)
 coop_net.register("pmedok", on_pmedok)
 coop_net.register("psay", on_psay) -- COOP: down9
+coop_net.register("pstop", function(payload) if tonumber(payload) == my_id() then tip(tr("coop_pm_revive_hit")) end end) -- COOP: revivehit5
 
 -- called by the ENGINE (CActor::ActorUse, ActorInput.cpp, COOP: pmenu3) when F is pressed while looking at a live other player in range
 local function use_player_impl(tid)

@@ -16,6 +16,21 @@ local errors = 0
 local next_send = 0
 local hold_until = 0
 local reflash_module
+-- COOP: pdainst1 -- the software is one for the group: everybody gets the journal message of the installation
+local TAG_INST = "pdainst"
+local INSTALL_TEXT = { "lz_ph_usb1_installed", "lz_ph_usb2_installed", "lz_ph_usb3_installed" }
+local host_level, started_at
+
+local function show_install(number)
+    local id = INSTALL_TEXT[tonumber(number) or 0]
+    if not id or not db.actor then return end
+    db.actor:give_game_news(game.translate_string("st_tip"), game.translate_string(id), "pf_actor_thought_icon", 0, 6000, 0)
+end
+
+local function announce(installer_id, number)
+    coop_net.send(TAG_INST, tostring(installer_id) .. ";" .. tostring(number))
+    if db.actor and db.actor:id() ~= installer_id then show_install(number) end
+end
 
 local function L(text)
     pcall(function() log(text) end)
@@ -92,6 +107,8 @@ function ops.usb(actor_id, real, rest)
     alife_storage_manager.get_state()[STATE_KEY].installed_usb_level = usb
     release(id)
     next_send = 0
+    host_level = usb -- COOP: pdainst2
+    pcall(announce, actor_id, usb)
     L("[coop-pdahack] host: player " .. actor_id .. " installed USB-" .. usb)
 end
 
@@ -229,6 +246,10 @@ local function install_client()
     coop_net.register(TAG_USB, client_on_level)
     coop_net.register(TAG_NEWS, client_on_news)
     coop_net.register(TAG_MSG, client_on_msg)
+    coop_net.register(TAG_INST, function(payload) -- COOP: pdainst3
+        local who, number = string.match(payload or "", "^(%d+);(%d+)$")
+        if db.actor and tonumber(who) ~= db.actor:id() then show_install(number) end
+    end)
 end
 
 -- ---------------------------------------------------------------- common
@@ -254,6 +275,10 @@ function tick()
         if role == "host" and time_global() >= next_send then
             next_send = time_global() + 3000
             local value = shared_level()
+            -- COOP: pdainst4 -- the host installed it himself (the solo path): the others are told
+            started_at = started_at or time_global()
+            if host_level and value > host_level and time_global() - started_at > 10000 then pcall(announce, db.actor:id(), value) end
+            host_level = value
             if value > 0 then coop_net.send(TAG_USB, tostring(value)) end
         end
     end)

@@ -163,9 +163,24 @@ void CHudItem::renderable_Render()
 	}
 }
 
+// COOP: detknife1c -- on a client weapon states come from the server, but the detector lives only on this machine:
+// "free the left hand" / "take it back" are played here, only for the item of the local player.
+void CHudItem::CoopLocalSwitch(u32 S)
+{
+	if (IsGameTypeSingle() || !OnClient())
+	{
+		SwitchState(S);
+		return;
+	}
+	if (object().H_Parent() != Level().CurrentControlEntity())
+		return;
+	SetNextState(S);
+	OnStateSwitch(S);
+}
+
 void CHudItem::SwitchState(u32 S)
 {
-	if (OnClient()) 
+	if (OnClient())
 		return;
 
 	SetNextState( S );
@@ -309,14 +324,14 @@ void CHudItem::OnAnimationEnd(u32 state)
 	case eSprintEnd:
 	case eBore:
 	case eDeviceSwitch:
-	case eFinishDetector:
 	{
 		SwitchState(eIdle);
 		break;
 	}
+	case eFinishDetector: // COOP: detknife1d -- these two end on this machine
 	case ePrepareDetector:
 	{
-		SwitchState(eIdle);
+		CoopLocalSwitch(eIdle);
 		break;
 	}
 	};
