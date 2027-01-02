@@ -659,15 +659,14 @@ $n = @'
 '@
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $files9 'pf_dynamic_stashes.script: hunk 14/16 (orig. line 5903)' $n $o $n
+# COOP: dev.165 added lines between the two calls, so the anchor is the first call alone
 $o = @'
 	impl.update_stash_markers(now, actor_position)
-	local current_physical = impl.retire_far_undiscovered(actor_position)
 '@
 $o = $o.Replace("`r`n", "`n")
 $n = @'
 	impl.update_stash_markers(now, actor_position)
 	pcall(impl.coop_sync_markers, now) -- COOP: marks for the coop clients
-	local current_physical = impl.retire_far_undiscovered(actor_position)
 '@
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMulti $files9 'pf_dynamic_stashes.script: hunk 15/16 (orig. line 5929)' $n $o $n
