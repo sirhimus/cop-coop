@@ -413,7 +413,9 @@ bool CInventory::Slot(u16 slot_id, PIItem pIItem, bool bNotActivate, bool strict
 		if (!IsGameTypeSingle()) pIItem->object().processing_deactivate(); // COOP: hands2 -- slot-to-slot move: balance the activate below, the 8-bit counter overflowed and crashed
 	}
 
-	if (((m_iActiveSlot==slot_id) ||(m_iActiveSlot==NO_ACTIVE_SLOT) && m_iNextActiveSlot==NO_ACTIVE_SLOT) && (!bNotActivate))
+	// COOP: pda6 -- the PDA must not jump into the hands when it is put into its slot (a joining client then "closed" it and hid the weapon)
+	const bool coop_pda_quiet = !IsGameTypeSingle() && slot_id == PDA_SLOT && m_iActiveSlot != slot_id;
+	if (((m_iActiveSlot==slot_id) ||(m_iActiveSlot==NO_ACTIVE_SLOT) && m_iNextActiveSlot==NO_ACTIVE_SLOT) && (!bNotActivate) && !coop_pda_quiet)
 	{
 #ifdef DEBUG
 		Msg("---To Slot: activating slot [%d], Frame[%d]", slot_id, Device.dwFrame);

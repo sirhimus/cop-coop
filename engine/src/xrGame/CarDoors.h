@@ -23,7 +23,6 @@ public:
 	bool	spring_loaded;
 	bool	lock_open;
 	bool    close_sound_pending;
-	float    coop_net_angle = 0.f; // COOP: cardoor1d (diagnostics)
 
 	CCar*			pCar;
 	CPhysicsJoint*	Joint;

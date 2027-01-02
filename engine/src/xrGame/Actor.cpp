@@ -1874,6 +1874,43 @@ void CActor::UpdateCL()
 
 	CCustomDevice* dev = GetDevice();
 
+	// COOP: hands3 -- after a load the hands of a client could keep the sleeves of another outfit until he changed weapons.
+	// Twice a second compare them with the outfit that is worn; a mismatch that lasts over a second is repaired at once.
+	if (!IsGameTypeSingle() && this == Actor() && g_Alive() && !m_coop_down && Level().CurrentViewEntity() == this && !HudAnimator()->IsActive())
+	{
+		static u32 coop_hands_last = 0;
+		static u32 coop_hands_wrong = 0;
+		if (Device.dwTimeGlobal - coop_hands_last > (OnClient() ? 100u : 500u)) // COOP: hands4a -- a client has no other way to change sleeves with a weapon out
+		{
+			coop_hands_last = Device.dwTimeGlobal;
+			CCustomOutfit* coop_outfit = GetOutfit();
+			shared_str coop_want;
+			if (!coop_outfit)
+				coop_want = READ_IF_EXISTS(pSettings, r_string, "actor", "player_hud_default", "actor_hud");
+			else if (!coop_outfit->isDisableChangeSkin && pSettings->line_exist(coop_outfit->cNameSect().c_str(), "player_hud_section"))
+				coop_want = pSettings->r_string(coop_outfit->cNameSect().c_str(), "player_hud_section");
+			if (!coop_want.size() || g_player_hud->section_name() == coop_want)
+				coop_hands_wrong = 0;
+			else if (++coop_hands_wrong >= (OnClient() ? 2u : 3u)) // COOP: hands4b
+			{
+				Msg("[coop-hands] the hands were '%s', the outfit wants '%s' (pending=%d item=%d state=%u): reloaded",
+					g_player_hud->section_name().c_str(), coop_want.c_str(), int(!g_player_hud->m_need_reload),
+					int(item != nullptr), u32(item != nullptr ? item->GetState() : 0));
+				coop_hands_wrong = 0;
+				g_player_hud->m_need_reload = true;
+				g_player_hud->load(coop_want);
+				g_player_hud->NextHUDSect = shared_str();
+				// what the usual way had already put away is taken out again
+				if (old_slot > 0 && inventory().ItemFromSlot(old_slot) != nullptr) // COOP: hands3b
+					inventory().Activate(old_slot);
+				old_slot = 0;
+				if (need_restore_detector && GetDevice(true) != nullptr)
+					GetDevice(true)->switch_device();
+				need_restore_detector = false;
+			}
+		}
+	}
+
 	if (this == Actor() && !g_player_hud->m_need_reload && !HudAnimator()->IsActive())
 	{
 	

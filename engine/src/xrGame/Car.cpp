@@ -848,17 +848,6 @@ void CCar::CoopFollowerUpdate()
 		d.update = false;
 		if (!d.Joint || !d.Joint->bActive || d.state == CCarDoor::broken)
 			continue;
-		// COOP: temporary diagnostics -- physics moved the door away from what the network said
-		if (m_CarNetUpdates.size() >= 2 && _abs(d.GetAngle() - d.coop_net_angle) > 0.1f)
-		{
-			static u32 coop_next = 0;
-			if (Device.dwTimeGlobal >= coop_next)
-			{
-				coop_next = Device.dwTimeGlobal + 500;
-				Msg("[coop-cardoor] fight car=%u bone=%u net=%.3f phys=%.3f open=%d t=%u", u32(ID()), u32(d.bone_id), d.coop_net_angle,
-					d.GetAngle(), int(d.state == CCarDoor::opened), Device.dwTimeGlobal);
-			}
-		}
 	}
 	if (m_CarNetUpdates.size() < 2)
 		CoopFollowerDoors(); // COOP: a parked car that gets no network states yet
@@ -888,10 +877,8 @@ void CCar::CoopFollowerDoors()
 		d.Joint->SetForce(d.torque, 0); // COOP: flapfix1 - a light flap (BRDM view slits) of a followed car swung freely between the teleports; hold it the way the owner holds an open door
 		d.Joint->SetVelocity(0.f, 0);
 		d.Joint->SetLimits(coop_is_open ? d.saved_lo : 0.f, coop_is_open ? d.saved_hi : 0.f, 0); // COOP: fix2 (D1) - a closed door of a followed car is locked shut like the owner's; an open one stays free
-		d.coop_net_angle = d.GetAngle();
 		if (coop_is_open != coop_was_open)
 		{
-			Msg("[coop-cardoor] net car=%u bone=%u open=%d frac=%.3f t=%u", u32(ID()), u32(d.bone_id), int(coop_is_open), coop_frac, Device.dwTimeGlobal);
 			if (coop_sound && m_car_sound) // COOP: doorquiet1e
 				m_car_sound->QueueDoorSound(d.bone_id, coop_is_open);
 		}

@@ -234,7 +234,6 @@ void CCar::SCarSound::StopDcpLoops()
 
 void CCar::SCarSound::QueueDoorSound(u16 bone_id, bool opening)
 {
-	Msg("[coop-cardoor] sound car=%u bone=%u open=%d follower=%d t=%u", u32(pcar->ID()), u32(bone_id), int(opening), int(pcar->m_coop_follower), Device.dwTimeGlobal); // COOP: cardoor1s (temporary)
 	if (pcar->m_dcp_white_niva_profile)
 		pending_door_sounds.emplace_back(bone_id, opening);
 }
@@ -351,9 +350,6 @@ void CCar::SCarSound::SetDoorSoundPosition(ref_sound& snd, u16 bone_id)
 	// COP_ENGINE_PATCH: COP-ENG-046 - use the physical shape centre rather than
 	// the hinge/pivot origin, so the one-shot is emitted by the door panel.
 	snd.set_position(position);
-	if (pcar->m_coop_follower) // COOP: cardoor2b (temporary) -- where the door sound is played, seen from the camera
-		Msg("[coop-cardoor] play car=%u bone=%u dist=%.1f cardist=%.1f", u32(pcar->ID()), u32(bone_id),
-			position.distance_to(Device.vCameraPosition), pcar->XFORM().c.distance_to(Device.vCameraPosition));
 }
 
 void CCar::SCarSound::UpdateDcpProfile()
@@ -386,8 +382,6 @@ void CCar::SCarSound::UpdateDcpProfile()
 				sound.play(pcar);
 				sound.set_volume(interior_volume);
 				SetDoorSoundPosition(sound, door_sound->bone_id);
-				if (!sound._feedback())
-					Msg("[coop-cardoor] play car=%u bone=%u open=%d NOT STARTED", u32(pcar->ID()), u32(door_sound->bone_id), int(pending.second));
 			}
 			break;
 		}
