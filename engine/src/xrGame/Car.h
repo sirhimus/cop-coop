@@ -965,7 +965,7 @@ public:
 	void CoopFollowerUpdate();
 	void CoopFollowerDoors(); // COOP: cardoor1h
 	bool m_coop_follower = false;
-	u32 m_coop_follower_since = 0;
+	bool m_coop_doors_synced = false; // COOP: doorquiet1a -- the first network state after a change of the owner makes no sound
 	// COOP: head angles of the driver (signed byte = 1/256 of a turn), received in the car packet, applied to a remote driver in UpdateCL
 	u8 m_coop_head_yaw = 0;
 	u8 m_coop_head_pitch = 0;

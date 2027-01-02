@@ -735,7 +735,7 @@ void CCar::CoopSetFollower(bool follower)
 {
 	if (follower)
 	{
-		m_coop_follower_since = Device.dwTimeGlobal;
+		m_coop_doors_synced = false; // COOP: doorquiet1b
 		for (SWheelSteer& w : m_steering_wheels)
 		{
 			w.pwheel->SetSteerLimits(w.hi_limit, w.lo_limit);
@@ -794,6 +794,10 @@ void CCar::CoopSetFollower(bool follower)
 			}
 			m_CarNetUpdates.clear();
 		}
+		// COOP: doorquiet1c -- a client that becomes the driver gets no states of its own car, so the ones received before stayed
+		// in the queue until he got out, and then were put on the car (old pose, doors that "move" by themselves)
+		if (OnClient())
+			m_CarNetUpdates.clear();
 		// this machine takes the physics over: arm the joints from what the parts look like right now
 		if (!m_steering_wheels.empty())
 		{
@@ -865,6 +869,11 @@ void CCar::CoopFollowerUpdate()
 // COOP: the state of the doors of a followed car, read right after the network state was put on the bones
 void CCar::CoopFollowerDoors()
 {
+	// COOP: doorquiet1d -- the first pose put on the bones from the network is taken as it is, every later change sounds
+	// (was: 4 s of silence after every change of the driver, which ate the first door sounds)
+	const bool coop_sound = m_coop_doors_synced && !m_CarNetUpdates.empty();
+	if (m_CarNetUpdates.size() >= 2)
+		m_coop_doors_synced = true;
 	for (auto& kv : m_doors)
 	{
 		CCarDoor& d = kv.second;
@@ -883,7 +892,7 @@ void CCar::CoopFollowerDoors()
 		if (coop_is_open != coop_was_open)
 		{
 			Msg("[coop-cardoor] net car=%u bone=%u open=%d frac=%.3f t=%u", u32(ID()), u32(d.bone_id), int(coop_is_open), coop_frac, Device.dwTimeGlobal);
-			if (!m_CarNetUpdates.empty() && Device.dwTimeGlobal - m_coop_follower_since > 4000 && m_car_sound)
+			if (coop_sound && m_car_sound) // COOP: doorquiet1e
 				m_car_sound->QueueDoorSound(d.bone_id, coop_is_open);
 		}
 	}
