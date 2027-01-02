@@ -1,0 +1,8 @@
+<w>
+    <!-- COOP: pmenu1 -- icons of the radial menu on another player (made by mkicons.py from the pictures of Nikita: white on transparent, 96x96 cells) -->
+    <file name="ui\ui_coop_pmenu">
+        <texture id="ui_coop_pm_help" x="0" y="0" width="96" height="96"/>
+        <texture id="ui_coop_pm_money" x="96" y="0" width="96" height="96"/>
+        <texture id="ui_coop_pm_swap" x="192" y="0" width="96" height="96"/>
+    </file>
+</w>

@@ -1,0 +1,7 @@
+; COOP: rpg1 -- RPG-7 rocket trajectory, coop only. Values: Polkovnik_Kovalskyy.
+; The coop_ keys are read by our xrGame.dll in coop; solo ignores them.
+![wpn_rpg7]
+coop_launch_speed = 115
+
+![wpn_rpg7_hud]
+coop_fire_point = -0.02, 0.0, 0.0

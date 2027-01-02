@@ -1,0 +1,571 @@
+-- COOP: sleep1. Sleeping together.
+--  * any player opens the sleep window of Kord (bed, sleeping bag, pill, world place) and picks the hours; "Sleep" becomes a request to the host;
+--  * the host checks a place for EVERY living player: a free furniture bed within BED_DIST (one bed = one player), else a sleeping bag, else a pill
+--    (the player who asks already has his place). A sleeping pill is NOT taken when used: the engine asks on_pill_use(), the window opens,
+--    and the pill is swallowed (with its animation) only after everybody agreed;
+--  * the others get a yes/no window; a "no", no answer in VOTE_MS or a wounded player cancels; bags and pills are spent only after everybody agreed;
+--  * the host passes the time (Kord's timelapse if the host has it on, else the fade); the clients show the same.
+
+local TAG_REQ, TAG_VOTE = "slpreq", "slpvote" -- client -> host
+local TAG_ASK, TAG_START, TAG_END, TAG_MSG, TAG_BAG = "slpask", "slpstart", "slpend", "slpmsg", "slpbag" -- host -> clients
+local TAG_EAT = "slpeat" -- host -> client: swallow the pill now
+local BED_DIST = 5
+local VOTE_MS = 30000
+local FADE_MS, SHIFT_MS = 10500, 5000
+local PILL_MS = 5000 -- the animation of the pill, then the sleep
+
+local function L(text)
+    pcall(function() log(text) end)
+    pcall(function()
+        local f = io.open(getFS():update_path("$logs$", "coop_lua.log"), "a")
+        if f then f:write(text .. "\n") f:close() end
+    end)
+end
+
+local function my_id() return db.actor:id() end
+local function nick_of(id)
+    local n
+    pcall(function() n = level.object_by_id(id):name() end)
+    return n and tostring(n) or tostring(id)
+end
+
+local function news(key, arg)
+    pcall(function()
+        local text = game.translate_string(key)
+        if arg and arg ~= "" then text = string.format(text, arg) end
+        db.actor:give_game_news(game.translate_string("st_tip"), text, "pf_news_item_received", 0, 4000)
+    end)
+end
+
+-- ---------------------------------------------------------------- the question window
+local ask_wnd, ask_done
+
+local function answered(yes)
+    local fn = ask_done
+    ask_done = nil
+    if fn then fn(yes) end
+end
+
+class "coop_sleep_ask" (CUIScriptWnd)
+function coop_sleep_ask:__init() super()
+    self:SetWndRect(Frect():set(0, 0, 1024, 768))
+    self.box = CUIMessageBoxEx()
+    self:Register(self.box, "coop_sleep_box")
+    self:AddCallback("coop_sleep_box", ui_events.MESSAGE_BOX_YES_CLICKED, self.OnYes, self)
+    self:AddCallback("coop_sleep_box", ui_events.MESSAGE_BOX_NO_CLICKED, self.OnNo, self)
+end
+function coop_sleep_ask:OnYes() answered(true) end
+function coop_sleep_ask:OnNo() answered(false) end
+
+local function ask(nick, hours, done)
+    ask_done = done
+    local ok, err = pcall(function()
+        ask_wnd = ask_wnd or coop_sleep_ask()
+        ask_wnd.box:InitMessageBox("message_box_yes_no")
+        ask_wnd.box:SetText(string.format(game.translate_string("coop_sleep_ask"), nick, tostring(hours)))
+        ask_wnd.box:ShowDialog(true)
+    end)
+    if not ok then
+        L("! [coop-sleep] the question window failed: " .. tostring(err))
+        answered(false)
+    end
+end
+
+local function close_window()
+    ask_done = nil
+    pcall(function() if ask_wnd.box:IsShown() then ask_wnd.box:HideDialog() end end)
+end
+
+local function hurt()
+    return db.actor.bleeding > 0 or db.actor.radiation > 0
+end
+
+-- ---------------------------------------------------------------- passing the time on this machine
+local fade -- running ordinary sleep
+local lapse_client = false
+local lapse_deadline
+local runtime_called_at = -100000
+
+local function sleep_needs(hours)
+    pcall(function()
+        local ini = system_ini()
+        local k = ini:r_float("actor_condition", "pf_sleep_needs_factor") * hours * 3600
+        db.actor.satiety = -ini:r_float("actor_condition", "satiety_v") * k
+        db.actor.thirst = -ini:r_float("actor_condition", "thirst_v") * k
+    end)
+end
+
+function nothing() end
+
+local function fade_begin(hours, is_host)
+    fade = { at = time_global(), hours = hours, host = is_host, shifted = false,
+        music = get_console():get_float("snd_volume_music"), effects = get_console():get_float("snd_volume_eff") }
+    if is_host then pcall(function() lz_nm_world.begin_sleep_autosave() end) end
+    pcall(function() xr_effects.disable_ui(db.actor, nil) end)
+    pcall(function() level.add_cam_effector("camera_effects\\sleep.anm", 10, false, "coop_sleep.nothing") end)
+    pcall(function() level.add_pp_effector("sleep_fade.ppe", 11, false) end)
+    db.actor:give_info_portion("actor_is_sleeping")
+    get_console():execute("snd_volume_music 0")
+    get_console():execute("snd_volume_eff 0")
+    pcall(function() surge_manager.resurrect_skip_message() end)
+end
+
+local function fade_tick()
+    if not fade then return false end
+    local passed = time_global() - fade.at
+    if fade.host and not fade.shifted and passed >= SHIFT_MS then
+        fade.shifted = true
+        pcall(function() level.change_game_time(0, fade.hours, 0) end)
+        pcall(function()
+            level_weathers.get_weather_manager():forced_weather_change()
+            surge_manager.get_surge_manager().time_forwarded = true
+            if surge_manager.is_started() and level_weathers.get_weather_manager().weather_fx then
+                level.stop_weather_fx()
+                level_weathers.get_weather_manager():forced_weather_change()
+            end
+        end)
+    end
+    if passed < FADE_MS then return true end
+    local f = fade
+    fade = nil
+    pcall(function() xr_effects.enable_ui(db.actor, nil) end)
+    get_console():execute("snd_volume_music " .. tostring(f.music))
+    get_console():execute("snd_volume_eff " .. tostring(f.effects))
+    disable_info("actor_is_sleeping")
+    disable_info("sleep_active")
+    db.actor.power = 1
+    sleep_needs(f.hours)
+    if f.host then pcall(function() lz_nm_world.finish_sleep_autosave(true) end) end
+    return false
+end
+
+-- client: the timelapse of Kord asks the A-Life only about its switch distance, and needs a regular update
+local function client_lapse_begin(hours)
+    local ok, started = pcall(function()
+        local rt = pf_sleep_runtime
+        if not rt.coop_wrapped then
+            rt.alife = function() return { switch_distance = function() return 150 end, set_switch_distance = function() end } end
+            -- level.set_global_time_factor does nothing on a client: this world has to speed up too
+            local real = level
+            rt.level = setmetatable({ set_global_time_factor = function(f) real.coop_set_local_time_factor(f) end }, { __index = real })
+            local update = rt.update
+            rt.update = function(...)
+                runtime_called_at = time_global()
+                return update(...)
+            end
+            -- COOP: sleep4: the alarm of Kord asks has_info right after disable_info, which a client gets back later
+            local finish = rt.finish
+            rt.finish = function(success)
+                finish(success)
+                if success and lapse_client and rt.take_result() == false then
+                    pcall(function()
+                        sound_object("timelapse_alarm"):play_no_feedback(db.actor, 0, 0, db.actor:position(), 1, 1)
+                    end)
+                end
+            end
+            rt.coop_wrapped = true
+        end
+        return rt.begin(hours)
+    end)
+    if not ok then L("! [coop-sleep] client timelapse failed: " .. tostring(started)) end
+    return ok and started == true
+end
+
+local function client_lapse_tick()
+    if not lapse_client then return end
+    if not pf_sleep_runtime.is_active() then
+        lapse_client = false
+        pf_sleep_runtime.take_result()
+        return
+    end
+    if lapse_deadline and time_global() > lapse_deadline then
+        pf_sleep_runtime.finish(true)
+        return
+    end
+    if time_global() - runtime_called_at > 100 then
+        local t = runtime_called_at
+        pf_sleep_runtime.update()
+        runtime_called_at = t -- ours, not the callback of Kord
+    end
+end
+
+-- ---------------------------------------------------------------- host
+local vote -- { id, from, hours, deadline, need = {actor id}, uses = {actor id = {kind, item}} }
+local vote_id = 0
+local lapse_host -- vote id while the timelapse of the host runs
+local lapse_from, lapse_seconds
+
+local function players()
+    local out = {}
+    for id, o in pairs(coop_actor.players()) do
+        local ok, alive = pcall(function() return o:alive() end)
+        if ok and alive then out[#out + 1] = id end
+    end
+    local mine = false
+    for _, id in ipairs(out) do if id == my_id() then mine = true end end
+    if not mine and db.actor:alive() then out[#out + 1] = my_id() end
+    table.sort(out)
+    return out
+end
+
+local function free_beds()
+    local beds = {}
+    for id = 1, 65534 do
+        local o = level.object_by_id(id)
+        if o then
+            local ok, def = pcall(pf_hf_furniture.definition, o:section())
+            if ok and def and def.kind == "bed" then beds[#beds + 1] = o end
+        end
+    end
+    return beds
+end
+
+local function carried(actor_id, want)
+    local found
+    pcall(function()
+        local who = level.object_by_id(actor_id)
+        who:iterate_inventory(function(_, item)
+            if not found and string.find(item:section(), want, 1, true) then
+                if want ~= "itm_sleepbag" or item:condition() > 0.1 then found = item:id() end
+            end
+        end, who)
+    end)
+    return found
+end
+
+-- returns uses = { actor id = {kind, item} }, or nil and the id of the player without a place
+local function find_places(ids, from, from_bag, from_pill)
+    local beds = free_beds()
+    local order = { from }
+    for _, id in ipairs(ids) do if id ~= from then order[#order + 1] = id end end
+    local near = {}
+    for _, id in ipairs(order) do
+        near[id] = {}
+        local who = level.object_by_id(id)
+        for i, bed in ipairs(beds) do
+            if who and who:position():distance_to(bed:position()) <= BED_DIST then near[id][#near[id] + 1] = i end
+        end
+    end
+    local owner = {} -- bed -> player (augmenting paths: as many players in beds as possible)
+    local function take(id, seen)
+        for _, i in ipairs(near[id]) do
+            if not seen[i] then
+                seen[i] = true
+                if not owner[i] or take(owner[i], seen) then
+                    owner[i] = id
+                    return true
+                end
+            end
+        end
+        return false
+    end
+    for _, id in ipairs(order) do
+        if not (id == from and (from_bag or from_pill)) then take(id, {}) end -- the bag or pill the player used is spent, as in solo
+    end
+    local bedded = {}
+    for _, id in pairs(owner) do bedded[id] = true end
+    local uses = {}
+    for _, id in ipairs(order) do
+        if id == from and from_bag then
+            uses[id] = { kind = "bag", item = from_bag }
+        elseif id == from and from_pill then
+            uses[id] = { kind = "pill", item = from_pill }
+        elseif bedded[id] then
+            uses[id] = { kind = "bed" }
+        elseif id == from then
+            uses[id] = { kind = "own" }
+        else
+            local bag = carried(id, "itm_sleepbag")
+            local pill = not bag and carried(id, "drug_sleep")
+            if bag then uses[id] = { kind = "bag", item = bag }
+            elseif pill then uses[id] = { kind = "pill", item = pill }
+            else return nil, id end
+        end
+    end
+    return uses
+end
+
+local function tell(actor_id, key, arg)
+    if actor_id == my_id() then news(key, arg)
+    else coop_net.send(TAG_MSG, actor_id .. ";" .. key .. ";" .. (arg or "")) end
+end
+
+local function cancel(key, arg)
+    if not vote then return end
+    L("[coop-sleep] host: cancelled, " .. key .. " " .. tostring(arg))
+    vote = nil
+    close_window()
+    coop_net.send(TAG_MSG, "0;" .. key .. ";" .. (arg or ""))
+    news(key, arg)
+end
+
+local starting -- { at, v }: the pills are being swallowed
+
+local function swallow(item)
+    local ok, done = pcall(level.coop_eat_approved, item)
+    if not (ok and done) then L("! [coop-sleep] the pill was not taken: " .. tostring(done)) end
+end
+
+local function spend(actor_id, use)
+    pcall(function()
+        if use.kind == "bed" or use.kind == "own" then return end
+        if use.kind == "pill" then
+            if actor_id == my_id() then swallow(use.item)
+            else coop_net.send(TAG_EAT, actor_id .. ";" .. use.item) end
+            return
+        end
+        local item = level.object_by_id(use.item)
+        if not item then return end
+        local left = math.floor(math.max(0, math.min(1, item:condition())) * 5 + 0.5)
+        if left > 1 then
+            item:set_condition((left - 1) / 5)
+            coop_net.send(TAG_BAG, actor_id .. ";" .. use.item .. ";" .. (left - 1))
+            return
+        end
+        alife():release(alife():object(use.item), true)
+    end)
+end
+
+local function begin_sleep(v)
+    local ok, lapse = pcall(function() return pf_sleep_timelapse.begin(v.hours) end)
+    local mode = (ok and lapse == true) and "t" or "f"
+    L("[coop-sleep] host: start, hours " .. v.hours .. " mode " .. mode .. (ok and "" or (" " .. tostring(lapse))))
+    coop_net.send(TAG_START, v.id .. ";" .. mode .. ";" .. v.hours)
+    if mode == "t" then
+        lapse_host, lapse_from, lapse_seconds = v.id, game.get_game_time(), v.hours * 3600
+    else
+        fade_begin(v.hours, true)
+    end
+end
+
+local function start()
+    local v = vote
+    vote = nil
+    close_window()
+    local pills = false
+    for id, use in pairs(v.uses) do
+        L("[coop-sleep] host: player " .. id .. " sleeps on " .. use.kind)
+        if use.kind == "pill" then pills = true end
+        spend(id, use)
+    end
+    if pills then starting = { at = time_global() + PILL_MS, v = v } else begin_sleep(v) end
+end
+
+local function voted(id, actor_id, yes)
+    if not vote or vote.id ~= id or not vote.need[actor_id] then return end
+    if yes == "h" then return cancel("coop_sleep_hurt", nick_of(actor_id)) end
+    if yes ~= "1" then return cancel("coop_sleep_declined", nick_of(actor_id)) end
+    vote.need[actor_id] = nil
+    if not next(vote.need) then start() end
+end
+
+local function host_request(actor_id, hours, bag, pill)
+    if not hours or hours < 1 or hours > 24 then return end
+    if vote or starting or fade or lapse_host then return tell(actor_id, "coop_sleep_busy") end
+    local ids = players()
+    local uses, without = find_places(ids, actor_id, bag, pill)
+    if not uses then
+        L("[coop-sleep] host: no place for player " .. tostring(without))
+        coop_net.send(TAG_MSG, "0;coop_sleep_no_place;" .. nick_of(without))
+        return news("coop_sleep_no_place", nick_of(without))
+    end
+    vote_id = vote_id + 1
+    vote = { id = vote_id, from = actor_id, hours = hours, deadline = time_global() + VOTE_MS, need = {}, uses = uses }
+    for _, id in ipairs(ids) do if id ~= actor_id then vote.need[id] = true end end
+    L("[coop-sleep] host: vote " .. vote_id .. " by " .. actor_id .. ", hours " .. hours .. ", players " .. #ids)
+    if not next(vote.need) then return start() end
+    tell(actor_id, "coop_sleep_wait")
+    coop_net.send(TAG_ASK, vote_id .. ";" .. actor_id .. ";" .. hours .. ";" .. nick_of(actor_id))
+    if vote.need[my_id()] then
+        local id, me = vote_id, my_id()
+        ask(nick_of(actor_id), hours, function(yes)
+            voted(id, me, yes and (hurt() and "h" or "1") or "0")
+        end)
+    end
+end
+
+local function host_on_req(actor_id, payload)
+    local hours, bag, pill = string.match(payload or "", "^(%d+);(%d*);(%d*)$")
+    host_request(tonumber(actor_id), tonumber(hours), tonumber(bag), tonumber(pill))
+end
+
+local function host_on_vote(actor_id, payload)
+    local id, yes = string.match(payload or "", "^(%d+);([01h])$")
+    voted(tonumber(id), tonumber(actor_id), yes)
+end
+
+local function host_tick()
+    if starting and time_global() > starting.at then
+        local v = starting.v
+        starting = nil
+        begin_sleep(v)
+    end
+    if vote and time_global() > vote.deadline then
+        cancel("coop_sleep_timeout", nick_of(next(vote.need)))
+    end
+    if lapse_host and not pf_sleep_runtime.is_active() then
+        local done = game.get_game_time():diffSec(lapse_from) >= lapse_seconds - 120
+        coop_net.send(TAG_END, lapse_host .. ";" .. (done and "1" or "0"))
+        L("[coop-sleep] host: timelapse ended")
+        lapse_host = nil
+    end
+end
+
+-- ---------------------------------------------------------------- client
+local function client_on_ask(payload)
+    if not db.actor then return end
+    local id, from, hours, nick = string.match(payload or "", "^(%d+);(%d+);(%d+);(.*)$")
+    if not id or tonumber(from) == my_id() or not db.actor:alive() then return end
+    ask(nick, tonumber(hours), function(yes)
+        coop_net.send_host(TAG_VOTE, id .. ";" .. (yes and (hurt() and "h" or "1") or "0"))
+    end)
+end
+
+local function client_on_start(payload)
+    if not db.actor or not db.actor:alive() then return end
+    local mode, hours = string.match(payload or "", "^%d+;([tf]);(%d+)$")
+    hours = tonumber(hours)
+    if not hours then return end
+    close_window()
+    if mode == "t" and client_lapse_begin(hours) then
+        lapse_client = true
+        lapse_deadline = nil
+    else
+        fade_begin(hours, false)
+    end
+    L("[coop-sleep] client: start, hours " .. hours .. " mode " .. mode .. " timelapse " .. tostring(lapse_client))
+end
+
+local function client_on_end(payload)
+    if not lapse_client then return end
+    if string.match(payload or "", ";0$") then -- interrupted on the host
+        pf_sleep_runtime.finish(false)
+        pf_sleep_runtime.take_result()
+        lapse_client = false
+    else
+        lapse_deadline = time_global() + 8000 -- let the camera come back with its own fade
+    end
+end
+
+local function client_on_msg(payload)
+    if not db.actor then return end
+    local who, key, arg = string.match(payload or "", "^(%d+);([%w_]+);(.*)$")
+    who = tonumber(who)
+    if not who or (who ~= 0 and who ~= my_id()) then return end
+    if who == 0 then close_window() end
+    news(key, arg)
+end
+
+local function client_on_bag(payload)
+    if not db.actor then return end
+    local who, item, left = string.match(payload or "", "^(%d+);(%d+);(%d+)$")
+    if tonumber(who) ~= my_id() then return end
+    pcall(function() level.object_by_id(tonumber(item)):set_condition(tonumber(left) / 5) end)
+end
+
+local function client_on_eat(payload)
+    if not db.actor then return end
+    local who, item = string.match(payload or "", "^(%d+);(%d+)$")
+    if tonumber(who) == my_id() then swallow(tonumber(item)) end
+end
+
+-- ---------------------------------------------------------------- the sleep window of Kord
+local opened_bag, opened_pill, pending_pill
+local role, failed, tick_err
+
+local function send_request(hours)
+    local bag, pill = opened_bag, opened_pill
+    opened_bag, opened_pill = nil, nil
+    if alife() ~= nil then
+        host_request(my_id(), hours, bag, pill)
+    else
+        coop_net.send_host(TAG_REQ, hours .. ";" .. (bag and tostring(bag) or "") .. ";" .. (pill and tostring(pill) or ""))
+    end
+end
+
+-- called by the engine instead of taking a sleeping pill; false = take it as usual
+function on_pill_use(item_id)
+    if not role or failed then return false end
+    pending_pill, opened_bag = item_id, nil
+    local ok, err = pcall(function() ui_sleep_dialog.sleep() end)
+    pending_pill = nil
+    if not ok then L("! [coop-sleep] pill window failed: " .. tostring(err)) end
+    return ok
+end
+
+local function hook_window()
+    local dialog = ui_sleep_dialog.sleep_dialog
+    dialog.OnButtonSleep = function(self)
+        local hours = self.time_track:GetIValue()
+        self:HideDialog()
+        db.actor:give_info_portion("tutorial_sleep")
+        disable_info("sleep_active")
+        send_request(hours)
+    end
+    -- the window of the pill is opened by on_pill_use(): when the approved pill is swallowed it must not open again
+    local eat = lz_nm_world.on_inventory_eat
+    lz_nm_world.on_inventory_eat = function(npc, item)
+        if not (item and string.find(item:section(), "drug_sleep", 1, true)) then return eat(npc, item) end
+        local open_window = ui_sleep_dialog.sleep
+        ui_sleep_dialog.sleep = function() end
+        local ok, result = pcall(eat, npc, item)
+        ui_sleep_dialog.sleep = open_window
+        if not ok then error(result, 0) end
+        return result
+    end
+    -- which sleeping bag opened the window (bed, pill and world places need nothing)
+    local open = ui_sleep_dialog.sleep
+    ui_sleep_dialog.sleep = function(on_confirm)
+        if not on_confirm then opened_bag = nil end
+        opened_pill = pending_pill
+        return open(on_confirm)
+    end
+    local use_bag = lz_nm_world.use_sleepbag
+    lz_nm_world.use_sleepbag = function(item)
+        opened_bag = item and item:id()
+        if role ~= "client" then return use_bag(item) end
+        -- COOP: sleep4: Kord checks the owner of the bag by the A-Life, which a client does not have; the host spends the charge
+        if not item then return false end
+        ui_sleep_dialog.sleep(function() return false end)
+        return true
+    end
+end
+
+-- ---------------------------------------------------------------- entry point (called every frame)
+local function install()
+    if alife() ~= nil then
+        coop_net.register_client(TAG_REQ, host_on_req)
+        coop_net.register_client(TAG_VOTE, host_on_vote)
+        role = "host"
+    else
+        coop_net.register(TAG_ASK, client_on_ask)
+        coop_net.register(TAG_START, client_on_start)
+        coop_net.register(TAG_END, client_on_end)
+        coop_net.register(TAG_MSG, client_on_msg)
+        coop_net.register(TAG_BAG, client_on_bag)
+        coop_net.register(TAG_EAT, client_on_eat)
+        role = "client"
+    end
+    hook_window()
+    L("[coop-sleep] ready (" .. role .. ")")
+end
+
+function tick()
+    if failed or not db.actor then return end
+    if not role then
+        local ok, err = pcall(install)
+        if not ok then
+            failed = true
+            L("! [coop-sleep] switched off: " .. tostring(err))
+        end
+        return
+    end
+    local ok, err = pcall(function()
+        fade_tick()
+        if role == "host" then host_tick() else client_lapse_tick() end
+    end)
+    if not ok and not tick_err then
+        tick_err = true
+        L("! [coop-sleep] tick error: " .. tostring(err))
+    end
+end

@@ -1,0 +1,327 @@
+{
+ "schema": 1,
+ "id": "v0.16.3-beta",
+ "created": "2026-12-30T05:17:28Z",
+ "notes": "Кооп для Chronicles of Pripyat dev.161. Сначала обновите игру лаунчером Корда, затем кооп апдейтером. Исправления заданий обычных сталкеров в коопе: нпс снова видит выданную им вещь (ремонт, посылка), метка ведёт куда надо, пропал спам «Обновлено», задания не теряют вещи после загрузки сохранения и переподключения, сопровождаемый идёт за тем, кто за ним пришёл. В игре ещё не проверено.",
+ "kord": {
+  "supported": [
+   "2026.12.30-dev.161"
+  ],
+  "label": "dev.161"
+ },
+ "files": [
+  {
+   "path": "bin/xrGame.dll",
+   "size": 10831360,
+   "sha256": "63d2d5d18f20059e2aaf191205af7265ad4735995a93babb1a3937c0325cabe6"
+  },
+  {
+   "path": "bin/xrNetServer.dll",
+   "size": 110080,
+   "sha256": "1e50c82008110f3c627484c0388b3882daf87cde3d1519b2ef1d669eb800d05a"
+  },
+  {
+   "path": "bin/xrScripts.dll",
+   "size": 705536,
+   "sha256": "98f99978f6e67522b119abdf2bcc606b92ca960f897ef221986a0df8a52c0e1a"
+  },
+  {
+   "path": "gamedata/configs/coop_irc.ltx",
+   "size": 663,
+   "sha256": "c30a290c582ace3ef15254d859ac361dda361cf7588e74e8b439d692641230fc"
+  },
+  {
+   "path": "gamedata/configs/mod_game_coopmap.ltx",
+   "size": 171,
+   "sha256": "f7cab10165a5c4dd3275da122056761c2cb39c6f77a9501b951080ff48d923f1"
+  },
+  {
+   "path": "gamedata/configs/mod_script_zz_coop_irc.ltx",
+   "size": 29,
+   "sha256": "18e64ae190c3581e859859b529a9663a42f8839714e8955bcac595c8cd9a9ed4"
+  },
+  {
+   "path": "gamedata/configs/mod_script_zz_coop_options.ltx",
+   "size": 33,
+   "sha256": "5fb09bd66f895854fb0f8b38fc0b7f1307f2be3934593d88d1ba9841c1094813"
+  },
+  {
+   "path": "gamedata/configs/mod_script_zz_coop_saves.ltx",
+   "size": 31,
+   "sha256": "6832c73671fa4fa46552222a75998aae7ffd6c809f29e8832eebcfa3afd3c87d"
+  },
+  {
+   "path": "gamedata/configs/mod_script_zz_coop_stats.ltx",
+   "size": 31,
+   "sha256": "f2197ee8c5575c58b3dca301e486e07609c07d2b41843e9aebdf9f43694ccabf"
+  },
+  {
+   "path": "gamedata/configs/mod_system_coop_actor.ltx",
+   "size": 129,
+   "sha256": "4c987831782b925fa0682f8c47d9596bdd887ec6975f29d186b0f96af74dd6d7"
+  },
+  {
+   "path": "gamedata/configs/mod_system_coop_fonts.ltx",
+   "size": 1038,
+   "sha256": "774f75a6091c9316086abcad54b2ee93408923c2cd442d43c3ddd0ecd5ea0681"
+  },
+  {
+   "path": "gamedata/configs/mod_system_coop_rpg7.ltx",
+   "size": 247,
+   "sha256": "d6db263850d4c59499ba9c7f95d86336f15d6a98e75e6a68e43b2c672f54b3d4"
+  },
+  {
+   "path": "gamedata/configs/mod_system_coop_seats.ltx",
+   "size": 2765,
+   "sha256": "39a374672fe2b272ea69c070f571e6348e86e2b199c5973d2f286b9fb55b91c5"
+  },
+  {
+   "path": "gamedata/configs/mp/fmp_respawn_items.ltx",
+   "size": 354,
+   "sha256": "389d41968a616f7550fd919b4b6daddd41d850e5f4a118fb3efd7bd66d6ae123"
+  },
+  {
+   "path": "gamedata/configs/ui/coop_options.xml",
+   "size": 5105,
+   "sha256": "edface3078618024a5aec0f9a8b4f5c47306a7b9785100054ee8eeda294b2b75"
+  },
+  {
+   "path": "gamedata/configs/ui/mod_map_spots_16_coop.xml",
+   "size": 520,
+   "sha256": "70311f61dd58318e27562499370bd02a91180197423ba38cb9d4990aa9ebfae0"
+  },
+  {
+   "path": "gamedata/levels/pripyat_full/level.game",
+   "size": 16643,
+   "sha256": "018350d4f2c38d7d296bfece7b44e9110fb051ec6cc9ec12fe412fd3a5d82d75"
+  },
+  {
+   "path": "gamedata/meshes/actors/coop_crawl.omf",
+   "size": 111674,
+   "sha256": "f7c6d76cb6e197c2e80d548ed75f14dd871934ab2f67740b3e51d1fc88f5bcec"
+  },
+  {
+   "path": "gamedata/scripts/coop_actor.script",
+   "size": 50393,
+   "sha256": "41d26dd7e9786c79c0c7ff6e969825f1ebff538488836850fbe262ab855c4e7b"
+  },
+  {
+   "path": "gamedata/scripts/coop_bench.script",
+   "size": 15351,
+   "sha256": "ffabecba38dc01363c629598f700dc93445b06e816a6797abc099c7c3029338d"
+  },
+  {
+   "path": "gamedata/scripts/coop_carradio.script",
+   "size": 4802,
+   "sha256": "9302ffb3ffad82859591e550b024c7c8590ee2b33b7bb25b1eeddb77790543fb"
+  },
+  {
+   "path": "gamedata/scripts/coop_carsvc.script",
+   "size": 17300,
+   "sha256": "9ae0026bfb2a019f04d340a29ebd0710e2c34b7b0626377672219a0e44e1396e"
+  },
+  {
+   "path": "gamedata/scripts/coop_cook.script",
+   "size": 8733,
+   "sha256": "5e6ac5bed221046edbf245dcd70cec7ab9cca0dfc993d8e473f6ad4d098ce9ea"
+  },
+  {
+   "path": "gamedata/scripts/coop_enc.script",
+   "size": 33691,
+   "sha256": "18deda8df1b5aafd2a29feb8563d480e42fb22a2764ba09c9c177a3df053a627"
+  },
+  {
+   "path": "gamedata/scripts/coop_furn.script",
+   "size": 44193,
+   "sha256": "3f4556568a7baa6b849521774b837f8ae19e04b099793fcf676b5f115cda6e86"
+  },
+  {
+   "path": "gamedata/scripts/coop_furnstate.script",
+   "size": 39799,
+   "sha256": "75e0695556a7c3a22fa16182ddab10c40ebe2799a993881575f0b86f642f8953"
+  },
+  {
+   "path": "gamedata/scripts/coop_irc.script",
+   "size": 17670,
+   "sha256": "6337688f05eade5ba81bcb70629e41630e4d4f291da0d1f2c1fbc090ff9ea433"
+  },
+  {
+   "path": "gamedata/scripts/coop_net.script",
+   "size": 70427,
+   "sha256": "f2aa881d421b9effbe851cdd52443ed8abb1dcd881924b6d4d95d04bf0650fac"
+  },
+  {
+   "path": "gamedata/scripts/coop_options.script",
+   "size": 15436,
+   "sha256": "38313a5f1780bf4de726eb46711c193bb3a8f3dc5d733520931054d4b8f5cc50"
+  },
+  {
+   "path": "gamedata/scripts/coop_pmenu.script",
+   "size": 38450,
+   "sha256": "e53fe9d26bef49730b0bc9d63db8576f986b14c4d981e8164daeb45cbd632a97"
+  },
+  {
+   "path": "gamedata/scripts/coop_respawn.script",
+   "size": 6782,
+   "sha256": "ef81138726c83dab30a70def5e5428d38f41d5fb59c633ec700a7d30e4070a25"
+  },
+  {
+   "path": "gamedata/scripts/coop_saves.script",
+   "size": 23426,
+   "sha256": "acc116f65bd8973e86fbd4b2ed4dcecd4ba6bcd4beea7066ab051a039548b7a1"
+  },
+  {
+   "path": "gamedata/scripts/coop_settings.script",
+   "size": 4068,
+   "sha256": "1c25945ad330faca9afddd4ebf156f2ba7eb642e096075c49e3ad6d1346ea402"
+  },
+  {
+   "path": "gamedata/scripts/coop_sim.script",
+   "size": 7114,
+   "sha256": "075cc8684b7dbd91fb97285b1d2d4362c57894a6f2c3e842676f2f46b78ea800"
+  },
+  {
+   "path": "gamedata/scripts/coop_skad.script",
+   "size": 21715,
+   "sha256": "4115b3b013e2f0099d900975834ce6a4b8d79531e552fa21c168594fab1fe6d1"
+  },
+  {
+   "path": "gamedata/scripts/coop_sleep.script",
+   "size": 22451,
+   "sha256": "20c89791b0ced0bb10478867a780ef474bc71427f77dcc047c053239c636e639"
+  },
+  {
+   "path": "gamedata/scripts/coop_stats.script",
+   "size": 23569,
+   "sha256": "0bd361e6a420c3322c863eb62cecc58c443074fa7c754d7b1d002955f11f8836"
+  },
+  {
+   "path": "gamedata/scripts/coop_swap.script",
+   "size": 66504,
+   "sha256": "376d8d2050811b80295580e0a0efbdc1912b6eabd8911b63ac8a20d30a172e4f"
+  },
+  {
+   "path": "gamedata/scripts/coop_talk.script",
+   "size": 94084,
+   "sha256": "145390d573549d8622bb9dba81976b58f32b20f77c600f837616bed2b5f70e43"
+  },
+  {
+   "path": "gamedata/scripts/coop_task.script",
+   "size": 15329,
+   "sha256": "e133e4d639101c5c2e58a2fc6b2577eb7ce7c9f2361af1920188b063bfe91f24"
+  },
+  {
+   "path": "gamedata/scripts/coop_tvsync.script",
+   "size": 19117,
+   "sha256": "a0e436a366444851d3f3dd9877ffee7fdc44946e01d214e62e47db721c6c4566"
+  },
+  {
+   "path": "gamedata/scripts/mp_game_cl.script",
+   "size": 2221,
+   "sha256": "eb0565d19b8cdb38c7104d213eb89eca5a43463510de3102ddd6117270b37d08"
+  },
+  {
+   "path": "ixr_addons/zzzz_coop/addon.init",
+   "size": 42,
+   "sha256": "e90a540b309e09111c61e7933a7e8e43a2dac1d6e860c0a51d64efe4cc98c954"
+  },
+  {
+   "path": "ixr_addons/zzzz_coop/configs/text/eng/zz_pf_coop_menu.xml",
+   "size": 2634,
+   "sha256": "bc925f7648c432ac06b56b7b2b76167175eb1739693e4133a7e8e7d606cbbb8e"
+  },
+  {
+   "path": "ixr_addons/zzzz_coop/configs/text/eng/zz_pf_coop_messages.xml",
+   "size": 6927,
+   "sha256": "ef34872c76f5a5cb3b674a8c8a0ab8eb755fc1d1bc6d7e2fb4efedf089f5fff0"
+  },
+  {
+   "path": "ixr_addons/zzzz_coop/configs/text/eng/zz_pf_coop_pmenu.xml",
+   "size": 8384,
+   "sha256": "8f76a7e3ceac07f9919d4df151467f7cfcf9cd91fb2aecfd572459eaa5d43798"
+  },
+  {
+   "path": "ixr_addons/zzzz_coop/configs/text/rus/zz_pf_coop_menu.xml",
+   "size": 3268,
+   "sha256": "bf9b6a612467ba4c45a5823c4f57ae97e34710e57f87a2fe2bf4d0bd9f140577"
+  },
+  {
+   "path": "ixr_addons/zzzz_coop/configs/text/rus/zz_pf_coop_messages.xml",
+   "size": 9704,
+   "sha256": "c0cb02165436c98116f94e6a38b43c2a8a5492c0baa97581b21b80eb10b4286c"
+  },
+  {
+   "path": "ixr_addons/zzzz_coop/configs/text/rus/zz_pf_coop_pmenu.xml",
+   "size": 10350,
+   "sha256": "23c82cd1d23a07337b3b1e125511ba1b571bd690d893a942af8f6c74c1af073d"
+  },
+  {
+   "path": "ixr_addons/zzzz_coop/configs/ui/textures_descr/ui_coop_pmenu.xml",
+   "size": 441,
+   "sha256": "113f8ec94a0914c03187f987c94ede5769ba1d7444574abd932111884637ed1d"
+  },
+  {
+   "path": "ixr_addons/zzzz_coop/configs/ui/textures_descr/ui_pf_coop.xml",
+   "size": 415,
+   "sha256": "8b5cf9214b92b820aa7e10b6369375593fc21baad30644d62c7b2cb5d5ab0951"
+  },
+  {
+   "path": "ixr_addons/zzzz_coop/configs/ui/ui_coop_pmenu.xml",
+   "size": 14600,
+   "sha256": "6b6bfa1e212410927a0529d102b7e187e6114aef47a94b1ab28921d6a5a1278d"
+  },
+  {
+   "path": "ixr_addons/zzzz_coop/configs/ui/ui_coop_pmenu_16.xml",
+   "size": 14550,
+   "sha256": "540b3e0c0104c096a83316890cf6901d2b3103123db3866f1fb5c528914a5512"
+  },
+  {
+   "path": "ixr_addons/zzzz_coop/configs/ui/ui_mm_coop.xml",
+   "size": 4987,
+   "sha256": "b216dc568a35f72102f286a1dc8413beb8f4c369ebff11d32e684ede6ceeb0bd"
+  },
+  {
+   "path": "ixr_addons/zzzz_coop/configs/ui/ui_mm_coop_16.xml",
+   "size": 4989,
+   "sha256": "64108be8212c09a5e8a12c1a0252ac4f7c4b6eb55cdb8eef993fba8ab472f2f3"
+  },
+  {
+   "path": "ixr_addons/zzzz_coop/scripts/ui_coop_load.script",
+   "size": 12691,
+   "sha256": "6d0d6db8bf8dfdc0b4a2de660a75ba9543d8afd204931a3ca641a0361e38a8da"
+  },
+  {
+   "path": "ixr_addons/zzzz_coop/scripts/ui_coop_menu.script",
+   "size": 13553,
+   "sha256": "4aa72d393e114fbe012b28e22949e495eeeb860d779522a289208876399b9369"
+  },
+  {
+   "path": "ixr_addons/zzzz_coop/scripts/ui_coop_save.script",
+   "size": 9336,
+   "sha256": "a18a9985b4da2c2385e3db64c179ad395373a504259458bbeb1ab9f3cb8748aa"
+  },
+  {
+   "path": "ixr_addons/zzzz_coop/textures/ui/ui_coop_pmenu.dds",
+   "size": 262272,
+   "sha256": "b705f68a50073aa301cf97ca250921c7394731136e59b7ca4265aa2e5ce5b7cf"
+  },
+  {
+   "path": "ixr_addons/zzzz_coop/textures/ui/ui_pf_coop_16.dds",
+   "size": 4194432,
+   "sha256": "ed488921ea69023bc15bb2b5cb6cbf923300c15535ee6375478b35572b2a64f7"
+  },
+  {
+   "path": "ixr_addons/zzzz_coop/textures/ui/ui_pf_coop_4.dds",
+   "size": 4194432,
+   "sha256": "38877c064be962a38e50c8e154738ccb5412aa8646a5d19349c2b17645bf7022"
+  }
+ ],
+ "tools": [
+  {
+   "name": "apply_coop_patch.ps1",
+   "size": 496806,
+   "sha256": "38bf1234c0d0195bf30c3a67f2cdebebe3fe6de455bb9519ace1c2dcb72bc011"
+  }
+ ],
+ "patcher": "apply_coop_patch.ps1"
+}

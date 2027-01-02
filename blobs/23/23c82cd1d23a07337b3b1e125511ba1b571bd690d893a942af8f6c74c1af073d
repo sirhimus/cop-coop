@@ -1,0 +1,280 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<string_table>
+  <!-- COOP: pmenu1 -- radial menu on another player (F) -->
+  <string id="pf_fa_coop_interact">
+    <text>Взаимодействовать ($$ACTION_USE$$)</text>
+  </string>
+  <string id="coop_pm_help">
+    <text>Оказать помощь</text>
+  </string>
+  <string id="coop_pm_money">
+    <text>Передать деньги</text>
+  </string>
+  <string id="coop_pm_gear">
+    <text>Передать снаряжение</text>
+  </string>
+  <string id="coop_pm_hint">
+    <text>ЛКМ - выбрать. Закрыть: Esc, ПКМ или F.</text>
+  </string>
+  <string id="coop_pm_soon">
+    <text>Эта функция появится позже.</text>
+  </string>
+  <string id="coop_pm_walked_away">
+    <text>Игрок отошёл слишком далеко.</text>
+  </string>
+  <string id="coop_pm_money_caption">
+    <text>Передача денег:</text>
+  </string>
+  <string id="coop_pm_money_prompt">
+    <text>Введите сумму, которую вы хотите передать:</text>
+  </string>
+  <string id="coop_pm_money_have">
+    <text>У вас: %d RU</text>
+  </string>
+  <string id="coop_pm_money_send">
+    <text>Передать</text>
+  </string>
+  <string id="coop_pm_money_cancel">
+    <text>Отмена</text>
+  </string>
+  <string id="coop_pm_money_bad">
+    <text>Введите сумму числом, больше нуля.</text>
+  </string>
+  <string id="coop_pm_money_not_enough">
+    <text>У вас нет столько денег.</text>
+  </string>
+  <string id="coop_pm_money_sent">
+    <text>Вы передали %d RU игроку %s.</text>
+  </string>
+  <string id="coop_pm_money_got">
+    <text>Игрок %s передал вам %d RU.</text>
+  </string>
+  <string id="coop_pm_err_far">
+    <text>Игрок слишком далеко.</text>
+  </string>
+  <string id="coop_pm_err_gone">
+    <text>Игрок недоступен.</text>
+  </string>
+  <string id="coop_pm_err_dead">
+    <text>Игрок мёртв.</text>
+  </string>
+  <string id="coop_pm_err_money">
+    <text>У вас нет столько денег.</text>
+  </string>
+  <string id="coop_pm_err_bad">
+    <text>Передача не удалась.</text>
+  </string>
+  <string id="coop_pm_med_caption">
+    <text>Оказать помощь:</text>
+  </string>
+  <string id="coop_pm_med_prompt">
+    <text>Выберите, что применить:</text>
+  </string>
+  <string id="coop_pm_med_empty">
+    <text>В вашем инвентаре нет бинтов, аптечек и антирада.</text>
+  </string>
+  <string id="coop_pm_med_apply">
+    <text>Применить</text>
+  </string>
+  <string id="coop_pm_med_cancel">
+    <text>Отмена</text>
+  </string>
+  <string id="coop_pm_med_gone">
+    <text>Этого предмета уже нет в инвентаре.</text>
+  </string>
+  <string id="coop_pm_med_done">
+    <text>Вы применили «%s» на игроке %s.</text>
+  </string>
+  <string id="coop_pm_med_got">
+    <text>Игрок %s оказал вам помощь: %s.</text>
+  </string>
+  <string id="coop_pm_err_item">
+    <text>Предмет не найден.</text>
+  </string>
+  <string id="coop_pm_err_busy">
+    <text>На игрока уже действует лекарство, подождите.</text>
+  </string>
+  <!-- COOP: swap1 -- gear exchange -->
+  <string id="coop_sw_title">
+    <text>Обмен снаряжением</text>
+  </string>
+  <string id="coop_sw_you">
+    <text>Вы</text>
+  </string>
+  <string id="coop_sw_money">
+    <text>%s: %d RU</text>
+  </string>
+  <string id="coop_sw_cap_off_l">
+    <text>%s предлагает:</text>
+  </string>
+  <string id="coop_sw_cap_off_r">
+    <text>Вы предлагаете:</text>
+  </string>
+  <string id="coop_sw_cap_bag_l">
+    <text>Рюкзак: %s</text>
+  </string>
+  <string id="coop_sw_cap_bag_r">
+    <text>Ваш рюкзак</text>
+  </string>
+  <string id="coop_sw_kg">
+    <text>кг</text>
+  </string>
+  <string id="coop_sw_swap">
+    <text>Обменять</text>
+  </string>
+  <string id="coop_sw_cancel">
+    <text>Отмена</text>
+  </string>
+  <string id="coop_sw_cond">
+    <text>Состояние:</text>
+  </string>
+  <string id="coop_sw_ammo">
+    <text>Патронов:</text>
+  </string>
+  <string id="coop_sw_weight">
+    <text>Вес:</text>
+  </string>
+  <string id="coop_sw_act_bag">
+    <text>ЛКМ - предложить 1 шт., ПКМ - всё</text>
+  </string>
+  <string id="coop_sw_act_off">
+    <text>ЛКМ - убрать 1 шт., ПКМ - всё</text>
+  </string>
+  <string id="coop_sw_act_slot">
+    <text>ЛКМ - убрать в рюкзак</text>
+  </string>
+  <string id="coop_sw_scroll">
+    <text>PgUp / PgDn - прокрутка списка</text>
+  </string>
+  <string id="coop_sw_ask_caption">
+    <text>Обмен снаряжением</text>
+  </string>
+  <string id="coop_sw_ask_text">
+    <text>Игрок %s предлагает вам обменяться снаряжением.</text>
+  </string>
+  <string id="coop_sw_yes">
+    <text>Согласиться</text>
+  </string>
+  <string id="coop_sw_no">
+    <text>Отказаться</text>
+  </string>
+  <string id="coop_sw_wait">
+    <text>Ждём ответа от игрока %s...</text>
+  </string>
+  <string id="coop_sw_no_no">
+    <text>Игрок отказался от обмена.</text>
+  </string>
+  <string id="coop_sw_no_timeout">
+    <text>Игрок не ответил.</text>
+  </string>
+  <string id="coop_sw_no_busy">
+    <text>Игрок занят.</text>
+  </string>
+  <string id="coop_sw_no_far">
+    <text>Игрок слишком далеко.</text>
+  </string>
+  <string id="coop_sw_no_gone">
+    <text>Игрок недоступен.</text>
+  </string>
+  <string id="coop_sw_no_dead">
+    <text>Обмен невозможен: кто-то из игроков мёртв.</text>
+  </string>
+  <string id="coop_sw_no_bad">
+    <text>Не удалось начать обмен.</text>
+  </string>
+  <string id="coop_sw_closed_user">
+    <text>Партнёр закрыл окно обмена.</text>
+  </string>
+  <string id="coop_sw_closed_walk">
+    <text>Обмен прерван: игроки разошлись.</text>
+  </string>
+  <string id="coop_sw_closed_dead">
+    <text>Обмен прерван.</text>
+  </string>
+  <string id="coop_sw_closed_timeout">
+    <text>Обмен прерван: нет связи с партнёром.</text>
+  </string>
+  <string id="coop_sw_closed_busy">
+    <text>Обмен прерван: партнёр занят.</text>
+  </string>
+  <!-- COOP: swap2 -->
+  <string id="coop_sw_boxes">
+    <text>Пачек:</text>
+  </string>
+  <string id="coop_sw_act_bag_ammo">
+    <text>ЛКМ - предложить 1 пачку, ПКМ - все</text>
+  </string>
+  <string id="coop_sw_act_off_ammo">
+    <text>ЛКМ - убрать 1 пачку, ПКМ - все</text>
+  </string>
+  <string id="coop_sw_ready">
+    <text>Готов</text>
+  </string>
+  <string id="coop_sw_ready_me">
+    <text>Вы готовы</text>
+  </string>
+  <string id="coop_sw_unready_hint">
+    <text>Вы подтвердили. Нажмите «Обменять» ещё раз, чтобы отменить.</text>
+  </string>
+  <string id="coop_sw_too_many">
+    <text>Слишком много предметов: не больше %d.</text>
+  </string>
+  <string id="coop_sw_nothing">
+    <text>Ничего не предложено.</text>
+  </string>
+  <string id="coop_sw_heavy">
+    <text>Вы не унесёте столько веса.</text>
+  </string>
+  <string id="coop_sw_reset">
+    <text>Предложения изменились, подтверждения сброшены.</text>
+  </string>
+  <string id="coop_sw_done">
+    <text>Обмен состоялся.</text>
+  </string>
+  <string id="coop_sw_x_changed">
+    <text>Обмен не состоялся: вещи изменились.</text>
+  </string>
+  <string id="coop_sw_x_empty">
+    <text>Обмен не состоялся: ничего не предложено.</text>
+  </string>
+  <string id="coop_sw_x_far">
+    <text>Обмен не состоялся: игроки слишком далеко.</text>
+  </string>
+  <string id="coop_sw_x_dead">
+    <text>Обмен не состоялся: игрок погиб.</text>
+  </string>
+  <string id="coop_sw_x_gone">
+    <text>Обмен не состоялся: игрок вышел.</text>
+  </string>
+  <string id="coop_sw_x_heavy_me">
+    <text>Обмен не состоялся: вы не унесёте столько веса.</text>
+  </string>
+  <string id="coop_sw_x_heavy_p">
+    <text>Обмен не состоялся: партнёр не унесёт столько веса.</text>
+  </string>
+  <string id="coop_sw_x_bad">
+    <text>Обмен не состоялся.</text>
+  </string>
+  <string id="coop_sw_r_stale">
+    <text>Предложения только что изменились. Проверьте и нажмите «Обменять» ещё раз.</text>
+  </string>
+  <string id="coop_sw_r_bad">
+    <text>Не удалось подтвердить обмен.</text>
+  </string>
+  <!-- COOP: swap5 -- the setting "window of the gear exchange" -->
+  <string id="coop_opt_swapwnd">
+    <text>Окно обмена с игроками</text>
+  </string>
+  <string id="coop_opt_swapwnd_hint">
+    <text>Окно обмена снаряжением с игроком. «Аутентичное» - окно торговли игры с вашим рюкзаком и настоящим рюкзаком партнёра. «Простое (legacy)» - наше упрощённое. Меняется на ходу, у двух игроков окна могут быть разными.</text>
+  </string>
+  <string id="coop_opt_swapwnd_legacy">
+    <text>Простое (legacy)</text>
+  </string>
+  <string id="coop_opt_swapwnd_engine">
+    <text>Аутентичное</text>
+  </string>
+  <string id="coop_sw_swap_hint">
+    <text>Подтвердить обмен. Предметы поменяются местами, когда подтвердят оба игрока и предложения не изменятся.</text>
+  </string>
+</string_table>

@@ -1,0 +1,289 @@
+-- coop_pdahack.script (pdahack1) -- COOP: PDA hacking, the USB software and the reflash module for clients.
+-- The minigame and the menus run on the client (lz_pda_hacking of Kord). Its ownership checks are answered from the local objects;
+-- what changes the world goes to the host: the reward of a hacked PDA, the locked PDA after a failure, the installed USB
+-- drive and the extracted money. The level of the installed software is ONE for the whole group (it lives in the save of the host).
+--   client -> host  "pdaact usb;<item>" | "pdaact hack;<pda>;<section>;<reward>;<module>" | "pdaact fail;<pda>;<failed section>" | "pdaact money;<n>"
+--   host -> clients "pdausb <level>" | "pdanews <actor>\1<caption>\1<text>\1<texture>\1<time>" | "pdamsg <actor>;<string id>"
+
+local TAG_REQ, TAG_USB, TAG_NEWS, TAG_MSG = "pdaact", "pdausb", "pdanews", "pdamsg"
+local STATE_KEY = "lz_pda_hacking"
+local REFLASH_USES = { "use_reflash_novice", "use_reflash_stalker", "use_reflash_veteran", "use_reflash_master",
+    "use_reflash_target_1", "use_reflash_target_2", "use_reflash_target_3", "use_reflash_target_4" }
+local MAX_MONEY = 100000
+
+local role
+local errors = 0
+local next_send = 0
+local hold_until = 0
+local reflash_module
+-- COOP: pdainst1 -- the software is one for the group: everybody gets the journal message of the installation
+local TAG_INST = "pdainst"
+local INSTALL_TEXT = { "lz_ph_usb1_installed", "lz_ph_usb2_installed", "lz_ph_usb3_installed" }
+local host_level, started_at
+
+local function show_install(number)
+    local id = INSTALL_TEXT[tonumber(number) or 0]
+    if not id or not db.actor then return end
+    db.actor:give_game_news(game.translate_string("st_tip"), game.translate_string(id), "pf_actor_thought_icon", 0, 6000, 0)
+end
+
+local function announce(installer_id, number)
+    coop_net.send(TAG_INST, tostring(installer_id) .. ";" .. tostring(number))
+    if db.actor and db.actor:id() ~= installer_id then show_install(number) end
+end
+
+local function L(text)
+    pcall(function() log(text) end)
+    pcall(function()
+        local f = io.open(getFS():update_path("$logs$", "coop_lua.log"), "a")
+        if f then f:write(text .. "\n") f:close() end
+    end)
+end
+
+local function shared_level()
+    local root = alife_storage_manager.get_state()[STATE_KEY]
+    return type(root) == "table" and tonumber(root.installed_usb_level) or 0
+end
+
+-- ---------------------------------------------------------------- reward spec as text
+local function encode(spec)
+    if type(spec) ~= "table" then return "" end
+    local bonus = {}
+    for tier, roll in pairs(spec.bonus_tiers or {}) do bonus[#bonus + 1] = tier .. "=" .. string.format("%.0f", roll) end
+    return tostring(spec.base_tier or "") .. ":" .. (spec.base_roll and string.format("%.0f", spec.base_roll) or "") ..
+        ":" .. table.concat(bonus, ",")
+end
+
+local function decode(text)
+    local tier, roll, bonus = string.match(text or "", "^(%a*):(%d*):(.*)$")
+    if not tier then return nil end
+    local spec = { base_tier = tier ~= "" and tier or nil, base_roll = tonumber(roll), bonus_tiers = {} }
+    for name, value in string.gmatch(bonus, "(%a+)=(%d+)") do spec.bonus_tiers[name] = tonumber(value) end
+    return spec
+end
+
+-- ---------------------------------------------------------------- host
+local function owned(actor_id, item_id)
+    local item = item_id and level.object_by_id(item_id)
+    if item and item:parent() and item:parent():id() == actor_id then return item end
+    return nil
+end
+
+local function tell(actor_id, string_id)
+    coop_net.send(TAG_MSG, actor_id .. ";" .. string_id)
+end
+
+local function release(item_id)
+    local object = alife():object(item_id, true)
+    if object then alife():release(object, true) end
+end
+
+local function run_hack(real, pda_id, section, spec)
+    local news = {}
+    local proxy = coop_cook.stand_in(real, db.actor:level_vertex_id(), db.actor:game_vertex_id())
+    rawset(proxy, "give_game_news", function(_, caption, text, texture, _, show)
+        news[#news + 1] = tostring(caption) .. "\1" .. tostring(text) .. "\1" .. tostring(texture) .. "\1" .. tostring(show or 7000)
+    end)
+    local stashes = pf_dynamic_stashes
+    local saved_sound = rawget(stashes, "xr_sound")
+    rawset(stashes, "xr_sound", { set_sound_play = function() end })
+    local saved_actor = db.actor
+    db.actor = proxy
+    local ok, done = xpcall(function() return stashes.complete_stash_pda_hack(pda_id, section, spec) end, debug.traceback)
+    db.actor = saved_actor
+    rawset(stashes, "xr_sound", saved_sound)
+    return ok, done, news
+end
+
+local ops = {}
+
+function ops.usb(actor_id, real, rest)
+    local id = tonumber(rest)
+    local item = owned(actor_id, id)
+    local usb = item and lz_pda_hacking.usb_level_from_section(item:section())
+    if not usb then return end
+    lz_pda_hacking.register_usb_acquired(usb, id) -- creates the state if there is none yet
+    if shared_level() >= usb then tell(actor_id, "lz_ph_usb_already_installed") return end
+    alife_storage_manager.get_state()[STATE_KEY].installed_usb_level = usb
+    release(id)
+    next_send = 0
+    host_level = usb -- COOP: pdainst2
+    pcall(announce, actor_id, usb)
+    L("[coop-pdahack] host: player " .. actor_id .. " installed USB-" .. usb)
+end
+
+function ops.hack(actor_id, real, rest)
+    local pda_s, section, reward, module_s = string.match(rest, "^(%d+);([%w_]+);([%w:=,]*);(%d+)$")
+    local pda_id, module_id = tonumber(pda_s), tonumber(module_s)
+    local pda = owned(actor_id, pda_id)
+    local rank = section and string.match(section, "^pf_stash_pda_(%a+)$")
+    if not pda or not rank then tell(actor_id, "lz_ph_open_failed") return end
+    local module
+    if pda:section() ~= section then -- a locked PDA: only with a reflash module
+        module = owned(actor_id, module_id)
+        if pda:section() ~= "lz_ph_failed_pda_" .. rank or not module or
+            not string.find(module:section(), "^lz_ph_reflash_module") then
+            tell(actor_id, "lz_ph_reflash_failed")
+            return
+        end
+    end
+    local ok, done, news = run_hack(real, pda_id, section, decode(reward))
+    if not ok or not done then
+        L("! [coop-pdahack] host: hack of " .. section .. " failed: " .. tostring(done))
+        tell(actor_id, "lz_ph_open_failed")
+        return
+    end
+    if module then release(module_id) end
+    for _, entry in ipairs(news) do coop_net.send(TAG_NEWS, actor_id .. "\1" .. entry) end
+    L("[coop-pdahack] host: player " .. actor_id .. " hacked " .. section .. (module and " (reflash)" or ""))
+end
+
+function ops.fail(actor_id, real, rest)
+    local pda_s, failed = string.match(rest, "^(%d+);([%w_]+)$")
+    local pda_id = tonumber(pda_s)
+    local pda = owned(actor_id, pda_id)
+    local rank = pda and string.match(pda:section(), "^pf_stash_pda_(%a+)$")
+    if not rank or failed ~= "lz_ph_failed_pda_" .. rank then return end
+    if not alife():create(failed, vector(), 0, 0, actor_id) then return end
+    release(pda_id)
+    L("[coop-pdahack] host: player " .. actor_id .. " locked a PDA (" .. rank .. ")")
+end
+
+function ops.money(actor_id, real, rest)
+    local amount = tonumber(rest)
+    if amount and amount > 0 and amount <= MAX_MONEY then real:give_money(amount) end
+end
+
+local function host_on_act(actor_id, payload)
+    actor_id = tonumber(actor_id)
+    local op, rest = string.match(payload or "", "^(%a+);(.*)$")
+    if not actor_id or not op or not ops[op] or not db.actor then return end
+    local real = level.object_by_id(actor_id)
+    if not real or not real:alive() then return end
+    ops[op](actor_id, real, rest)
+end
+
+-- ---------------------------------------------------------------- client
+local function client_on_level(payload)
+    local value = tonumber(payload)
+    if not value or value < 1 or time_global() < hold_until then return end
+    local root = alife_storage_manager.get_state()
+    if type(root[STATE_KEY]) ~= "table" then root[STATE_KEY] = {} end
+    root[STATE_KEY].installed_usb_level = value
+end
+
+local function client_on_news(payload)
+    local actor_id, caption, text, texture, show = string.match(payload or "", "^(%d+)\1([^\1]*)\1([^\1]*)\1([^\1]*)\1(%d+)$")
+    if not db.actor or tonumber(actor_id) ~= db.actor:id() then return end
+    db.actor:give_game_news(caption, text, texture, 0, tonumber(show), 0)
+end
+
+local function client_on_msg(payload)
+    local actor_id, string_id = string.match(payload or "", "^(%d+);([%w_]+)$")
+    if not db.actor or tonumber(actor_id) ~= db.actor:id() then return end
+    db.actor:give_game_news(game.translate_string("st_tip"), game.translate_string(string_id),
+        "pf_actor_thought_icon", 0, 7000, 0)
+end
+
+local function install_client()
+    local hacking = lz_pda_hacking
+    local pending_replace
+    local stand = {
+        object = function(_, id)
+            local object = level.object_by_id(tonumber(id) or 65535)
+            if not object then return nil end
+            local parent = object:parent()
+            return { id = object:id(), parent_id = parent and parent:id() or 65535,
+                section_name = function() return object:section() end }
+        end,
+        create = function(_, section)
+            pending_replace = section
+            return { id = 0 }
+        end,
+        release = function(_, object)
+            local section = object and object.section_name and object:section_name()
+            if not section then return end
+            if hacking.usb_level_from_section(section) then
+                hold_until = time_global() + 4000
+                coop_net.send_host(TAG_REQ, "usb;" .. object.id)
+            elseif pending_replace and string.find(pending_replace, "^lz_ph_failed_pda_") then
+                coop_net.send_host(TAG_REQ, "fail;" .. object.id .. ";" .. pending_replace)
+            end
+            pending_replace = nil -- a reflash module is spent by the host together with the reward
+        end,
+    }
+    hacking.alife = function() return stand end
+
+    for _, name in ipairs(REFLASH_USES) do
+        local original = hacking[name]
+        if type(original) == "function" then
+            hacking[name] = function(module)
+                reflash_module = module and module:id() or nil
+                return original(module)
+            end
+        end
+    end
+
+    local stashes = pf_dynamic_stashes
+    local complete = stashes.complete_stash_pda_hack
+    stashes.complete_stash_pda_hack = function(pda, section, spec)
+        if type(pda) ~= "number" or type(section) ~= "string" then return complete(pda, section, spec) end
+        coop_net.send_host(TAG_REQ, "hack;" .. pda .. ";" .. section .. ";" .. encode(spec) .. ";" .. (reflash_module or 0))
+        return true
+    end
+
+    -- the money of a player is kept by the host: what the Extract command adds here must be added there
+    local dialog = hacking.lz_ph_hacking_dialog
+    local run = dialog.OnRunCommand
+    dialog.OnRunCommand = function(self, ...)
+        local before = db.actor and db.actor:money()
+        local result = run(self, ...)
+        local gained = before and db.actor and (db.actor:money() - before) or 0
+        if gained > 0 then coop_net.send_host(TAG_REQ, "money;" .. gained) end
+        return result
+    end
+
+    coop_net.register(TAG_USB, client_on_level)
+    coop_net.register(TAG_NEWS, client_on_news)
+    coop_net.register(TAG_MSG, client_on_msg)
+    coop_net.register(TAG_INST, function(payload) -- COOP: pdainst3
+        local who, number = string.match(payload or "", "^(%d+);(%d+)$")
+        if db.actor and tonumber(who) ~= db.actor:id() then show_install(number) end
+    end)
+end
+
+-- ---------------------------------------------------------------- common
+local function install()
+    if type(lz_pda_hacking) ~= "table" or type(pf_dynamic_stashes) ~= "table" then
+        role = "off" -- no hacking addon on this machine
+        return
+    end
+    if alife() ~= nil then
+        coop_net.register_client(TAG_REQ, host_on_act)
+        role = "host"
+    else
+        install_client()
+        role = "client"
+    end
+    L("[coop-pdahack] ready (" .. role .. ")")
+end
+
+function tick()
+    if not db.actor or role == "off" or errors >= 5 then return end
+    local ok, err = pcall(function()
+        if not role then install() end
+        if role == "host" and time_global() >= next_send then
+            next_send = time_global() + 3000
+            local value = shared_level()
+            -- COOP: pdainst4 -- the host installed it himself (the solo path): the others are told
+            started_at = started_at or time_global()
+            if host_level and value > host_level and time_global() - started_at > 10000 then pcall(announce, db.actor:id(), value) end
+            host_level = value
+            if value > 0 then coop_net.send(TAG_USB, tostring(value)) end
+        end
+    end)
+    if not ok then
+        errors = errors + 1
+        L("! [coop-pdahack] error " .. errors .. "/5: " .. tostring(err))
+    end
+end
