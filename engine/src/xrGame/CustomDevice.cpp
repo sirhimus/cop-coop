@@ -688,6 +688,22 @@ void CCustomDevice::UpdateCL()
 
 	enable(!IsHidden());
 
+	// COOP: detfix1 -- a client drives the state of its device alone. When the animation of a passing state is replaced or missing,
+	// COOP: its end never comes: the device stays there and the client can take neither a weapon nor the aim until it takes the detector out again
+	if (!IsGameTypeSingle() && OnClient())
+	{
+		const u32 coop_state = GetState();
+		const bool coop_lasting = coop_state == eIdle || coop_state == eHidden || coop_state == eHandThrowStart || coop_state == eHandThrowIdle;
+		if (!coop_lasting && CurrStateTime() > (m_bStopAtEndAnimIsRunning ? 10000u : 2000u))
+		{
+			Msg("! [coop] device [%s] stayed in state %u, finishing it", cNameSect().c_str(), coop_state);
+			if (coop_state == eHiding)
+				OnAnimationEnd(eHiding);
+			else
+				SwitchState(eIdle);
+		}
+	}
+
 	/* TODO: Drombeys to Rawlik: Let's redo it in the gunslinger branch
 	if (HudAnimationExist("anm_bore") && AllowBore())
 	{
@@ -726,6 +742,7 @@ bool CCustomDevice::can_be_attached() const
 void CCustomDevice::OnH_B_Independent(bool just_before_destroy)
 {
 	inherited::OnH_B_Independent(just_before_destroy);
+	ClearCallback(); // COOP: detfix1 -- a dropped device must not take a weapon out of an inventory which may be gone (crash of a client after a load)
 	SwitchState(eHidden);
 	m_bIsZoomed = false;
 }

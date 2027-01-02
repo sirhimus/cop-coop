@@ -1,0 +1,163 @@
+-- coop_tools.script (tools1) -- COOP: the field tools of Kord for clients: repair kits, upgrade tools, disassembly, metal parts, the Krona battery.
+-- A client has no A-Life and the update chain of these tools is cut on it. The menu and the choice of the target stay on the client;
+-- the action is run by the host with the code of Kord in the name of that player (db.actor is a stand-in, as for the workbench).
+-- The host sends back the messages, the animation and the remembered upgrades; the new wear goes to every machine (level.coop_item_condition).
+--   client -> host  "toolact <action>;<tool>;<target>;<tool wear>;<target wear>"
+--   host -> clients "toolres <actor>\1<animation>\1<message\2...>\1<key\3value\2...>"
+
+local TAG_REQ, TAG_RES = "toolact", "toolres"
+local REQ_MIN_MS = 250
+local ACTIONS = { repair = true, upgrade = true, disassemble = true, repair_part = true, charge_detector = true,
+    disassemble_detector = true, disassemble_component = true }
+
+local role
+local errors = 0
+local last_req = {}
+
+local function L(text)
+    pcall(function() log(text) end)
+    pcall(function()
+        local f = io.open(getFS():update_path("$logs$", "coop_lua.log"), "a")
+        if f then f:write(text .. "\n") f:close() end
+    end)
+end
+
+-- ---------------------------------------------------------------- host
+local function owned(actor_id, item_id)
+    local item = item_id and level.object_by_id(item_id)
+    if item and item:parent() and item:parent():id() == actor_id then return item end
+    return nil
+end
+
+local function run_as(real, tool_id, target_id, action)
+    local out = { messages = {}, keys = {}, released = {} }
+    local proxy = coop_cook.stand_in(real, db.actor:level_vertex_id(), db.actor:game_vertex_id())
+    -- the animation belongs to the machine of the player
+    rawset(proxy, "is_hud_animator_active", function() return false end)
+    rawset(proxy, "get_hud_animator_section", function() return "" end)
+    rawset(proxy, "start_hud_animator", function(_, section) out.animator = section end)
+
+    local equipment, core, logic = lz_nm_equipment, lz_nm_core, xr_logic
+    local saved_actor, saved_message, saved_release = db.actor, core.message, core.release_item
+    local saved_logic = rawget(equipment, "xr_logic")
+    db.actor = proxy
+    core.message = function(text) out.messages[#out.messages + 1] = tostring(text) end
+    core.release_item = function(item)
+        if item then out.released[item:id()] = true end
+        return saved_release(item)
+    end
+    -- the recovered upgrades are remembered in the pstor of the player: that is on his machine
+    rawset(equipment, "xr_logic", {
+        pstor_store = function(_, key, value) out.keys[#out.keys + 1] = tostring(key) .. "\3" .. tostring(value) end,
+        pstor_retrieve = function(actor, key, default)
+            local ok, value = pcall(logic.pstor_retrieve, actor, key, default)
+            if ok then return value end
+            return default
+        end,
+    })
+    local ok, err = xpcall(function() equipment.coop_run_tool_action(tool_id, target_id, action) end, debug.traceback)
+    db.actor = saved_actor
+    core.message, core.release_item = saved_message, saved_release
+    rawset(equipment, "xr_logic", saved_logic)
+    return ok, err, out
+end
+
+local function host_on_act(actor_id, payload)
+    actor_id = tonumber(actor_id)
+    local action, tool_s, target_s, tool_c, target_c = string.match(payload or "", "^([%a_]+);(%d+);(%d+);(%d+);(%d+)$")
+    local tool_id, target_id = tonumber(tool_s), tonumber(target_s)
+    if not actor_id or not action or not ACTIONS[action] or not db.actor then return end
+    local t = time_global()
+    if last_req[actor_id] and t - last_req[actor_id] < REQ_MIN_MS then return end
+    last_req[actor_id] = t
+    local real = level.object_by_id(actor_id)
+    if not real or not real:alive() or not owned(actor_id, tool_id) or not owned(actor_id, target_id) then
+        L("[coop-tools] host: refused " .. action .. " of player " .. actor_id .. " (not in his inventory)")
+        return
+    end
+    -- the wear of the things of a client is known to his machine
+    level.coop_item_condition(tool_id, math.min(1000000, tonumber(tool_c)) / 1000000)
+    level.coop_item_condition(target_id, math.min(1000000, tonumber(target_c)) / 1000000)
+    local ok, err, out = run_as(real, tool_id, target_id, action)
+    if not ok then L("! [coop-tools] host: " .. action .. " failed: " .. tostring(err)) end
+    for _, id in ipairs({ tool_id, target_id }) do
+        local item = not out.released[id] and level.object_by_id(id)
+        if item then level.coop_item_condition(id, item:condition()) end
+    end
+    if action == "upgrade" and not out.released[target_id] then coop_talk.upgrade_sync(target_id) end
+    coop_net.send(TAG_RES, actor_id .. "\1" .. (out.animator or "") .. "\1" .. table.concat(out.messages, "\2") ..
+        "\1" .. table.concat(out.keys, "\2"))
+    L("[coop-tools] host: player " .. actor_id .. " " .. action .. " tool " .. tool_id .. " target " .. target_id)
+end
+
+-- ---------------------------------------------------------------- client
+local function wear(item) return math.floor(item:condition() * 1000000 + .5) end
+
+local function client_on_result(payload)
+    if not db.actor then return end
+    local f = {}
+    for part in string.gmatch((payload or "") .. "\1", "([^\1]*)\1") do f[#f + 1] = part end
+    if tonumber(f[1]) ~= db.actor:id() then return end
+    for pair in string.gmatch(f[4] or "", "[^\2]+") do
+        local key, value = string.match(pair, "^([^\3]+)\3(.*)$")
+        if key then xr_logic.pstor_store(db.actor, key, value) end
+    end
+    for text in string.gmatch(f[3] or "", "[^\2]+") do lz_nm_core.message(text) end
+    lz_nm_equipment.coop_tool_done(f[2] ~= "" and f[2] or nil)
+end
+
+local function client_step()
+    local tool_id, target_id, action = lz_nm_equipment.coop_take_tool_action()
+    if tool_id then
+        local tool, target = level.object_by_id(tool_id), level.object_by_id(target_id)
+        if tool and target then
+            coop_net.send_host(TAG_REQ, action .. ";" .. tool_id .. ";" .. target_id .. ";" .. wear(tool) .. ";" .. wear(target))
+        end
+    end
+    -- the charges of the tools after a load and the repair animation which waits for the backpack to close
+    lz_nm_equipment.update_context_actions(time_global())
+end
+
+-- ---------------------------------------------------------------- common
+local function install()
+    if type(lz_nm_equipment) ~= "table" or type(lz_nm_equipment.coop_run_tool_action) ~= "function" then
+        role = "off"
+        L("! [coop-tools] switched off: lz_nm_equipment is not patched (run apply_coop_patch.ps1)")
+        return
+    end
+    if alife() ~= nil then
+        coop_net.register_client(TAG_REQ, host_on_act)
+        role = "host"
+    else
+        -- the ownership checks of Kord ask the A-Life: answer from the local objects (coop_bench may have done it already)
+        if rawget(lz_nm_core, "alife") == nil then
+            local stand = {
+                object = function(_, id)
+                    local object = level.object_by_id(id)
+                    if not object then return nil end
+                    local parent = object:parent()
+                    return { id = object:id(), parent_id = parent and parent:id() or 65535,
+                        section_name = function() return object:section() end }
+                end,
+                release = function() end,
+                create = function() return nil end,
+            }
+            lz_nm_core.alife = function() return stand end
+        end
+        coop_net.register(TAG_RES, client_on_result)
+        role = "client"
+    end
+    L("[coop-tools] ready (" .. role .. ")")
+end
+
+function tick()
+    if not db.actor or role == "off" or errors >= 5 then return end
+    local ok, err = pcall(function()
+        if not role then install() end
+        if role == "client" then client_step() end
+    end)
+    if not ok then
+        errors = errors + 1
+        L("! [coop-tools] error " .. errors .. "/5: " .. tostring(err))
+    end
+end

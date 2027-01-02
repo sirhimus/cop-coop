@@ -1,9 +1,11 @@
 -- coop_carradio.script (carradio1) -- COOP: one car radio for everybody.
 -- Kord's player (pf_vehicle_radio) needs alife(), which a client does not have: hint, window and sound were off there.
 -- Client: the module gets a stand-in alife() and never picks the next track by itself. Host: owns the state and sends it to the clients.
--- A client sends a change to the host only while a window is open (a change made by the player).
+-- A client sends a change to the host only from the radio window of that car (carradio2). With "any window" an opened trunk or
+-- inventory sent the own state of the client, and the radio of the car went silent for everybody.
 
 local seen, sent_at, hold = {}, {}, {}
+local window_car = nil -- COOP: carradio2 -- the car whose radio window this client has opened
 local ready, failed = false, false
 local next_host = 0
 
@@ -73,6 +75,12 @@ local function install_client()
         if not ok then error(err, 0) end
         return err
     end }, { __index = media })
+    local show = ui_pf_hf_media.show -- COOP: carradio2 -- remember which radio window the player has opened
+    ui_pf_hf_media.show = function(id, kind, context)
+        local opened = show(id, kind, context)
+        if opened and kind == "radio" then window_car = id end
+        return opened
+    end
 end
 
 local function step()
@@ -99,10 +107,12 @@ local function step()
             end
         end
     else
-        local by_player = level.main_input_receiver() ~= nil
+        local mine = window_car -- COOP: carradio2
+        if mine and level.main_input_receiver() == nil then window_car = nil end -- the last change made in the window still counts
         for id, own in pairs(radio_data()) do
             local s = pack(id, own)
-            if by_player and seen[id] and s ~= seen[id] then
+            -- a client without the personal music of the host has 0 tracks there and would switch the radio off
+            if id == mine and seen[id] and s ~= seen[id] and not (own.collection == "personal" and own.track == 0) then
                 hold[id] = now + 1500
                 coop_net.send_host("carradioset", s)
             end

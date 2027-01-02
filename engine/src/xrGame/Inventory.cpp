@@ -649,7 +649,7 @@ PIItem CInventory::ItemFromSlot(u16 slot) const
 
 void CInventory::SendActionEvent(u16 cmd, u32 flags) 
 {
-	CActor* pActor = m_pOwner->cast_actor();
+	CActor* pActor = m_pOwner ? m_pOwner->cast_actor() : nullptr; // COOP: detfix1
 	if (!pActor)
 	{
 		return;
@@ -794,8 +794,14 @@ bool CInventory::Action(u16 cmd, u32 flags)
 					// Pavel: достаем пушку только после того, как убрали детектор
 					if (pItem && pItem->BaseSlot() != INV_SLOT_2)
 					{
-						pDevice->HideAndSetCallback([cmd, flags, this]() {
-							this->SendActionEvent(cmd, flags);
+						// COOP: detfix1 -- the callback may live longer than this inventory (a load, a new actor): find the actor when it fires
+						const u16 coop_actor_id = pActor->ID();
+						pDevice->HideAndSetCallback([cmd, flags, coop_actor_id]() {
+							CActor* coop_actor = Actor();
+							if (coop_actor && coop_actor->ID() == coop_actor_id)
+							{
+								coop_actor->inventory().SendActionEvent(cmd, flags);
+							}
 							});
 						return false;
 					}

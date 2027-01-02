@@ -45,6 +45,9 @@ $rel = @(
     'gamedata\scripts\coop_sleep.script',
     # COOP: service window and refuelling of a CLIENT done through the host (svc1, svc2, fuel1; coop_carsvc.script)
     'gamedata\scripts\coop_carsvc.script',
+    # COOP: field tools (repair kits etc.) and PDA hacking of a client (tools1, pdahack1)
+    'gamedata\scripts\coop_tools.script',
+    'gamedata\scripts\coop_pdahack.script',
     'gamedata\configs\mod_system_coop_actor.ltx',
     'gamedata\configs\mod_system_coop_seats.ltx',
     'gamedata\configs\mod_system_coop_rpg7.ltx',

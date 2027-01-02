@@ -10567,6 +10567,51 @@ local gv = order.follow and (lead or db.actor):game_vertex_id() or point.gv
 $n = $n.Replace("`r`n", "`n")
 Plan-LiteralMultiIfInstalled $paqWorldFile 'pf_pa_world.script: escort game vertex (edit 100)' '(lead or db.actor):game_vertex_id()' $o $n
 
+# ---- Edit 101 (tools1): co-op: a client has no A-Life; the action of a field tool (repair kit, upgrade, disassembly, metal part, battery) is taken from its
+# queue and run by the host with the code of Kord (coop_tools.script).
+$files101 = @((Join-Path $GameDir 'ixr_addons\zz_main\scripts\lz_nm_equipment.script'))
+$o = @'
+function update_context_actions(now)
+'@
+$o = $o.Replace("`r`n", "`n")
+$n = @'
+-- COOP: tools1 -- the queue of the field tools is local: these three functions give coop_tools.script access to it
+function coop_take_tool_action()
+	local pending = state.pending_inventory_tool_action
+	if not pending or time_global() < pending.due then return nil end
+	state.pending_inventory_tool_action = nil
+	return pending.tool_id, pending.target_id, pending.action
+end
+
+function coop_run_tool_action(tool_id, target_id, action)
+	local queued, animation, normalize = state.pending_inventory_tool_action,
+		state.pending_repair_animation, state.inventory_normalization_pending
+	state.pending_inventory_tool_action = { tool_id = tool_id, target_id = target_id, action = action, due = 0 }
+	state.pending_repair_animation = nil
+	state.inventory_normalization_pending = false
+	local ok, err = pcall(update_context_actions, time_global())
+	state.pending_inventory_tool_action, state.pending_repair_animation, state.inventory_normalization_pending =
+		queued, animation, normalize
+	if not ok then error(err, 0) end
+end
+
+function coop_tool_done(animator)
+	impl.mark_inventory_dirty()
+	if not animator or not db.actor then return end
+	if not db.actor:is_hud_animator_active() then
+		db.actor:start_hud_animator(animator)
+	elseif db.actor:get_hud_animator_section() == "pf_hoc_backpack_open" then
+		state.pending_repair_animation = animator
+		local hud = get_hud()
+		if hud then hud:HideActorMenu() end
+	end
+end
+
+function update_context_actions(now)
+'@
+$n = $n.Replace("`r`n", "`n")
+Plan-LiteralMulti $files101 'lz_nm_equipment.script: field tools of a client (edit 101)' 'COOP: tools1' $o $n
+
 $alifeSrc  = Join-Path $GameDir 'gamedata\spawns\all.spawn'
 $alifeDst  = Join-Path $GameDir 'gamedata\levels\pripyat_full\alife.spawn'
 $alifeTodo = $false

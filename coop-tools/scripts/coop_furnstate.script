@@ -831,6 +831,8 @@ function tick()
     pcall(function() coop_cook.tick() end)
     pcall(function() coop_bench.tick() end) -- COOP: bench1
     pcall(function() coop_sleep.tick() end) -- COOP: sleep1
+    pcall(function() coop_tools.tick() end) -- COOP: tools1
+    pcall(function() coop_pdahack.tick() end) -- COOP: pdahack1
     if not installed then
         tries = tries + 1
         if tries > 600 then -- about 10 s of frames: give up for this session (no furniture addon on this machine?)
