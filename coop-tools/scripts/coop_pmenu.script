@@ -834,11 +834,11 @@ function on_pheal(actor_id, payload)
     if not is_med_section(sect) then return refuse("item") end
     if is_down(tid) then -- COOP: down2 -- revive: the host stands him up, the medkit of the helper is spent
         if is_down(actor_id) or string.sub(sect, 1, 6) ~= "medkit" then return refuse("item") end
-        if revives[tid] then return refuse("busy") end -- COOP: down9
-        for _, r in pairs(revives) do if r.helper == actor_id then return refuse("busy") end end
+        if revives[tid] then return refuse("stop") end -- COOP: down9 / COOP: revivehit6a
+        for _, r in pairs(revives) do if r.helper == actor_id then return refuse("stop") end end
         local now = time_global()
         local okh, res = pcall(function() return level.coop_help(actor_id, tid, REVIVE_MS / 1000) end)
-        if not okh or not res then return refuse("busy") end
+        if not okh or not res then return refuse("stop") end -- COOP: revivehit6b
         revives[tid] = {helper = actor_id, item = item_id, nick = nick_of(target), t_fix = now + REVIVE_SETTLE_MS, t_end = now + REVIVE_MS}
         voice_say(actor_id, "wounded\\medkit", 3)
         clog("[coop-pmenu] revive start: " .. nick_of(giver) .. " (" .. tostring(actor_id) .. ") -> " .. nick_of(target) .. " (" .. tostring(tid) .. ") with " .. tostring(sect))

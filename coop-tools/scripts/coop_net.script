@@ -639,8 +639,10 @@ local function clients()
     local res = {}
     local me = db.actor and db.actor:id() or -1
     if coop_actor and coop_actor.players then
-        for id, o in pairs(coop_actor.players()) do
-            if id ~= me and level.object_by_id(id) ~= nil then res[#res + 1] = id end
+        for id in pairs(coop_actor.players()) do
+            -- COOP: tph3 -- the corpse of an earlier life stays in the registry of players, it is not a client
+            local ok, alive = pcall(function() return level.object_by_id(id):alive() end)
+            if id ~= me and ok and alive then res[#res + 1] = id end
         end
     end
     return res

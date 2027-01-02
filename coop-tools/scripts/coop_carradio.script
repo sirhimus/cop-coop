@@ -6,8 +6,7 @@
 
 local seen, sent_at, hold = {}, {}, {}
 local window_car = nil -- COOP: carradio2 -- the car whose radio window this client has opened
-local ready, failed = false, false
-local next_host = 0
+local ready, failed = false, false -- COOP: carradio3a
 
 local function radio_data()
     local t = {}
@@ -97,8 +96,7 @@ local function step()
     end
     local now = time_global()
     if alife() ~= nil then
-        if now < next_host then return end
-        next_host = now + 250
+        -- COOP: carradio3 -- no 250 ms pause any more: a change made by the host goes to the clients in the same frame
         for id, own in pairs(radio_data()) do
             local s = pack(id, own)
             if s ~= seen[id] or now - (sent_at[id] or 0) >= 3000 then

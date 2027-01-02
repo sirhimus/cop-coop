@@ -833,6 +833,17 @@ local function install_client()
         end
         m.coop_furnstate_client = true
     end
+    -- COOP: display1 -- the models on weapon racks and artifact cases are made by the host and come over the network.
+    -- On a client Kord's sync of a case needs alife() and failed every frame (60000 errors in the log of one session).
+    local okv, errv = pcall(function()
+        local d = pf_hf_displays
+        if type(d) == "table" and type(d.sync) == "function" and not d.coop_furnstate_client then
+            local orig = d.sync
+            d.sync = function(case) if alife() ~= nil then return orig(case) end end
+            d.coop_furnstate_client = true
+        end
+    end)
+    if not okv then L("[coop-furnstate] displays install error: " .. tostring(errv)) end
     local okd, errd = pcall(install_doors_client)
     if not okd then L("[coop-furnstate] doors install error: " .. tostring(errd)) end
 end
